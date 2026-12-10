@@ -1,0 +1,30 @@
+name: Release (Build & Deploy All)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      push_images:
+        description: "Push built images to GHCR even on non-main branch"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  backend:
+    uses: ./.github/workflows/backend.yml
+    with:
+      push_images: ${{ inputs.push_images || false }}
+    secrets: inherit
+
+  frontend:
+    uses: ./.github/workflows/frontend.yml
+    with:
+      push_images: ${{ inputs.push_images || false }}
+    secrets: inherit

@@ -134,7 +134,7 @@ deploy/
    ```
 
 #### 第二步：构建并推送镜像到 GHCR（GitHub Container Registry）
-- **自动流水线（推荐）**：推送代码到 `main` 分支或打 `v*` 标签，`.github/workflows/build-and-deploy.yml` 会自动运行测试并推送三个 `linux/amd64` 镜像至 GHCR（同时打 `latest` 和 `sha-<7位哈希>` 标签）：
+- **自动流水线（推荐）**：按改动路径自动分流触发（仅改 `backend/**` 触发 `.github/workflows/backend.yml`，仅改 `frontend/**` 触发 `.github/workflows/frontend.yml`，打 `v*` 标签或手动发布触发 `.github/workflows/release.yml` 全量构建），推送 `main` 或 `v*` 标签会自动测试并推送 `linux/amd64` 镜像至 GHCR（同时打 `latest` 和 `sha-<7位哈希>` 标签）：
   - `ghcr.io/fakedplains/pokemon-localdex-api`
   - `ghcr.io/fakedplains/pokemon-localdex-crawler`
   - `ghcr.io/fakedplains/pokemon-localdex-web`
