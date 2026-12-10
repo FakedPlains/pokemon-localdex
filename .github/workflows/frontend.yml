@@ -1,0 +1,122 @@
+name: Frontend (Web SPA)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend.yml"
+  workflow_dispatch:
+    inputs:
+      push_images:
+        description: "Push built images to GHCR even on non-main branch"
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      push_images:
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  frontend:
+    name: Frontend (Web SPA -> GHCR)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Frontend dependencies, test & build Web SPA
+        working-directory: frontend
+        run: |
+          rm -f package-lock.json
+          npm install
+          npm run check:web:type
+          npm run check:web:unit
+          npm run build:web
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute GHCR web image tags
+        id: meta
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          SHOULD_PUSH="false"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_REF}" == refs/tags/v* || "${{ inputs.push_images }}" == "true" ]]; then
+            SHOULD_PUSH="true"
+          fi
+          echo "should_push=${SHOULD_PUSH}" >> "$GITHUB_OUTPUT"
+
+          WEB_TAGS="${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-web:sha-${SHORT_SHA}"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            WEB_TAGS="${WEB_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-web:latest"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            WEB_TAGS="${WEB_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-web:${TAG_NAME},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-web:latest"
+          fi
+          echo "web_tags=${WEB_TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push Web Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          platforms: linux/amd64
+          push: ${{ steps.meta.outputs.should_push == 'true' }}
+          tags: ${{ steps.meta.outputs.web_tags }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+  deploy-frontend:
+    name: Deploy Frontend to VPS (Web SPA)
+    needs: [frontend]
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && vars.SERVER_HOST != ''
+    concurrency:
+      group: vps-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull GHCR web image & restart Web on VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ vars.SERVER_HOST }}
+          username: ${{ vars.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ vars.SERVER_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd "${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}"
+            if [ -n "${{ secrets.GHCR_PULL_TOKEN }}" ]; then
+              echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
+            fi
+            PROXY_FLAG=""
+            if [ "${{ vars.ENABLE_CADDY_PROXY }}" = "true" ]; then
+              PROXY_FLAG="--with-proxy"
+            fi
+            FULL_SHA="${{ github.sha }}"
+            ./deploy/deploy.sh web --tag "sha-${FULL_SHA:0:7}" ${PROXY_FLAG}
