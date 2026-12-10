@@ -19,9 +19,6 @@
     "check:web:unit": "node --test web/src/**/*.test.mjs",
     "check:web": "npm run check:web:type && npm run check:web:static && npm run check:web:unit"
   },
-  "dependencies": {
-    "@fakedplains/smogon-calc": "^0.11.1"
-  },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "6.21.0",
     "@typescript-eslint/parser": "6.21.0",
