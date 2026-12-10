@@ -69,7 +69,7 @@ pokemon-localdex/
 ├── docs/                                结构化项目文档（见 docs/README.md）
 ├── Makefile                             根目录开发/构建/测试/迁移/Docker 快捷入口
 ├── docker-compose.yml                   独立服务器编排（db + api + web + 可选 caddy profile）
-└── .github/workflows/                   按路径拆分 CI/CD（backend.yml / frontend.yml / release.yml）
+└── .github/workflows/                   按 Tag 前缀拆分 CI/CD（backend-v* / frontend-v* / v*）
 ```
 
 ---
@@ -177,6 +177,6 @@ Edge Reverse Proxy: Caddy (docker-compose --profile proxy) 或 宿主机 Nginx (
 | **Web 构建 & 容器 (`frontend/`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（留空走同源 `/api`） |
 | | `API_UPSTREAM` | 前端 Nginx 反代 `/api/*` 的上游地址（默认 `api:3030`） |
 | **小程序 (`frontend/miniprogram`)** | `API_BASE_URL` | 编译时注入的后端 API 基址 |
-| **CI/CD (`.github/workflows/{backend,frontend,release}.yml`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` | 按路径分别触发后端/前端构建与部署；推送 `v*` 标签触发全量构建与部署 |
+| **CI/CD (`.github/workflows/{backend,frontend,release}.yml`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` | 仅推送 Tag 触发：`backend-v*` 仅构后端、`frontend-v*` 仅构前端、`v*` 全量构建与部署 |
 
 > 生产部署按组件完全拆分在 `deploy/` 下，各自维护独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像 + systemd）、`deploy/crawler/`（GHCR 定时使用率爬虫镜像 + systemd）、`deploy/web/`（GHCR Web 镜像 + `Caddyfile` + `nginx.conf`）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | crawler | web | all`、`--name`、`--env-file`、`--tag`、`--with-proxy`）。一次性存量迁移 `backend/cmd/migrate` 仅通过 `make migrate-pg` 手动执行，不打入线上 Docker 镜像。
