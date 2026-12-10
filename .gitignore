@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+frontend/node_modules/
 
 # Local environment
 .env
@@ -11,13 +12,10 @@ node_modules/
 .DS_Store
 *.swp
 *.swo
+.idea/
 
 # Compiler/bundler caches
 .swc/
-
-# Python bytecode
-__pycache__/
-*.pyc
 
 # SQLite WAL/SHM temp files
 *.sqlite-shm
@@ -31,27 +29,28 @@ data/teams.json
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+# Compiled Go binaries & build artifacts
+/bin/
+/backend/bin/
 /tmp/
 /dist/
+/frontend/dist/
 
 # WeChat Mini Program
 project.private.config.json
-apps/miniprogram/dist/
+frontend/miniprogram/dist/
 
 # Local DB files (not the main data/sqlite/localdex.sqlite)
 /data/localdex.db
 /data/pokemon.db
-/packages/crawler_py/localdex.db
 
-# Generated type icon assets (duplicated in apps/web/public/)
+# Generated type icon assets (duplicated in frontend/web/public/)
 /data/type-icons/
 
 # Generated 52Poke import/cache artifacts
 /data/raw/
-/packages/crawler_py/data/raw/
-
-# Wrangler (Cloudflare Workers local state)
-.wrangler/
+/data/cache/
+/backend/data/
 
 # CatPaw local config
 .catpaw/

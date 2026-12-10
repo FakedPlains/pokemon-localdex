@@ -1,0 +1,53 @@
+# ==============================================================================
+# Standalone Scheduled Usage Crawler Daemon (Pulled from GHCR)
+#
+# Prerequisite:
+#   - Shared Docker network `localdex-net` exists (created by `deploy/db`, or run
+#     `docker network create localdex-net` if connecting to an external database)
+#   - If GHCR package is private, run `docker login ghcr.io` once on the VPS
+#
+# Independent deployment:
+#   cd deploy/crawler
+#   cp .env.example .env   # fill in DATABASE_URL & CRAWLER_TRIGGER_TOKEN
+#   docker compose pull && docker compose up -d
+# ==============================================================================
+
+name: localdex-crawler
+
+services:
+  crawler:
+    image: "ghcr.io/${GHCR_OWNER:-fakedplains}/pokemon-localdex-crawler:${IMAGE_TAG:-latest}"
+    container_name: pokemon-localdex-crawler
+    restart: unless-stopped
+    ports:
+      - "${CRAWLER_BIND:-127.0.0.1}:${CRAWLER_PORT:-3031}:3031"
+    environment:
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required in deploy/crawler/.env}"
+      CRAWLER_SCHEDULE: "${CRAWLER_SCHEDULE:-0 4 * * *}"
+      CRAWLER_TZ: "${CRAWLER_TZ:-${TZ:-Asia/Shanghai}}"
+      CRAWLER_SEASON: "${CRAWLER_SEASON:-latest}"
+      CRAWLER_USAGE_FORMATS: "${CRAWLER_USAGE_FORMATS:-single,double}"
+      CRAWLER_INTERVAL: "${CRAWLER_INTERVAL:-4.0}"
+      CRAWLER_REFRESH_RAW: "${CRAWLER_REFRESH_RAW:-true}"
+      CRAWLER_RUN_ON_START: "${CRAWLER_RUN_ON_START:-false}"
+      CRAWLER_HTTP_ADDR: ":3031"
+      CRAWLER_TRIGGER_TOKEN: "${CRAWLER_TRIGGER_TOKEN:-}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - crawler_raw:/app/data/raw
+    networks:
+      - localdex-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3031/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  localdex-net:
+    name: "${DOCKER_NETWORK:-localdex-net}"
+    external: true
+
+volumes:
+  crawler_raw:

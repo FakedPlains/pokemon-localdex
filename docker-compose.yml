@@ -1,0 +1,136 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: pokemon-localdex-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-localdex}"
+      POSTGRES_USER: "${POSTGRES_USER:-localdex}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-localdex}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    ports:
+      - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./backend/schema/schema.postgres.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-localdex} -d ${POSTGRES_DB:-localdex}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: pokemon-localdex-api:latest
+    container_name: pokemon-localdex-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${API_BIND:-0.0.0.0}:${API_PORT:-3030}:3030"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3030"
+      DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-localdex}:${POSTGRES_PASSWORD:-localdex}@db:5432/${POSTGRES_DB:-localdex}?sslmode=disable}"
+      IMAGE_CACHE_DIR: "/app/data/cache/images"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-*}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - api_cache:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3030/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  crawler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.crawler
+    image: pokemon-localdex-crawler:latest
+    container_name: pokemon-localdex-crawler
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${CRAWLER_BIND:-127.0.0.1}:${CRAWLER_PORT:-3031}:3031"
+    environment:
+      DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-localdex}:${POSTGRES_PASSWORD:-localdex}@db:5432/${POSTGRES_DB:-localdex}?sslmode=disable}"
+      CRAWLER_SCHEDULE: "${CRAWLER_SCHEDULE:-0 4 * * *}"
+      CRAWLER_TZ: "${CRAWLER_TZ:-${TZ:-Asia/Shanghai}}"
+      CRAWLER_SEASON: "${CRAWLER_SEASON:-latest}"
+      CRAWLER_USAGE_FORMATS: "${CRAWLER_USAGE_FORMATS:-single,double}"
+      CRAWLER_INTERVAL: "${CRAWLER_INTERVAL:-4.0}"
+      CRAWLER_REFRESH_RAW: "${CRAWLER_REFRESH_RAW:-true}"
+      CRAWLER_RUN_ON_START: "${CRAWLER_RUN_ON_START:-false}"
+      CRAWLER_HTTP_ADDR: ":3031"
+      CRAWLER_TRIGGER_TOKEN: "${CRAWLER_TRIGGER_TOKEN:-}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - crawler_raw:/app/data/raw
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3031/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
+    image: pokemon-localdex-web:latest
+    container_name: pokemon-localdex-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8080}:80"
+    environment:
+      API_UPSTREAM: "${API_UPSTREAM:-api:3030}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # Optional edge reverse proxy with automatic HTTPS via Caddy:
+  # Run with: docker compose --profile proxy up -d
+  caddy:
+    image: caddy:2-alpine
+    container_name: pokemon-localdex-caddy
+    profiles: ["proxy"]
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: "${DOMAIN:-:80}"
+      API_UPSTREAM: "${API_UPSTREAM:-api:3030}"
+    volumes:
+      - ./deploy/web/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pg_data:
+  api_cache:
+  crawler_raw:
+  caddy_data:
+  caddy_config:

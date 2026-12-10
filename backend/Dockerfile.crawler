@@ -1,0 +1,51 @@
+# ==============================================================================
+# Stage 1: Build Standalone Go Crawler Binary (Pure Go, CGO_ENABLED=0)
+# Build context: ./backend
+#   docker build -f backend/Dockerfile.crawler -t pokemon-localdex-crawler ./backend
+# ==============================================================================
+FROM golang:1.25-alpine AS go-builder
+
+WORKDIR /src/backend
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd ./cmd
+COPY internal ./internal
+
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/localdex-crawler ./cmd/crawler
+
+# ==============================================================================
+# Stage 2: Minimal Production Runtime Image (Scheduled Crawler Daemon Only)
+# ==============================================================================
+FROM alpine:3.21
+
+# curl is required by PokechamdbFetcher (brotli/Cloudflare compatibility) and Docker HEALTHCHECK
+RUN apk add --no-cache ca-certificates tzdata curl
+
+WORKDIR /app
+
+COPY --from=go-builder /out/localdex-crawler /usr/local/bin/localdex-crawler
+
+ENV DATABASE_URL=postgres://localdex:localdex@db:5432/localdex?sslmode=disable \
+    CRAWLER_SCHEDULE="0 4 * * *" \
+    CRAWLER_TZ=Asia/Shanghai \
+    CRAWLER_SEASON=latest \
+    CRAWLER_USAGE_FORMATS=single,double \
+    CRAWLER_INTERVAL=4.0 \
+    CRAWLER_REFRESH_RAW=true \
+    CRAWLER_RUN_ON_START=false \
+    CRAWLER_HTTP_ADDR=:3031 \
+    TZ=Asia/Shanghai
+
+RUN mkdir -p /app/data/raw/pokechamdb
+
+VOLUME ["/app/data/raw"]
+
+EXPOSE 3031
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3031/healthz || exit 1
+
+ENTRYPOINT ["/usr/local/bin/localdex-crawler", "--raw-dir", "/app/data/raw"]
+CMD ["daemon"]

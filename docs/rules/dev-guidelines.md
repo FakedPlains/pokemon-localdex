@@ -1,0 +1,139 @@
+# 开发规范与工程约束
+
+> 本文档是 Pokemon LocalDex 的详细工程执行规范，配合根目录 [`AGENTS.md`](../../AGENTS.md) 中的硬性红线共同使用。
+> 架构与表/接口参考见 [`../architecture/overview.md`](../architecture/overview.md)、[`../architecture/database.md`](../architecture/database.md)、[`../architecture/api.md`](../architecture/api.md)。
+
+---
+
+## 一、依赖版本约束（严格锁定）
+
+| 依赖 | 锁定要求 | 原因 |
+| --- | --- | --- |
+| **Go** | `>= 1.25` | `backend/` 后端 API、伤害引擎与爬虫工具链 |
+| **Node.js** | `>= 22` | `frontend/` 构建、单测（`node --test`）与辅助脚本 |
+| **React / ReactDOM** | **固定 `18.3.1`，严禁升级到 19** | Taro 4.2.0 依赖 `react-reconciler@0.29.x`，React 19 会导致小程序运行时报错（`ReactCurrentBatchConfig` 未定义 / React Error #327） |
+| **`@vitejs/plugin-react`** | **固定 `5.x`，严禁升级到 `6.x`** | v6.x 要求 React 19 作为 peer dependency |
+| **Taro 相关包** | **固定 `4.2.0`** | 升级须在微信开发者工具中完整回归全部页面 |
+
+触碰 `frontend/` 依赖时，禁止放宽 React 版本范围，禁止引入会把 React 提升至 19 的安装结果。CI 中删除 `frontend/package-lock.json` 再 `npm install` 是为了避免 Linux native binding（rolldown 等）不匹配，未经 CI 回归前不要移除。
+
+---
+
+## 二、职责边界与分层规范
+
+| 模块 | 职责 | 严禁事项 |
+| --- | --- | --- |
+| `backend/schema/` | PostgreSQL 与 SQLite 的 DDL 唯一真实来源 | 不得把建表 DDL 复制到业务代码或爬虫 |
+| `backend/internal/store/` | 纯单表 GORM 表模型与原子查询（含分批 `IN`、`positionByID`） | 不得跨模型调用、不含业务 DTO 或依赖 `internal/battle`；避免复杂 `JOIN` / `EXISTS` 子查询与 N+1 |
+| `backend/internal/service/` | 业务逻辑、跨表内存组装、DTO 映射、`NameLookup` 适配与伤害计算编排 | 不得依赖 `internal/api` 或直接操作 GORM DB |
+| `backend/internal/battle/` | 纯 Go 伤害计算引擎（`goja` + 嵌入式 `smogon_bundle.js`） | 不得依赖 SQL、HTTP 或磁盘 I/O |
+| `backend/internal/api/` | Gin HTTP 路由、参数校验、CORS/Gzip/图片代理 | 仅依赖 `internal/service`；不得导入 `internal/store`/`internal/battle`、编写 SQL 或嵌入前端静态托管 |
+| `backend/internal/crawler/` | 52Poké & pokechamdb 四层爬虫 | Parser 不写库；Upsert 不解析 HTML；严禁 DDL 或清表 |
+| `frontend/shared-types/` | Web 与小程序共享 TS 类型、常量、纯函数 | 不得含 I/O 或运行时专有 API |
+| `frontend/web/` | React 18 SPA UI 展示 | 不得直连数据库；项目数据请求必须经 `unifiedApi` |
+| `frontend/miniprogram/` | Taro 4.2.0 微信小程序 | 不得引入 Node.js 专有模块；外部图必须走 `SafeImage` |
+
+---
+
+## 三、数据模型、ID 优先与 Schema 变更流程
+
+### 3.1 形态优先与世代范围模型
+- 宝可梦的属性、种族值、特性、图片挂在 `pokemon_forms` 及其子表，而非 `pokemon` 主表。
+- 默认形态统一使用 `form_type = "default"`；`form_key` 仅作为旧 UI / localStorage 兼容别名保留。
+- `form_type` 仅在爬虫写入阶段按 `backend/internal/crawler/form_name_rules.json` 推导一次，运行时代码不做字符串模式匹配。
+- 世代范围查询统一使用：
+  ```sql
+  generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)
+  ```
+- Web 展示层必须通过 `frontend/web/src/utils/helpers.ts` 中的 `resolvePokemonDisplayVariant()` 解析形态/世代展示数据，禁止在页面组件中重复实现形态选择逻辑。
+
+### 3.2 ID 优先查询与存储规范
+- **查询优先级**：
+  - 宝可梦形态：`formId` → `pokemonId + formType` → `pokemonId` 默认形态 → 中文名 fallback。
+  - 招式 / 特性 / 道具：`id` → 中文名 fallback。
+- **前端 state / localStorage 双字段存储**：同时保存数字 ID 与展示名（`pokemonId`+`nameZh`、`formId`+`formKey`/形态名、`abilityId`+`abilityName`、`itemId`+`itemName`、招式优先存 ID）。中文名仅用于展示和降级查询。
+- **招式表接口规范**：前端消费 `learnset/meta` 返回的 `forms: LearnsetFormMeta[]`，请求招式表时必须使用 `formId` 参数（旧 `formKeys` / `formType` / `form` 参数已废弃移除）。
+- **localStorage 迁移**：`frontend/web/src/main.jsx` 启动时异步执行迁移（当前版本 **v4**，标记 `localdex_migration_v4`），通过 `resolveFormId()` 多级匹配将旧中文 `formKey` 迁移到 `formId`，完成后派发 `localdex-migration-done` 事件。
+
+### 3.3 Schema 或 API 可见字段变更 5 步链路
+1. 同步修改 `backend/schema/schema.sql` 与 `backend/schema/schema.postgres.sql`。
+2. 修改 `backend/internal/store/`（表模型与单表查询）及 `backend/internal/service/`（业务 DTO 与组装逻辑）对应领域文件。
+3. 若前端需消费新字段，同步修改 `frontend/shared-types/src/`。
+4. 若字段由爬虫写入，同步修改 `backend/internal/crawler/upsert_*.go`。
+5. 若响应结构变化，同步更新 [`../architecture/api.md`](../architecture/api.md)、Web 调用与小程序调用。
+
+### 3.4 Store & Service 层查询规范
+- `backend/internal/store/` 优先编写**简单单表 SQL 查询**，配合分批 `IN (...)` 查询与 `positionByID` 定位优化，避免复杂 `JOIN`、`EXISTS (SELECT ...)` 及标量子查询。
+- 跨表关联、去重、过滤、排序与 DTO 映射统一在 `backend/internal/service/` 中复用内部批量映射辅助方法（`pokemonMapByID`、`formMapByID`、`defaultFormMapByPokemon`、`currentFormStatsMap`、`itemMapByID` 等）完成。
+- 仅需定位宝可梦 ID 的路径优先使用 `GetPokemonIdentity()` / `FindPokemonIdentity()`。
+
+---
+
+## 四、Battle 引擎规范
+
+- 唯一业务入口：`battle.CalculateDamage(ctx, input, lookup)`（`backend/internal/battle`）。
+- 通过注入的 `NameLookup` 接口解析中→英名称与对战修正；`DamageCalcInput` 保留 ID 优先字段。
+- 升级 `@fakedplains/smogon-calc` 后，必须运行 `make build-smogon-bundle` 重新生成 `backend/internal/battle/smogon_bundle.js`，并跑 `cd backend && go test -v ./internal/battle/...` 验证。
+
+---
+
+## 五、Web 端开发规范（`frontend/web`）
+
+### 5.1 请求与状态 Hooks
+- 所有项目数据请求必须走 `frontend/web/src/utils/api.ts` 中的 `unifiedApi` / `api`，路径以 `/...` 传入（自动拼 `/api` 与 `VITE_API_BASE_URL`）。
+- 优先使用现有 hooks：`useApi(fetchFn, deps)`（单次请求）、`useInfiniteApi(fetchFn, deps)`（无限滚动分页）。
+
+### 5.2 路由与性能
+- 保持 **Hash 路由**（`#/pokedex`、`#/moves` 等），不得随意改为 `BrowserRouter`。
+- 页面级组件在 `App.jsx` 中保持 `React.lazy` + `Suspense` 按需分包加载。
+- 能力值与 EV/SP 计算统一从 `frontend/web/src/utils/statCalcModel.ts` 导入（`convertEvsToSps`、`convertSpsToEvs`、`calculateFinalStat` 等），禁止在其他组件重复实现。
+
+### 5.3 CSS 模块化规范
+- 全部 CSS 放在 `frontend/web/src/styles/`，通过 `index.css` 汇总导入 Vite 打包，**禁止把应用 CSS 放进 `public/`**。
+- 遵循模块前缀命名空间：`shared-`、`nav-`、`pokedex-`、`stat-calc-`、`move-`、`ability-`、`item-`、`team-`、`box-`、`modal-`、`editor-`、`btd-`、`dc-`、`ko-`、`type-chart-`。
+- 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；响应式 `@media` 集中放进 `responsive.css`。
+
+### 5.4 必须复用的公共组件与工具
+- 跨页通用：`WikiLink`、`GenerationTimeline`、`PokemonGrid`、`Modal`、`ViewToggle`、`TypeChip`（支持 `iconOnly`）、`ExternalImage`（自动加 `referrerPolicy="no-referrer"` 与失败占位）。
+- 业务组件：`CustomSelect`、`SearchSelect`、`PokemonConfigCard`、`PokemonEditor`、`PokemonPickerList`、`StatCalculator`。
+- 共享工具：`parseExpandParam()`、`TYPE_BG_COLORS`、`TYPE_BG_COLORS_CARD`、`typeIconSrc()`、`categoryIconSrc()`。
+
+### 5.5 复杂交互模块的特别约定
+- **图鉴详情抽屉（`DrawerContent`）跨 Tab 联动**：
+  - `BattleTab` 必须接收形态级 `formId`，并提供 `onApplyToCalc`（联动 `StatsTab` / `InlineStatCalculator` 的 `applyPreset`）与 `onSearchMove`（联动 `MovesTab` 的 `initialSearch`，整合在初始加载 effect 中，不另起冲突 effect）。
+  - 联动状态由 `DrawerContent` 统一管理，一次性消费后离开 Tab 时清空。
+- **伤害计算页（`DamagePage`）**：
+  - 保留经典 EV ↔ Champions SP 自动转换与形态切换自动绑定必须道具/特性。
+  - 天气与场地分段按钮保持 toggle 行为（再次点击当前选项即清空）。
+  - 道具图片预览使用现有 flex 布局，禁止用绝对定位覆盖输入框。
+  - 招式搜索保持按需搜索 + 防抖，禁止预加载全量招式列表。
+
+---
+
+## 六、微信小程序规范（`frontend/miniprogram`）
+
+- 请求统一通过 `frontend/miniprogram/src/utils/api.js`（`Taro.request`），API 基址经 Taro `defineConstants` 注入 `API_BASE_URL`。
+- 外部图片必须使用 `SafeImage` 组件（自动代理到 `https://wsrv.nl/?url=...` 以满足微信 `downloadFile` 合法域名白名单）。
+- 新增共享常量时，同步维护 Web 端（`frontend/shared-types` / `frontend/web`）与 `frontend/miniprogram/src/utils/constants.js`。
+- 严禁引入 Node.js 专有模块；构建产物 `frontend/miniprogram/dist/` 不得提交。
+- UI 视觉与交互遵循 [`.claude/mvp/design-guide.md`](../../.claude/mvp/design-guide.md)。
+
+---
+
+## 七、爬虫与数据安全规范
+
+- 详细采集规范见 [`../architecture/crawler.md`](../architecture/crawler.md)。
+- 核心底线：仅限 52Poké Wiki 与 pokechamdb.com；缓存优先、保留限速与自定义 UA；简体 `variant=zh-hans` + OpenCC 兜底；NFKC 标准化；增量 upsert 且保护非空 `name_en`；严禁 DDL 或清表；开发先用 `--dry-run` / `--limit` / `--pokemon` 小范围验证。
+- 严禁提交任何私密 `.env` 文件（`frontend/web/.env.local`、`frontend/miniprogram/.env`、`deploy/*/.env` 等）及生成物/缓存目录（`frontend/dist/`、`backend/bin/`、`data/raw/`、`data/cache/`、SQLite WAL/SHM）。
+
+---
+
+## 八、验证与发布前检查清单
+
+按改动范围执行对应验证：
+
+- [ ] **Go 后端 / Store / Battle / Crawler**：`make test-go`（或按子包 `cd backend && go test -v ./internal/<pkg>/...`）全部通过
+- [ ] **Web 前端**：`make build-web && make test-web` 无报错；涉及视觉或交互改动已在浏览器实测核验
+- [ ] **微信小程序**：`cd frontend && npm run build:weapp` 无报错（涉及 Taro/页面结构改动在微信开发者工具核验）
+- [ ] **爬虫解析改动**：先小范围 `--dry-run` 验证输出，再按需小范围写库，确认未意外改动 `data/sqlite/localdex.sqlite`（非数据任务）
+- [ ] **安全与文档**：未提交私密 `.env` 或临时产物；若架构/API/Schema/待办状态有变，已同步更新对应文档与 [`../backlog/INDEX.md`](../backlog/INDEX.md)

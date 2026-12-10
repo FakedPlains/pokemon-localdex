@@ -1,0 +1,22 @@
+# Caddy reverse proxy configuration for split frontend/backend deployment.
+# Set DOMAIN=dex.example.com and API_UPSTREAM=api:3030 in deploy/web/.env for automatic HTTPS.
+{$DOMAIN::80} {
+	encode zstd gzip
+
+	# API routes -> standalone Go API container (or remote API host via API_UPSTREAM)
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM:api:3030} {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Static Web SPA -> standalone Nginx Web container
+	handle {
+		reverse_proxy web:80
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+}

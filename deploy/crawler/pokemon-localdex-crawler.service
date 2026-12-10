@@ -1,0 +1,24 @@
+[Unit]
+Description=Pokemon LocalDex Scheduled Usage Crawler Daemon
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/pokemon-localdex
+Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable
+Environment=CRAWLER_SCHEDULE=0 4 * * *
+Environment=CRAWLER_TZ=Asia/Shanghai
+Environment=CRAWLER_SEASON=latest
+Environment=CRAWLER_USAGE_FORMATS=single,double
+Environment=CRAWLER_INTERVAL=4.0
+Environment=CRAWLER_REFRESH_RAW=true
+Environment=CRAWLER_RUN_ON_START=false
+Environment=CRAWLER_HTTP_ADDR=127.0.0.1:3031
+Environment=CRAWLER_TRIGGER_TOKEN=
+ExecStart=/opt/pokemon-localdex/backend/bin/localdex-crawler --raw-dir /opt/pokemon-localdex/data/raw daemon
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

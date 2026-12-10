@@ -1,0 +1,31 @@
+{
+  "name": "pokemon-localdex-frontend",
+  "private": true,
+  "version": "0.2.0",
+  "workspaces": [
+    "web",
+    "miniprogram",
+    "shared-types"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @pokemon-localdex/web",
+    "dev:web": "npm run dev -w @pokemon-localdex/web",
+    "build": "npm run build -w @pokemon-localdex/web",
+    "build:web": "npm run build -w @pokemon-localdex/web",
+    "dev:weapp": "npm run dev:weapp -w @pokemon-localdex/miniprogram",
+    "build:weapp": "npm run build:weapp -w @pokemon-localdex/miniprogram",
+    "check:web:static": "eslint --no-inline-config web/src --ext .js,.jsx,.ts,.tsx",
+    "check:web:type": "tsc --noEmit -p web/tsconfig.json",
+    "check:web:unit": "node --test web/src/**/*.test.mjs",
+    "check:web": "npm run check:web:type && npm run check:web:static && npm run check:web:unit"
+  },
+  "dependencies": {
+    "@fakedplains/smogon-calc": "^0.11.1"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "6.21.0",
+    "@typescript-eslint/parser": "6.21.0",
+    "eslint": "8.41.0",
+    "typescript": "6.0.3"
+  }
+}

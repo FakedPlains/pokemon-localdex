@@ -1,0 +1,284 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Independent modular VPS deployment script (GHCR image pull — zero on-server compilation)
+#
+# Each service owns its own compose file & .env config under deploy/<service>/:
+#   deploy/db/       (Unified single-instance PostgreSQL 16 template; launch per env with --name & --env-file)
+#   deploy/api/      (Go API -> GHCR)
+#   deploy/crawler/  (Scheduled usage crawler -> GHCR)
+#   deploy/web/      (Web SPA + optional Caddy HTTPS -> GHCR)
+#
+# Usage:
+#   ./deploy/deploy.sh db --name localdex-db-prd  --env-file deploy/db/.env.prd   # Start prd PG & create localdex-net
+#   ./deploy/deploy.sh db --name localdex-db-test --env-file deploy/db/.env.test  # Start isolated test PG
+#   ./deploy/deploy.sh db                                                         # Start PG using deploy/db/.env
+#   ./deploy/deploy.sh api                       # Pull & restart API only
+#   ./deploy/deploy.sh crawler                   # Pull & restart Crawler only
+#   ./deploy/deploy.sh web                       # Pull & restart Web only
+#   ./deploy/deploy.sh web --with-proxy          # Pull & restart Web + Caddy HTTPS
+#   ./deploy/deploy.sh                           # Deploy all app services (api + crawler + web)
+#   ./deploy/deploy.sh --with-proxy              # Deploy api + crawler + web + Caddy HTTPS
+#   ./deploy/deploy.sh api --tag sha-abc1234     # Deploy or rollback API to specific GHCR tag
+#   ./deploy/deploy.sh --tag sha-abc1234         # Deploy or rollback all app services to tag
+#
+# Backwards-compatible flags:
+#   --init-db          (alias for `db`)
+#   --service <name>   (alias for positional service name: db|api|crawler|web)
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DEPLOY_DIR="$ROOT_DIR/deploy"
+
+WITH_PROXY=false
+TAG_OVERRIDE=""
+NAME_OVERRIDE=""
+ENV_FILE_OVERRIDE=""
+TARGETS=()
+
+usage() {
+  sed -n '4,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    db|api|crawler|web|all)
+      TARGETS+=("$1")
+      ;;
+    --init-db)
+      TARGETS+=("db")
+      ;;
+    --with-proxy)
+      WITH_PROXY=true
+      ;;
+    --tag)
+      shift
+      if [ "$#" -eq 0 ]; then
+        echo "[deploy] Error: --tag requires a value" >&2
+        exit 1
+      fi
+      TAG_OVERRIDE="$1"
+      ;;
+    -p|--name)
+      shift
+      if [ "$#" -eq 0 ]; then
+        echo "[deploy] Error: --name requires a Compose project name" >&2
+        exit 1
+      fi
+      NAME_OVERRIDE="$1"
+      ;;
+    -e|--env-file)
+      shift
+      if [ "$#" -eq 0 ]; then
+        echo "[deploy] Error: --env-file requires a file path" >&2
+        exit 1
+      fi
+      ENV_FILE_OVERRIDE="$1"
+      ;;
+    --service)
+      shift
+      if [ "$#" -eq 0 ]; then
+        echo "[deploy] Error: --service requires a value (db|api|crawler|web)" >&2
+        exit 1
+      fi
+      TARGETS+=("$1")
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "[deploy] Unknown argument: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+  shift
+done
+
+# Default target: all stateless app services (db is managed separately via `deploy.sh db`)
+if [ "${#TARGETS[@]}" -eq 0 ]; then
+  TARGETS=("api" "crawler" "web")
+else
+  EXPANDED=()
+  for t in "${TARGETS[@]}"; do
+    if [ "$t" = "all" ]; then
+      EXPANDED+=("api" "crawler" "web")
+    else
+      EXPANDED+=("$t")
+    fi
+  done
+  TARGETS=("${EXPANDED[@]}")
+fi
+
+if [ "${#TARGETS[@]}" -gt 1 ] && { [ -n "$NAME_OVERRIDE" ] || [ -n "$ENV_FILE_OVERRIDE" ]; }; then
+  echo "[deploy] Error: --name and --env-file can only be used with a single service target (e.g. 'db')." >&2
+  exit 1
+fi
+
+abs_path() {
+  local p="$1"
+  echo "$(cd "$(dirname "$p")" && pwd)/$(basename "$p")"
+}
+
+resolve_env_file() {
+  local svc="$1"
+  if [ -z "$ENV_FILE_OVERRIDE" ]; then
+    local default_env="$DEPLOY_DIR/$svc/.env"
+    if [ ! -f "$default_env" ]; then
+      echo "[deploy] Error: Missing $default_env" >&2
+      echo "         Run: cp deploy/$svc/.env.example deploy/$svc/.env" >&2
+      echo "         Or pass --env-file <path> (e.g. deploy/$svc/.env.prd)" >&2
+      exit 1
+    fi
+    echo "$default_env"
+    return
+  fi
+
+  if [ -f "$ENV_FILE_OVERRIDE" ]; then
+    abs_path "$ENV_FILE_OVERRIDE"
+  elif [ -f "$DEPLOY_DIR/$svc/$ENV_FILE_OVERRIDE" ]; then
+    abs_path "$DEPLOY_DIR/$svc/$ENV_FILE_OVERRIDE"
+  else
+    echo "[deploy] Error: Env file not found: $ENV_FILE_OVERRIDE" >&2
+    exit 1
+  fi
+}
+
+require_network() {
+  local net="${1:-localdex-net}"
+  if ! docker network inspect "$net" >/dev/null 2>&1; then
+    echo "[deploy] Error: Docker network '${net}' does not exist." >&2
+    echo "         Start the corresponding DB instance via './deploy/deploy.sh db --name ... --env-file ...' first," >&2
+    echo "         or run 'docker network create ${net}' (if using an external DB)." >&2
+    exit 1
+  fi
+}
+
+wait_http() {
+  local label="$1"
+  local url="$2"
+  local svc_dir="$3"
+  local svc_name="$4"
+  local env_file="$5"
+  local project_args=()
+  if [ -n "$NAME_OVERRIDE" ]; then
+    project_args=(-p "$NAME_OVERRIDE")
+  fi
+  echo "[deploy] Waiting for $label health check on $url..."
+  local ok=false
+  for _ in $(seq 1 20); do
+    if curl -fsS "$url" >/dev/null 2>&1; then
+      echo "[deploy] $label is healthy ($url)"
+      ok=true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$ok" != true ]; then
+    echo "[deploy] $label health check failed; recent logs:" >&2
+    (cd "$svc_dir" && docker compose "${project_args[@]}" --env-file "$env_file" logs --tail=50 "$svc_name")
+    exit 1
+  fi
+}
+
+deploy_db() {
+  local svc_dir="$DEPLOY_DIR/db"
+  local env_file
+  env_file="$(resolve_env_file "db")"
+  local project_args=()
+  if [ -n "$NAME_OVERRIDE" ]; then
+    project_args=(-p "$NAME_OVERRIDE")
+  fi
+  echo "[deploy] Starting standalone PostgreSQL instance (env=${env_file}${NAME_OVERRIDE:+, name=${NAME_OVERRIDE}})..."
+  (
+    cd "$svc_dir"
+    docker compose "${project_args[@]}" --env-file "$env_file" up -d
+    docker compose "${project_args[@]}" --env-file "$env_file" ps
+  )
+}
+
+deploy_api() {
+  local svc_dir="$DEPLOY_DIR/api"
+  local env_file
+  env_file="$(resolve_env_file "api")"
+  local project_args=()
+  if [ -n "$NAME_OVERRIDE" ]; then
+    project_args=(-p "$NAME_OVERRIDE")
+  fi
+  (
+    cd "$svc_dir"
+    # shellcheck disable=SC1090
+    set -a && source "$env_file" && set +a
+    require_network "${DOCKER_NETWORK:-localdex-net}"
+    if [ -n "$TAG_OVERRIDE" ]; then
+      export IMAGE_TAG="$TAG_OVERRIDE"
+    fi
+    echo "[deploy] Pulling & starting API (tag=${IMAGE_TAG:-latest}, network=${DOCKER_NETWORK:-localdex-net})..."
+    docker compose "${project_args[@]}" --env-file "$env_file" pull
+    docker compose "${project_args[@]}" --env-file "$env_file" up -d --remove-orphans
+    wait_http "API" "http://127.0.0.1:${API_PORT:-3030}/api/health" "$svc_dir" "api" "$env_file"
+  )
+}
+
+deploy_crawler() {
+  local svc_dir="$DEPLOY_DIR/crawler"
+  local env_file
+  env_file="$(resolve_env_file "crawler")"
+  local project_args=()
+  if [ -n "$NAME_OVERRIDE" ]; then
+    project_args=(-p "$NAME_OVERRIDE")
+  fi
+  (
+    cd "$svc_dir"
+    # shellcheck disable=SC1090
+    set -a && source "$env_file" && set +a
+    require_network "${DOCKER_NETWORK:-localdex-net}"
+    if [ -n "$TAG_OVERRIDE" ]; then
+      export IMAGE_TAG="$TAG_OVERRIDE"
+    fi
+    echo "[deploy] Pulling & starting Crawler (tag=${IMAGE_TAG:-latest}, network=${DOCKER_NETWORK:-localdex-net})..."
+    docker compose "${project_args[@]}" --env-file "$env_file" pull
+    docker compose "${project_args[@]}" --env-file "$env_file" up -d --remove-orphans
+    wait_http "Crawler" "http://127.0.0.1:${CRAWLER_PORT:-3031}/healthz" "$svc_dir" "crawler" "$env_file"
+  )
+}
+
+deploy_web() {
+  local svc_dir="$DEPLOY_DIR/web"
+  local env_file
+  env_file="$(resolve_env_file "web")"
+  local project_args=()
+  if [ -n "$NAME_OVERRIDE" ]; then
+    project_args=(-p "$NAME_OVERRIDE")
+  fi
+  (
+    cd "$svc_dir"
+    # shellcheck disable=SC1090
+    set -a && source "$env_file" && set +a
+    require_network "${DOCKER_NETWORK:-localdex-net}"
+    if [ -n "$TAG_OVERRIDE" ]; then
+      export IMAGE_TAG="$TAG_OVERRIDE"
+    fi
+    local profile_args=()
+    if [ "$WITH_PROXY" = true ]; then
+      profile_args=(--profile proxy)
+    fi
+    echo "[deploy] Pulling & starting Web${WITH_PROXY:+ + Caddy} (tag=${IMAGE_TAG:-latest}, network=${DOCKER_NETWORK:-localdex-net})..."
+    docker compose "${project_args[@]}" --env-file "$env_file" "${profile_args[@]}" pull
+    docker compose "${project_args[@]}" --env-file "$env_file" "${profile_args[@]}" up -d --remove-orphans
+    wait_http "Web" "http://127.0.0.1:${WEB_PORT:-8080}/healthz" "$svc_dir" "web" "$env_file"
+  )
+}
+
+for target in "${TARGETS[@]}"; do
+  case "$target" in
+    db) deploy_db ;;
+    api) deploy_api ;;
+    crawler) deploy_crawler ;;
+    web) deploy_web ;;
+    *)
+      echo "[deploy] Unknown service: $target (expected: db|api|crawler|web)" >&2
+      exit 1
+      ;;
+  esac
+done
