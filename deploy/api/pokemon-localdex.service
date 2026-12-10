@@ -1,0 +1,19 @@
+[Unit]
+Description=Pokemon LocalDex Go API Server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/pokemon-localdex
+Environment=HOST=127.0.0.1
+Environment=PORT=3030
+Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable
+Environment=IMAGE_CACHE_DIR=/opt/pokemon-localdex/data/cache/images
+Environment=ALLOWED_ORIGINS=*
+ExecStart=/opt/pokemon-localdex/backend/bin/localdex-api
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

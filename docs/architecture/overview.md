@@ -1,0 +1,182 @@
+# 系统架构与总览
+
+> **权威定位**：本文档描述 Pokemon LocalDex 的整体定位、目录组织、分层架构、数据流向、环境变量与独立服务器部署拓扑。
+> 工程规范与强约束见 [`../rules/dev-guidelines.md`](../rules/dev-guidelines.md) 与 [`../../AGENTS.md`](../../AGENTS.md)。
+
+---
+
+## 一、项目定位与技术选型
+
+Pokemon LocalDex 是一个面向宝可梦玩家与对战研究者的资料库及对战辅助工具，核心设计目标：
+
+1. **数据源权威可控**：基础资料全部来源于 [52Poké Wiki](https://wiki.52poke.com/)，Champions 排位使用率数据来源于 [pokechamdb.com](https://pokechamdb.com/)。
+2. **前后端完全解耦**：`backend/` 为独立 Go 1.25+ 模块（纯 API + 爬虫 + 迁移工具，零 Node.js 运行时依赖）；`frontend/` 为独立 Node.js 22+ npm workspace（Web SPA + 微信小程序 + 共享类型包）。
+3. **独立服务器自主部署**：支持 Docker Compose（`db` PostgreSQL 16 + `api` Go Gin + `web` Nginx + 可选 `caddy` 自动 HTTPS）与裸机单二进制 + systemd 部署；同时保留纯 Go SQLite 驱动供本地测试与离线回退。
+4. **多端共享统一后端**：Web SPA 与微信小程序均通过同一套 RESTful Go API 获取数据并执行伤害计算。
+
+### 运行模式对比
+
+| 模式 | 前端 | 后端 API | 数据库 | 适用场景 |
+| --- | --- | --- | --- | --- |
+| **生产模式（Docker Compose）** | Nginx 独立容器（`frontend/dist/`） | Go 独立容器（`localdex-api :3030`） | 独立 PostgreSQL 16 容器（`pg_data` 持久化） | 独立服务器生产部署 |
+| **本地开发（远程测试 PG）** | Vite dev server（`:5173`，代理 `/api`） | `make dev-api`（`:3030`） | VPS 测试库 PostgreSQL 16（SSH 隧道 `127.0.0.1:5433`） | 贴近生产的日常开发与联调 |
+| **小程序模式** | Taro 4.2.0 微信小程序 | Go API（生产/本地） | PostgreSQL 16 | 移动端微信入口 |
+
+---
+
+## 二、仓库目录结构
+
+```text
+pokemon-localdex/
+├── backend/                             Go 后端独立模块（go.mod / go.sum, Go 1.25+）
+│   ├── Dockerfile                       纯 Go 两阶段构建（产出 api / crawler / migrate）
+│   ├── schema/                          数据库 DDL 唯一真实来源（33 张表）
+│   │   ├── schema.postgres.sql          PostgreSQL 16 Schema
+│   │   └── schema.sql                   SQLite Schema（单元测试与回退）
+│   ├── cmd/
+│   │   ├── api/main.go                  纯 Go HTTP API 入口（Cobra）
+│   │   ├── crawler/main.go              Go 爬虫 CLI 入口（Cobra + Colly, 12 个子命令）
+│   │   └── migrate/main.go              SQLite → PostgreSQL 批量迁移 CLI（pgx.CopyFrom）
+│   └── internal/
+│       ├── api/                         Gin 路由、CORS 白名单、Gzip、图片代理中间件
+│       ├── store/                       GORM 单表查询层（PostgreSQL 16）
+│       ├── battle/                      纯 Go 伤害计算引擎（goja + //go:embed smogon_bundle.js）
+│       └── crawler/                     四层爬虫（工具/解析/写库/form_name_rules.json）
+│
+├── frontend/                            前端独立 npm workspace（Node.js 22+）
+│   ├── Dockerfile                       Node 22 构建 + nginx:1.27-alpine 静态托管镜像
+│   ├── nginx.conf.template              支持 API_UPSTREAM 环境变量反代 /api/*
+│   ├── web/                             React 18.3.1 + Vite Web SPA（输出 frontend/dist/）
+│   │   └── src/
+│   │       ├── App.jsx                  Hash 路由入口（React.lazy 按页分拆）
+│   │       ├── main.jsx                 挂载点 + 启动异步 localStorage v4 迁移
+│   │       ├── pages/                   9 个页面组件（含 KoAnalysisPage 内嵌于 DamagePage Tab）
+│   │       ├── components/              公共 UI 与业务组件（pokedex/damage/ko/teams 等）
+│   │       ├── hooks/                   useApi / useInfiniteApi / useKoAnalysis
+│   │       ├── utils/                   api / helpers / statCalcModel / teamStorage / migrateStorage / showdownFormat / teamAnalysis / usagePreset / imageProxy
+│   │       └── styles/                  模块化 CSS（经 index.css 统一导入 Vite 打包）
+│   ├── miniprogram/                     Taro 4.2.0 + React 18.3.1 微信小程序
+│   │   ├── config/                      Taro Webpack 5 配置（defineConstants 注入 API_BASE_URL）
+│   │   └── src/                         10 个页面（4 TabBar + 6 子页）、SafeImage/TypeChip/StatBar 等
+│   └── shared-types/                    共享 TypeScript 类型与常量（@pokemon-localdex/store-types）
+│
+├── deploy/                              生产部署脚本与配置（deploy.sh / Caddyfile / nginx.conf / systemd）
+├── scripts/                             辅助工具脚本（build-smogon-bundle.mjs / fill-form-names.mjs / 历史 seed SQL）
+├── data/
+│   ├── sqlite/localdex.sqlite           本地基础数据库快照 [Git LFS]
+│   ├── raw/                             爬虫原始页面缓存 [gitignored]
+│   └── cache/images/                    图片代理磁盘缓存 [gitignored]
+├── docs/                                结构化项目文档（见 docs/README.md）
+├── Makefile                             根目录开发/构建/测试/迁移/Docker 快捷入口
+├── docker-compose.yml                   独立服务器编排（db + api + web + 可选 caddy profile）
+└── .github/workflows/build-and-deploy.yml  前后端并行 CI 测试构建 + SSH 自动部署
+```
+
+---
+
+## 三、架构分层详解
+
+### 3.1 采集层（`backend/cmd/crawler` + `backend/internal/crawler`）
+
+基于 **Cobra + Colly + goquery** 的纯 Go 爬虫，按四层解耦：
+- **基础工具层**：`constants.go`、`text.go`、`urls.go`、`form_rules.go`、`fetcher.go`（缓存优先、限速、curl 降级、`variant=zh-hans` + OpenCC 兜底）。
+- **解析层**（`parser_*.go`）：纯 HTML / RSC payload 解析，只产出 Go 结构体，**不接触数据库**。
+- **写库层**（`db.go`、`pg_driver.go`、`upsert_*.go`、`form_items.go`）：通过 `pgx-rebind` 支持 PostgreSQL 与 SQLite 双写，严格遵守 **DML-only 增量 upsert**，**不解析 HTML、不执行 DDL**。
+- **CLI 调度层**（`backend/cmd/crawler/main.go`）：组装管道，共提供 12 个子命令。
+
+详见 [`crawler.md`](./crawler.md)。
+
+### 3.2 存储层（`backend/internal/store`）与服务层（`backend/internal/service`）
+
+后端采用严格单向分层 `cmd/api → internal/api → internal/service → internal/store & internal/battle`：
+- **纯单表存储层（`backend/internal/store`）**：基于 **GORM**，按模型边界拆分（`store.go`、`pokemon.go`、`evolution.go`、`learnset.go`、`move.go`、`ability.go`、`item.go`、`field_effect.go`、`champions.go`、`champions_usage.go`、`battle_effect.go`），仅提供单表表模型、分批 `IN (...)` 查询与 `positionByID` 定位优化，不含跨模型调用、DTO 格式化或 `internal/battle` 依赖。
+  - **纯 PostgreSQL 驱动**：统一通过 `DATABASE_URL`（`postgres://` / `postgresql://`）连接 PostgreSQL 16。
+- **业务服务层（`backend/internal/service`）**：编排单表 Store 查询，在 Go 内存中完成跨表关联组装、过滤、排序、DTO 映射、全局搜索（`search.go`）、Showdown 名称解析（`resolve.go`），并实现 `battle.NameLookup` 接口与 `CalculateDamage` 编排（`battle.go`）。
+
+详见 [`database.md`](./database.md)。
+
+### 3.3 伤害计算层（`backend/internal/battle`）
+
+- **唯一入口**：`battle.CalculateDamage(ctx, input, lookup)`。
+- **零外部运行时依赖**：使用纯 Go JS 引擎 `goja`（配合 `sync.Pool` 复用 VM）加载 `//go:embed smogon_bundle.js` 执行 `@fakedplains/smogon-calc`，支持 Gen 0（Champions SP 模式）及 Gen 1–9。
+- **完全解耦**：不依赖 SQL、HTTP 或文件系统，通过注入 `NameLookup` 接口完成 ID 优先的中→英名称解析与对战修正查询。
+- 升级 `@fakedplains/smogon-calc` 时通过 `make build-smogon-bundle`（执行 `scripts/build-smogon-bundle.mjs`）重新生成 `smogon_bundle.js`。
+
+### 3.4 HTTP API 层（`backend/internal/api` + `backend/cmd/api`）
+
+- 基于 **Gin**，纯 API 服务，不托管前端静态文件；未知路径统一返回 JSON `404`。
+- 所有路由同时挂载在根路径 `/` 与 `/api` 前缀下，兼容 Vite dev proxy、Nginx/Caddy 同源反代与独立 API 域名直连。
+- 内置 `gin-contrib/cors`（支持 `ALLOWED_ORIGINS` 白名单）、`gin-contrib/gzip`、高频 GET `Cache-Control: public, max-age=300` 及 52Poké 防盗链图片代理（`GET /api/image-proxy`，带磁盘缓存）。
+
+详见 [`api.md`](./api.md)。
+
+### 3.5 Web 展示层（`frontend/web`）
+
+- **技术栈**：React 18.3.1 + Vite + TypeScript/JSX，采用 **Hash 路由**（`#/pokedex`、`#/moves`、`#/abilities`、`#/items`、`#/field-effects`、`#/teams`、`#/damage`、`#/ko`、`#/typechart`），全部页面采用 `React.lazy` 分包加载。
+- **9 个页面模块**：
+  - 资料库下拉：`PokedexPage`（列表/表格/详情抽屉/使用率排行）、`MovesPage`、`AbilitiesPage`、`ItemsPage`、`FieldEffectsPage`。
+  - 对战与工具：`TeamsPage`（盒子/6 槽队伍/综合分析面板/Showdown 导入导出/分享长图）、`DamagePage`（伤害计算器 + 内嵌 `KoAnalysisPage` Tab）、`TypeChartPage`。
+- **核心前端机制**：
+  - 统一请求封装：`frontend/web/src/utils/api.ts`（`unifiedApi`）+ `useApi` / `useInfiniteApi`。
+  - 形态/世代展示单一转换入口：`resolvePokemonDisplayVariant()`（`utils/helpers.ts`）。
+  - 能力值与 EV/SP 计算单一来源：`utils/statCalcModel.ts`。
+  - 队伍与盒子保存在浏览器 `localStorage`（ID 优先 schema，启动时异步执行 v4 迁移并派发 `localdex-migration-done`）。
+
+### 3.6 微信小程序展示层（`frontend/miniprogram`）
+
+- **技术栈**：Taro 4.2.0 + React 18.3.1 + Webpack 5（AppID：`wx6f183945e108152a`）。
+- **页面结构**：4 个 TabBar 页（`pokedex`、`database`、`teams`、`profile`）+ 6 个子页面（`pokemon-detail`、`move-detail`、`ability-detail`、`item-detail`、`damage`、`type-chart`）。
+- **数据与图片**：通过 `utils/api.js`（`Taro.request`）复用 Go 后端 API（基址由 `API_BASE_URL` 编译时注入）；外部图片统一通过 `SafeImage` 走 `wsrv.nl` 代理以符合微信合法域名要求。UI 设计规范见 [`.claude/mvp/design-guide.md`](../../.claude/mvp/design-guide.md)。
+
+### 3.7 共享类型包（`frontend/shared-types`）
+
+包名 `@pokemon-localdex/store-types`，供 Web 端与小程序端共享接口返回类型、常量（世代、版本、属性、性格、对战效果枚举等）和纯工具函数，不含 I/O。
+
+---
+
+## 四、数据流与部署拓扑
+
+### 4.1 采集与查询数据流
+
+```text
+[52Poké Wiki] / [pokechamdb.com]
+       │  Colly / curl (缓存优先 → data/raw/)
+       ▼
+Go Crawler (localdex-crawler, DML-only Upsert)
+       │  pgx-rebind / SQLite
+       ▼
+PostgreSQL 16 (主库)  ◄── localdex-migrate ──  data/sqlite/localdex.sqlite (LFS 初始快照/测试)
+       │  GORM 单表分批查询
+       ▼
+Go API Server (Gin, :3030, 内嵌 goja 伤害引擎 + 图片代理)
+       ├──► Web SPA (Nginx 静态托管 / Vite dev proxy, /api/*)
+       └──► 微信小程序 (Taro.request + wsrv.nl 图片代理)
+```
+
+### 4.2 独立服务器生产拓扑
+
+```text
+Edge Reverse Proxy: Caddy (docker-compose --profile proxy) 或 宿主机 Nginx (HTTPS 443)
+  ├── /api/*  ──► api 容器 (pokemon-localdex-api, Go Gin, :3030)
+  │                 ├── DATABASE_URL ──► db 容器 (postgres:16-alpine, pg_data 卷)
+  │                 └── /app/data    ──► api_cache 卷（图片代理与爬虫缓存）
+  └── /*      ──► web 容器 (pokemon-localdex-web, nginx:1.27-alpine, :80)
+                    └── 静态托管 frontend/dist/（支持 API_UPSTREAM 内网反代或 VITE_API_BASE_URL 直连）
+```
+
+### 4.3 环境变量一览
+
+| 作用域 | 变量 | 说明 |
+| --- | --- | --- |
+| **Go API (`backend/cmd/api`)** | `DATABASE_URL` | PostgreSQL 连接串（必填） |
+| | `HOST` / `PORT` | 监听地址与端口，默认 `0.0.0.0:3030` |
+| | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*` |
+| | `IMAGE_CACHE_DIR` | 图片代理磁盘缓存目录，默认 `data/cache/images` |
+| **Go Crawler (`backend/cmd/crawler`)** | `DATABASE_URL` | 目标 PostgreSQL 数据库连接串（必填） |
+| | `RAW_DIR` | 原始页面缓存目录，默认 `data/raw` |
+| **Web 构建 & 容器 (`frontend/`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（留空走同源 `/api`） |
+| | `API_UPSTREAM` | 前端 Nginx 反代 `/api/*` 的上游地址（默认 `api:3030`） |
+| **小程序 (`frontend/miniprogram`)** | `API_BASE_URL` | 编译时注入的后端 API 基址 |
+| **CI/CD (`.github/workflows/build-and-deploy.yml`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` | 推送 `main` 或 `v*` 标签自动构建推送 GHCR 镜像，并 SSH 触发 VPS 拉取重启 |
+
+> 生产部署按组件完全拆分在 `deploy/` 下，各自维护独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像 + systemd）、`deploy/crawler/`（GHCR 定时使用率爬虫镜像 + systemd）、`deploy/web/`（GHCR Web 镜像 + `Caddyfile` + `nginx.conf`）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | crawler | web | all`、`--name`、`--env-file`、`--tag`、`--with-proxy`）。一次性存量迁移 `backend/cmd/migrate` 仅通过 `make migrate-pg` 手动执行，不打入线上 Docker 镜像。

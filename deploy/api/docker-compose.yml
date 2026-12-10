@@ -1,0 +1,48 @@
+# ==============================================================================
+# Standalone Go API Service (Pulled from GHCR)
+#
+# Prerequisite:
+#   - Shared Docker network `localdex-net` exists (created by `deploy/db`, or run
+#     `docker network create localdex-net` if connecting to an external database)
+#   - If GHCR package is private, run `docker login ghcr.io` once on the VPS
+#
+# Independent deployment:
+#   cd deploy/api
+#   cp .env.example .env   # fill in DATABASE_URL & ALLOWED_ORIGINS
+#   docker compose pull && docker compose up -d
+# ==============================================================================
+
+name: localdex-api
+
+services:
+  api:
+    image: "ghcr.io/${GHCR_OWNER:-fakedplains}/pokemon-localdex-api:${IMAGE_TAG:-latest}"
+    container_name: pokemon-localdex-api
+    restart: unless-stopped
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-3030}:3030"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3030"
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required in deploy/api/.env}"
+      IMAGE_CACHE_DIR: "/app/data/cache/images"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-*}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - api_cache:/app/data
+    networks:
+      - localdex-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3030/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+networks:
+  localdex-net:
+    name: "${DOCKER_NETWORK:-localdex-net}"
+    external: true
+
+volumes:
+  api_cache:

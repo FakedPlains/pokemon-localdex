@@ -1,0 +1,79 @@
+# 待办事项与演进总览（AI Agent 任务调度表）
+
+> **权威入口**：本文档将分散在审查记录、功能规划与爬虫演进中的所有有效待办去重汇总并统一编号。
+> AI Agent 认领后续任务时，**按优先级从上到下挑选 `[ ]` 条目**，阅读「详细设计/上下文」链接后直接定位「涉及路径」实施，完成后同步勾选本表与对应明细文档。
+
+---
+
+## 一、编号体系与优先级说明
+
+- **前缀分类**：
+  - `BUG-*`：已验证的正确性缺陷 / 查询一致性问题（优先修复）
+  - `FEAT-*`：面向对战玩家的新功能与体验升级
+  - `DATA-*`：数据库 Schema、历史数据补全与爬虫自动化演进
+  - `ARCH-*`：架构治理、性能与工程基础设施优化
+- **优先级**：`P1`（近期高优） > `P2`（中期规划） > `P3`（长期演进）
+
+---
+
+## 二、待办总表（按优先级与分类）
+
+### 2.1 缺陷与正确性修复（`BUG-*`）
+
+> 详细根因分析与实库证据见 [`review-db-and-logic.md`](./review-db-and-logic.md)。
+
+| 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
+| :---: | :---: | :---: | --- | --- | --- |
+| `[x]` | **BUG-01** | P1 | `GetPokemonByAbility` 改为形态级反查（采用方案 A：排除 `gigantamax` 并折叠与默认形态同属性/同隐藏标记的纯外观 `alternate` 形态，保留 Mega/原始/地区/异属性等形态；备选方案 B 已记录），返回 `formId`/`formType`/`formName` 与对应形态图，Web 与小程序支持形态展示与跳入指定形态 | `backend/internal/{store,service}/`, `frontend/{shared-types,web,miniprogram}/` | `make test-go && make test-web` |
+| `[x]` | **BUG-02** | P1 | 修复 `ListMoves` / `ListAbilities` 的 `generation` 筛选语义，改按主表 `introduced_generation` 过滤（替代仅覆盖有差异文本的 `*_generation_records`） | `backend/internal/store/catalog.go` | `cd backend && go test -v ./internal/store/... ./internal/api/...` |
+| `[ ]` | **BUG-03** | P1 | 修复剩余 1 处 Store/Service 查询一致性：(1) ~~`GetPokemonCardPosition` 分支对齐 `ListPokemon`（`sort=usage`/`speed`）~~（已完成）；(2) ~~`ListPokemon` & `GetPokemonEvolution` 属性/特性查询固定当前世代~~（已完成）；(3) `GetPokemonUsage` 无 `formId` 时补稳定排序且修复 `teammateMap` ID 冲突 | `backend/internal/service/champions.go`, `backend/internal/store/champions_usage.go` | `cd backend && go test -v ./internal/service/...` |
+| `[ ]` | **BUG-04** | P1 | 伤害计算包装层与 `smogon_bundle.js` 准确性改进：(1) `build-smogon-bundle.mjs` 中 `typeEffectiveness` 与 `engine.go` 中 `buildBreakdown` 尽量复用 `smogon-calc` 真实结果而非硬编码/另算，补展示 `DefenderTera`，前端 `damageCalculation.ts` 使用后端返回的 `moveType`；(2) 升级 `@fakedplains/smogon-calc` 并重编 bundle 补齐 Champions（Gen 0）缺失的 105 个形态 | `scripts/build-smogon-bundle.mjs`, `backend/internal/battle/{engine.go,constants.go,smogon_bundle.js}`, `frontend/web/src/components/damage/damageCalculation.ts` | `make build-smogon-bundle && make test-go && make test-web` |
+| `[ ]` | **BUG-05** | P1 | 补齐 pokechamdb 使用率别名映射（`诅咒之符→咒术之符`、`诅咒之躯→咒术之躯`、`引爆→诱爆`）并执行 `usage-relink` 清理空外键 | `backend/internal/crawler/upsert_champions.go` | `cd backend && go test -v ./internal/crawler/...` + `usage-relink` |
+
+### 2.2 产品功能演进（`FEAT-*`）
+
+> 详细用户场景与交互设计见 [`feature-roadmap.md`](./feature-roadmap.md)。
+
+| 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
+| :---: | :---: | :---: | --- | --- | --- |
+| `[ ]` | **FEAT-01** | P1 | **KO 分析器升级为环境主流对局分析**：一键导入赛季 TOP N 主流配置、导入我方盒子/队伍、补全世代/单双打/天气/场地/双墙/太晶配置、新增 `POST /api/battle/damage/batch` 批量计算接口 | `backend/internal/{api,store}/`, `frontend/web/src/{pages/KoAnalysisPage.tsx,components/ko/,hooks/useKoAnalysis.ts}` | `make test-go && make build-web && make test-web` |
+| `[ ]` | **FEAT-02** | P1 | **交互式速度线对比器（Speed Tiers）**：输入实数或选盒子宝可梦，支持顺风/围巾/能力等级/麻痹/天气特性/戏法空间修正，展示赛制池内超车位置与最小 EV/SP | `frontend/web/src/utils/statCalcModel.ts`, `frontend/web/src/` | `make build-web && make test-web` |
+| `[ ]` | **FEAT-03** | P1 | **高级组合筛选（“找拼图”多维检索）**：支持多招式 AND + 特性 + 防御抗性 + 种族值区间 + Champions 赛制可用池组合查询 | `backend/internal/store/pokemon_list.go`, `backend/internal/api/`, `frontend/web/src/pages/PokedexPage.tsx` | `make test-go && make build-web && make test-web` |
+| `[ ]` | **FEAT-04** | P1 | **升级属性克制表**：双属性防御查询（含特性/太晶修正）+ 1–4 招式打击面与盲点宝可梦检索 | `frontend/web/src/pages/TypeChartPage.jsx` | `make build-web && make test-web` |
+| `[ ]` | **FEAT-05** | P2 | **EV / SP 反推与综合耐久优化器**：给定剩余总量求解最优 HP/Def/SpD 配比（含 16n-1 等阈值提示），及按目标确一/确耐反推最小投入 | `backend/internal/battle/`, `backend/internal/api/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
+| `[ ]` | **FEAT-06** | P2 | **伤害计算器进阶**：双打集火 / 连续两招联合击杀概率、固定关键对局（Pin Calcs）侧边栏实时联动 | `frontend/web/src/pages/DamagePage.tsx`, `frontend/web/src/components/damage/` | `make build-web && make test-web` |
+| `[ ]` | **FEAT-07** | P2 | **实战选出辅助（Team Preview 6v6 速查面板）**：双方 12 只速度线同屏对比 + 对手赛季主流配置摘要 + 点击跳入伤害计算器 | `frontend/web/src/` | `make build-web && make test-web` |
+| `[ ]` | **FEAT-08** | P2 | **环境 Meta 仪表盘与多赛季趋势**：热门双人/三人 Core 组合、全局道具/招式/特性热榜、跨赛季排名涨跌榜 | `backend/internal/store/champions.go`, `backend/internal/api/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
+| `[ ]` | **FEAT-09** | P2 | **微信小程序功能对齐**：优先同步 Champions 对战数据（BattleTab）、速度线列表与队伍属性联防概览 | `frontend/miniprogram/` | `cd frontend && npm run build:weapp` |
+
+### 2.3 数据模型与爬虫演进（`DATA-*`）
+
+> 详见 [`review-db-and-logic.md`](./review-db-and-logic.md) 第三章与 [`effects-extraction-plan.md`](./effects-extraction-plan.md)。
+
+| 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
+| :---: | :---: | :---: | --- | --- | --- |
+| `[ ]` | **DATA-01** | P1 | **重构 `evolution_chains`**：同进化家族合并至单一规范 `chain_id` 去重，Mega/超极巨/形态变化改为查询时由 `pokemon_forms` 动态组装，消除分支家族断链 | `backend/internal/crawler/upsert_pokemon.go`, `backend/internal/store/pokemon_detail.go` | `make test-go` |
+| `[ ]` | **DATA-02** | P2 | **战斗与场地效果 6 张表自动化提取**：Phase 1 实现 `move_flags` 纯规则解析与事务写库；Phase 2 实现 OpenAI 兼容 Structured Output + Validator + `extract-effects` 子命令；Phase 3 清理历史 `scripts/seed-*.sql` | `backend/internal/crawler/`, `backend/cmd/crawler/main.go`, `scripts/` | `cd backend && go test -v ./internal/crawler/...` + `--dry-run` |
+| `[ ]` | **DATA-03** | P2 | **形态与招式元数据深化**：形态级 `height_m`/`weight_kg`/`introduced_generation`；`moves` 补充 `priority`/`target`/`crit_rate`；`ability/item_generation_records` 唯一约束纳入 `game_version_code` | `backend/schema/`, `backend/internal/{crawler,store}/`, `frontend/shared-types/` | `make test-go && make test-web` |
+| `[ ]` | **DATA-04** | P2 | **补齐跨世代形态属性与特性变化**：采集并落库 `pokemon_form_types` 与 `pokemon_form_abilities` 的历史世代记录（如皮可西一般→妖精、耿鬼飘浮→咒术之躯） | `backend/internal/crawler/{parser_pokemon.go,upsert_pokemon.go}` | `cd backend && go test -v ./internal/crawler/...` + `--dry-run` |
+| `[ ]` | **DATA-05** | P2 | **Schema 约束与高频索引优化**：修复可空列 `UNIQUE` 陷阱（`generation_start` / `moves.number`）并统一 `ListMoves`/`GetMovePosition` 排序键（治理 `moves.number` 可空特判）；补 `pokemon.dex_number`/`items.name_zh` UNIQUE；补 `moves`/`abilities` 的 `introduced_generation` 等索引；优化 `champions_usage_pokemon` 与 `pokemon_moves`（归一化 `game_version_code`）复合索引 | `backend/schema/{schema.sql,schema.postgres.sql}`, `backend/internal/store/` | `make test-go` |
+
+### 2.4 架构治理与工程优化（`ARCH-*`）
+
+| 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
+| :---: | :---: | :---: | --- | --- | --- |
+| `[ ]` | **ARCH-01** | P2 | **消除跨语言重复常量**：参照 `form_name_rules.json` 抽出性格/世代/游戏版本共享 JSON 单源，由 Go `//go:embed` 与 `frontend/shared-types` 共用 | `backend/internal/`, `frontend/shared-types/` | `make test-go && make test-web` |
+| `[ ]` | **ARCH-02** | P2 | **Goja VM 池异常安全与超时保护**：`inst.calc` 异常/panic 时丢弃污染 VM 不放回池；监听 `ctx.Done()` 调用 `rt.Interrupt` | `backend/internal/battle/engine.go` | `cd backend && go test -v ./internal/battle/...` |
+| `[ ]` | **ARCH-03** | P2 | **检索体验与写库性能增强**：图鉴属性筛选明确 AND/OR 与异形态匹配、`GetPokemonByMove` 支持形态展示、`GlobalSearch` 精确>前缀>包含排序、API 轻量只读内存缓存、`UpsertPokemonMoves` 事务内预缓存 | `backend/internal/{store,api,crawler}/` | `make test-go` |
+| `[ ]` | **ARCH-04** | P3 | **数据库增量 Schema 迁移机制**：引入 `backend/schema/migrations/` 编号迁移（配合 `schema_migrations` 表），支撑生产 PostgreSQL 安全执行 `ALTER TABLE` | `backend/schema/`, `backend/cmd/migrate/` | 本地 PG 迁移演练 |
+| `[ ]` | **ARCH-05** | P3 | **前端与 CI 工程优化**：`unifiedApi` 轻量请求缓存与并发去重；评估 `helpers.ts` 与 `shared-types` 去重；在保持 Linux native binding 兼容的前提下评估 CI lockfile 锁定方案 | `frontend/web/src/utils/`, `.github/workflows/build-and-deploy.yml` | `make build-web && make test-web` |
+
+---
+
+## 三、已完结近期里程碑（供上下文参考，勿重复实施）
+
+- `[x]` **Go 独立后端与前后端拆分重构**：完成 Go Gin + GORM（PG 16 / SQLite）+ Goja 伤害引擎 + Colly Go 爬虫 + `localdex-migrate` + 前后端独立 Docker 镜像与 `docker-compose.yml` 编排，移除 Cloudflare/Hono/Drizzle/Python 爬虫。
+- `[x]` **爬虫 DDL/DML 边界治理**：统一 `backend/schema/` 为唯一 DDL 来源，移除爬虫内建表/删表/清表逻辑，改为纯 DML 增量 upsert + 只读表校验。
+- `[x]` **数据与计算 P0 Bug 清零**（2026-12-08 审查 8 项全部完成，详见 [`review-db-and-logic.md`](./review-db-and-logic.md)）：性格表修复、异形态单属性副属性污染修复、伤害计算星晶/冰雹/分类传参修复、异形态 `name_en` 与 92 个缺失种族值补全、`ShinyImage` 键名修复、learnset 翻页形态回退修复、`pushModifierFactor` 方向修复、脱壳忍者 HP=1 特例修复。
+- `[x]` **对战闭环第一批功能**（详见 [`feature-roadmap.md`](./feature-roadmap.md)）：队伍综合分析面板（联防/打击面/速度轴/赛制校验）、Showdown/Pokepaste 导入导出与分享长图、使用率主流配置直通伤害计算器与盒子、伤害结果 16 乱数与 KO 概率展示。
+- `[x]` **旧优化计划中已落地的通用项**：Web `React.lazy` 页面分包、`ALLOWED_ORIGINS` CORS 白名单、`DamagePage` 场地状态收拢（`useFieldState`）、`POST /battle/damage` 请求体验证。

@@ -2,7 +2,7 @@
  * 批量刷新 pokemon_forms.name_en / form_type / form_category。
  *
  * name_en 的中文形态映射规则来自
- * packages/crawler_py/localdex_crawler/form_name_rules.json，和 Python 爬虫写库阶段共用。
+ * backend/internal/crawler/form_name_rules.json，和 Go 爬虫写库阶段共用。
  */
 
 import { readFileSync } from "node:fs";
@@ -10,13 +10,13 @@ import { DatabaseSync } from "node:sqlite";
 import { resolve } from "node:path";
 import { createRequire } from "node:module";
 
-const require = createRequire(import.meta.url);
+const require = createRequire(resolve(import.meta.dirname, "../frontend/package.json"));
 const calc = require("@fakedplains/smogon-calc");
 
 const DB_PATH = resolve(import.meta.dirname, "../data/sqlite/localdex.sqlite");
 const FORM_NAME_RULES_PATH = resolve(
   import.meta.dirname,
-  "../packages/crawler_py/localdex_crawler/form_name_rules.json",
+  "../backend/internal/crawler/form_name_rules.json",
 );
 const FORM_NAME_RULES = JSON.parse(readFileSync(FORM_NAME_RULES_PATH, "utf8"));
 const db = new DatabaseSync(DB_PATH, { open: true });
@@ -69,8 +69,10 @@ function inferFormTypeFromLabel(label) {
   }
   if (hasGmax) return "gmax";
   if (hasMega) {
-    if (/[xXＸ]$/u.test(label)) return "mega-x";
-    if (/[yYＹ]$/u.test(label)) return "mega-y";
+    const megaLabel = label.replace(/[（）()]+$/u, "");
+    if (/[xXＸ]$/u.test(megaLabel)) return "mega-x";
+    if (/[yYＹ]$/u.test(megaLabel)) return "mega-y";
+    if (/[zZＺ]$/u.test(megaLabel)) return "mega-z";
     return "mega";
   }
   return undefined;

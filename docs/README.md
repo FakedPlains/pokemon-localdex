@@ -1,0 +1,74 @@
+# Pokemon LocalDex 文档中心
+
+> 本文档目录将项目知识明确划分为 **架构参考（`architecture/`）**、**开发规则（`rules/`）**、**待办与路线图（`backlog/`）** 与 **历史归档（`archive/`）** 四个正交板块，便于人类开发者与 AI Agent 按任务精准定位唯一权威来源（SSOT）。
+
+---
+
+## 一、AI Agent 快速阅读路由
+
+> 执行任何非平凡改动前，先读根目录 [`AGENTS.md`](../AGENTS.md)，再按任务类型加载下方对应文档（**不要阅读 `archive/` 下的历史文档作为当前规范**）：
+
+| 任务类型 | 必读文档 | 代码权威落点 |
+| --- | --- | --- |
+| **首次了解项目 / 架构调整 / 部署改动** | [`architecture/overview.md`](./architecture/overview.md) | `Makefile`, `docker-compose.yml`, `deploy/` |
+| **修改数据库 Schema / Store 查询** | [`architecture/database.md`](./architecture/database.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/schema/`, `backend/internal/store/` |
+| **新增 / 修改 HTTP API 或图片代理** | [`architecture/api.md`](./architecture/api.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/internal/api/` |
+| **修改伤害计算引擎 / Smogon Bundle** | [`architecture/overview.md`](./architecture/overview.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/internal/battle/`, `scripts/build-smogon-bundle.mjs` |
+| **爬虫解析 / 写库 / 形态规则** | [`architecture/crawler.md`](./architecture/crawler.md), [`architecture/database.md`](./architecture/database.md) | `backend/cmd/crawler/`, `backend/internal/crawler/` |
+| **Web 前端页面 / 公共组件 / 样式** | [`rules/dev-guidelines.md`](./rules/dev-guidelines.md), [`architecture/api.md`](./architecture/api.md) | `frontend/web/`, `frontend/shared-types/` |
+| **微信小程序开发 / 视觉设计** | [`rules/dev-guidelines.md`](./rules/dev-guidelines.md), [`.claude/mvp/design-guide.md`](../.claude/mvp/design-guide.md) | `frontend/miniprogram/` |
+| **认领 Bug 修复 / 新功能 / 技术债** | [`backlog/INDEX.md`](./backlog/INDEX.md) | 按任务条目中的「涉及路径」定位 |
+
+---
+
+## 二、文档全量目录
+
+### 1. 架构与技术参考（`docs/architecture/`）
+
+描述系统“**现在是如何构建与运行的**”：
+
+| 文档 | 内容摘要 |
+| --- | --- |
+| [`architecture/overview.md`](./architecture/overview.md) | 项目定位、目录结构、七层架构、数据流、环境变量与独立服务器部署拓扑（PostgreSQL 16 + Go API + Nginx Web + Docker Compose） |
+| [`architecture/database.md`](./architecture/database.md) | 全部 33 张表结构分组、ER 关系、形态优先 & 世代范围模型、SQLite → PostgreSQL 迁移机制 |
+| [`architecture/api.md`](./architecture/api.md) | 纯 Go Gin HTTP API 通用约定、中间件策略及全量端点（图鉴/招式/特性/道具/场地/Champions/伤害计算/搜索/名称解析/图片代理） |
+| [`architecture/crawler.md`](./architecture/crawler.md) | Go 爬虫（Cobra + Colly）四层架构、12 个子命令与参数、52Poké & pokechamdb 采集规范、形态映射规则与 DML-only 写库约束 |
+
+### 2. 开发规则与工程约束（`docs/rules/`）
+
+描述开发过程“**必须遵守什么规则**”：
+
+| 文档 | 内容摘要 |
+| --- | --- |
+| [`../AGENTS.md`](../AGENTS.md) | **AI Agent 入口规则**：浓缩硬性红线、职责边界、任务路由、常用命令与验证策略 |
+| [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | **完整工程开发规范**：依赖版本锁定、形态优先与 ID 优先、Schema 变更 5 步链路、单表 SQL 规范、Battle/Web/小程序/爬虫细则与发布检查清单 |
+| [`../.claude/mvp/design-guide.md`](../.claude/mvp/design-guide.md) | **小程序 UI 设计指南**：色彩体系、圆角、毛玻璃规范、TabBar 与各页面规格 |
+
+### 3. 待办事项与演进路线（`docs/backlog/`）
+
+描述项目“**接下来要做什么**”：
+
+| 文档 | 内容摘要 |
+| --- | --- |
+| [`backlog/INDEX.md`](./backlog/INDEX.md) | **统一结构化待办总表（推荐入口）**：按 `BUG-*` / `FEAT-*` / `DATA-*` / `ARCH-*` 统一编号，汇总优先级、状态、涉及路径与验证命令 |
+| [`backlog/review-db-and-logic.md`](./backlog/review-db-and-logic.md) | 2026-12-08 数据库与代码逻辑深度审查记录（含 P0 已修复项及 P1/P2 详细根因分析与实库证据） |
+| [`backlog/feature-roadmap.md`](./backlog/feature-roadmap.md) | 对战玩家功能规划（第一批已完成，第二批/第三批需求背景与设计细节） |
+| [`backlog/effects-extraction-plan.md`](./backlog/effects-extraction-plan.md) | 战斗与场地效果 6 张表的自动化提取演进方案（规则优先 + AI Structured Output 兜底） |
+| [`backlog/wechat-mp-integration-plan.md`](./backlog/wechat-mp-integration-plan.md) | 微信公众号打通与日更专栏调研方案（个人号权限边界、快照表、带图日报流水线、资讯合刊与聊天咨询） |
+
+### 4. 历史归档（`docs/archive/`）
+
+> **⚠️ 仅供历史背景追溯，不可作为当前实现或开发约束依据。**
+
+| 文档 | 归档原因 |
+| --- | --- |
+| [`archive/optimization-plan-legacy.md`](./archive/optimization-plan-legacy.md) | 基于已移除的 Hono / Drizzle / Cloudflare / Python 爬虫旧架构的优化清单；已完成或已作废，仅剩 4 项通用优化已迁入 `backlog/INDEX.md` |
+| [`archive/ko-calculator-legacy.md`](./archive/ko-calculator-legacy.md) | 早期基于 Pikalytics + `meta_*` 表的 KO 计算器草案；实际已基于 pokechamdb + `champions_usage_*` + DamagePage Tab 落地，剩余增强项已并入 `backlog/feature-roadmap.md` |
+
+---
+
+## 三、文档维护约定
+
+1. **架构变更**：同步更新 `docs/architecture/` 对应文档；若影响硬性约束或命令，同步更新 `AGENTS.md`。
+2. **任务推进**：开始或完成某项待办后，及时在 `docs/backlog/INDEX.md` 中勾选状态，并同步更新对应的明细文档（`review-db-and-logic.md` / `feature-roadmap.md`）。
+3. **禁止跨文档重复拷贝长规范**：硬性红线写在 `AGENTS.md`，细则写在 `docs/rules/dev-guidelines.md`，架构事实写在 `docs/architecture/`，通过链接互指而非复制粘贴。

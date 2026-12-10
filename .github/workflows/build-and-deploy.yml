@@ -1,0 +1,198 @@
+name: Build, Push to GHCR & Deploy
+
+on:
+  push:
+    branches:
+      - main
+      - feat/go-backend-crawler
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      push_images:
+        description: "Push built images to GHCR even on non-main branch"
+        required: false
+        default: "false"
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  backend:
+    name: Backend (Go API & Crawler -> GHCR)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: backend/go.sum
+
+      - name: Run Go backend & crawler tests
+        working-directory: backend
+        run: go test -v ./...
+
+      - name: Verify Go static builds (API, Crawler, Migrate)
+        working-directory: backend
+        run: |
+          CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-api ./cmd/api
+          CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
+          CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-migrate ./cmd/migrate
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute GHCR image names & tags
+        id: meta
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          SHOULD_PUSH="false"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_REF}" == refs/tags/v* || "${{ inputs.push_images }}" == "true" ]]; then
+            SHOULD_PUSH="true"
+          fi
+          echo "owner=${OWNER_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "should_push=${SHOULD_PUSH}" >> "$GITHUB_OUTPUT"
+
+          API_TAGS="${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:sha-${SHORT_SHA}"
+          CRAWLER_TAGS="${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-crawler:sha-${SHORT_SHA}"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            API_TAGS="${API_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:latest"
+            CRAWLER_TAGS="${CRAWLER_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-crawler:latest"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            API_TAGS="${API_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:${TAG_NAME},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:latest"
+            CRAWLER_TAGS="${CRAWLER_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-crawler:${TAG_NAME},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-crawler:latest"
+          fi
+          echo "api_tags=${API_TAGS}" >> "$GITHUB_OUTPUT"
+          echo "crawler_tags=${CRAWLER_TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push API Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          platforms: linux/amd64
+          push: ${{ steps.meta.outputs.should_push == 'true' }}
+          tags: ${{ steps.meta.outputs.api_tags }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Build & Push Crawler Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.crawler
+          platforms: linux/amd64
+          push: ${{ steps.meta.outputs.should_push == 'true' }}
+          tags: ${{ steps.meta.outputs.crawler_tags }}
+          cache-from: type=gha,scope=crawler
+          cache-to: type=gha,mode=max,scope=crawler
+
+  frontend:
+    name: Frontend (Web SPA -> GHCR)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Frontend dependencies, test & build Web SPA
+        working-directory: frontend
+        run: |
+          rm -f package-lock.json
+          npm install
+          npm run check:web:type
+          npm run check:web:unit
+          npm run build:web
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute GHCR web image tags
+        id: meta
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          SHOULD_PUSH="false"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_REF}" == refs/tags/v* || "${{ inputs.push_images }}" == "true" ]]; then
+            SHOULD_PUSH="true"
+          fi
+          echo "should_push=${SHOULD_PUSH}" >> "$GITHUB_OUTPUT"
+
+          WEB_TAGS="${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-web:sha-${SHORT_SHA}"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            WEB_TAGS="${WEB_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-web:latest"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            WEB_TAGS="${WEB_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-web:${TAG_NAME},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-web:latest"
+          fi
+          echo "web_tags=${WEB_TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push Web Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          platforms: linux/amd64
+          push: ${{ steps.meta.outputs.should_push == 'true' }}
+          tags: ${{ steps.meta.outputs.web_tags }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+  deploy:
+    name: Deploy to VPS (Pull GHCR Images)
+    needs: [backend, frontend]
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && vars.SERVER_HOST != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull GHCR images & restart services on VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ vars.SERVER_HOST }}
+          username: ${{ vars.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ vars.SERVER_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd "${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}"
+            if [ -n "${{ secrets.GHCR_PULL_TOKEN }}" ]; then
+              echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
+            fi
+            PROXY_FLAG=""
+            if [ "${{ vars.ENABLE_CADDY_PROXY }}" = "true" ]; then
+              PROXY_FLAG="--with-proxy"
+            fi
+            ./deploy/deploy.sh --tag "sha-${GITHUB_SHA::7}" ${PROXY_FLAG}

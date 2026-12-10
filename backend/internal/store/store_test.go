@@ -1,0 +1,188 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+func openTestStore(t *testing.T) *Store {
+	t.Helper()
+	pgURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	if pgURL == "" {
+		pgURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	}
+	if pgURL == "" {
+		t.Skip("set TEST_DATABASE_URL or DATABASE_URL to run PostgreSQL store integration tests")
+	}
+	s, err := Open(pgURL)
+	if err != nil {
+		t.Fatalf("open postgres test store: %v", err)
+	}
+	if s.Driver() != "postgres" {
+		t.Fatalf("expected postgres driver, got %s", s.Driver())
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestIsPostgresDSN(t *testing.T) {
+	if !IsPostgresDSN("postgres://user:pass@localhost:5432/localdex?sslmode=disable") {
+		t.Error("expected postgres:// URL to be recognized")
+	}
+	if !IsPostgresDSN("postgresql://localhost/localdex") {
+		t.Error("expected postgresql:// URL to be recognized")
+	}
+	if !IsPostgresDSN("host=localhost user=localdex dbname=localdex port=5432") {
+		t.Error("expected keyword/value DSN to be recognized")
+	}
+	if IsPostgresDSN("data/sqlite/localdex.sqlite") || IsPostgresDSN(":memory:") {
+		t.Error("did not expect non-Postgres path to be recognized as Postgres DSN")
+	}
+	if _, err := Open("data/sqlite/localdex.sqlite"); err == nil {
+		t.Error("expected Open to reject non-Postgres target")
+	}
+}
+
+func TestStoreSingleTableQueries(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if !s.HasData(ctx) {
+		t.Fatal("expected database to have data")
+	}
+
+	pika, err := s.FindPokemonByIDOrName(ctx, "皮卡丘")
+	if err != nil || pika == nil || pika.ID != 25 {
+		t.Fatalf("FindPokemonByIDOrName(皮卡丘): err=%v row=%+v", err, pika)
+	}
+
+	forms, err := s.ListFormsByPokemonID(ctx, pika.ID, false)
+	if err != nil || len(forms) == 0 {
+		t.Fatalf("ListFormsByPokemonID(%d): err=%v len=%d", pika.ID, err, len(forms))
+	}
+
+	pos, err := s.PositionPokemonByID(ctx, pika.ID, PokemonQueryFilter{})
+	if err != nil || pos == nil || *pos != 24 {
+		t.Fatalf("PositionPokemonByID(25) want 24, got pos=%v err=%v", pos, err)
+	}
+
+	m622, err := s.FindMoveByIDOrName(ctx, "622")
+	if err != nil || m622 == nil || m622.ID != 622 {
+		t.Fatalf("FindMoveByIDOrName(622): err=%v row=%+v", err, m622)
+	}
+	gmaxPos, err := s.PositionMoveByID(ctx, 10001, MoveQueryFilter{})
+	if err != nil || gmaxPos == nil || *gmaxPos != 920 {
+		t.Fatalf("PositionMoveByID(10001) want 920, got pos=%v err=%v", gmaxPos, err)
+	}
+
+	ab315, err := s.FindAbilityByIDOrName(ctx, "315")
+	if err != nil || ab315 == nil || ab315.NameZh != "超级日光" {
+		t.Fatalf("FindAbilityByIDOrName(315): err=%v row=%+v", err, ab315)
+	}
+
+	it, err := s.FindItemByIDOrName(ctx, "气势披带")
+	if err != nil || it == nil {
+		t.Fatalf("FindItemByIDOrName(气势披带): err=%v row=%+v", err, it)
+	}
+	if itemPos, err := s.PositionItemByID(ctx, it.ID, ItemQueryFilter{}); err != nil || itemPos == nil {
+		t.Fatalf("PositionItemByID(%d): err=%v pos=%v", it.ID, err, itemPos)
+	}
+}
+
+// TestLogicalForeignKeyIntegrity verifies all logical foreign keys across the 33 schema tables
+// have zero orphan / dangling references (replaces physical DB FOREIGN KEY constraints).
+func TestLogicalForeignKeyIntegrity(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	type logicalFK struct {
+		childTable  string
+		childCol    string
+		parentTable string
+		extraWhere  string
+	}
+
+	checks := []logicalFK{
+		// Catalog generation records
+		{"move_generation_records", "move_id", "moves", ""},
+		{"ability_generation_records", "ability_id", "abilities", ""},
+		{"item_generation_records", "item_id", "items", ""},
+
+		// Pokemon forms & child tables
+		{"pokemon_forms", "pokemon_id", "pokemon", ""},
+		{"pokemon_forms", "required_item_id", "items", ""},
+		{"pokemon_form_stats", "form_id", "pokemon_forms", ""},
+		{"pokemon_form_types", "form_id", "pokemon_forms", ""},
+		{"pokemon_form_abilities", "form_id", "pokemon_forms", ""},
+		{"pokemon_form_abilities", "ability_id", "abilities", ""},
+		{"pokemon_form_images", "form_id", "pokemon_forms", ""},
+
+		// Evolution chains & learnsets
+		{"evolution_chains", "from_pokemon_id", "pokemon", ""},
+		{"evolution_chains", "to_pokemon_id", "pokemon", ""},
+		{"evolution_chains", "from_form_id", "pokemon_forms", ""},
+		{"evolution_chains", "to_form_id", "pokemon_forms", ""},
+		{"pokemon_moves", "pokemon_id", "pokemon", ""},
+		{"pokemon_moves", "form_id", "pokemon_forms", ""},
+		{"pokemon_moves", "move_id", "moves", ""},
+
+		// Battle effects
+		{"move_flags", "move_id", "moves", ""},
+		{"ability_battle_effects", "ability_id", "abilities", ""},
+		{"item_battle_effects", "item_id", "items", ""},
+		{"move_battle_effects", "move_id", "moves", ""},
+
+		// Field effects & polymorphic sources
+		{"field_effect_modifiers", "field_effect_id", "field_effects", ""},
+		{"field_effect_generation_records", "field_effect_id", "field_effects", ""},
+		{"field_effect_sources", "field_effect_id", "field_effects", ""},
+		{"field_effect_sources", "source_id", "abilities", "c.source_type = 1"},
+		{"field_effect_sources", "source_id", "moves", "c.source_type = 2"},
+		{"field_effect_sources", "source_id", "items", "c.source_type = 3"},
+
+		// Champions regulations & seasons
+		{"champions_seasons", "regulation_id", "champions_regulations", ""},
+		{"champions_regulation_pokemon", "regulation_id", "champions_regulations", ""},
+		{"champions_regulation_pokemon", "pokemon_id", "pokemon", ""},
+		{"champions_regulation_pokemon", "form_id", "pokemon_forms", ""},
+		{"champions_regulation_items", "regulation_id", "champions_regulations", ""},
+		{"champions_regulation_items", "item_id", "items", ""},
+
+		// Champions usage snapshots
+		{"champions_usage_pokemon", "season_id", "champions_seasons", ""},
+		{"champions_usage_pokemon", "pokemon_id", "pokemon", ""},
+		{"champions_usage_pokemon", "form_id", "pokemon_forms", ""},
+		{"champions_usage_moves", "usage_pokemon_id", "champions_usage_pokemon", ""},
+		{"champions_usage_moves", "move_id", "moves", ""},
+		{"champions_usage_items", "usage_pokemon_id", "champions_usage_pokemon", ""},
+		{"champions_usage_items", "item_id", "items", ""},
+		{"champions_usage_abilities", "usage_pokemon_id", "champions_usage_pokemon", ""},
+		{"champions_usage_abilities", "ability_id", "abilities", ""},
+		{"champions_usage_natures", "usage_pokemon_id", "champions_usage_pokemon", ""},
+		{"champions_usage_partners", "usage_pokemon_id", "champions_usage_pokemon", ""},
+		{"champions_usage_partners", "partner_pokemon_id", "pokemon", ""},
+		{"champions_usage_partners", "partner_form_id", "pokemon_forms", ""},
+		{"champions_usage_ev_spreads", "usage_pokemon_id", "champions_usage_pokemon", ""},
+	}
+
+	for _, c := range checks {
+		where := fmt.Sprintf("c.%s IS NOT NULL", c.childCol)
+		if c.extraWhere != "" {
+			where += " AND " + c.extraWhere
+		}
+		q := fmt.Sprintf(
+			"SELECT COUNT(*) FROM %s c WHERE %s AND NOT EXISTS (SELECT 1 FROM %s p WHERE p.id = c.%s)",
+			c.childTable, where, c.parentTable, c.childCol,
+		)
+		var orphans int64
+		if err := s.db.QueryRowContext(ctx, q).Scan(&orphans); err != nil {
+			t.Fatalf("check logical FK %s.%s -> %s.id: %v", c.childTable, c.childCol, c.parentTable, err)
+		}
+		if orphans > 0 {
+			t.Errorf("logical FK violation: %s.%s -> %s.id has %d orphan rows", c.childTable, c.childCol, c.parentTable, orphans)
+		}
+	}
+}

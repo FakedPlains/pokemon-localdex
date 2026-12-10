@@ -1,0 +1,7 @@
+node_modules
+dist
+miniprogram/dist
+.DS_Store
+*.log
+web/.env.local
+miniprogram/.env

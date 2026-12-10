@@ -1,277 +1,258 @@
 # Pokemon LocalDex
 
-一个宝可梦资料库，数据统一来源于 [52Poké Wiki](https://wiki.52poke.com/)，支持本地 SQLite 和 Cloudflare D1 两种数据源。提供 Web 端和微信小程序端两种客户端，Web 端部署到 Cloudflare Pages，通过 Service Binding 代理到 Worker 访问 D1 数据库。
+一个宝可梦资料库，主数据来源于 [52Poké Wiki](https://wiki.52poke.com/)，对战使用率数据来源于 [pokechamdb.com](https://pokechamdb.com/)。仓库采用**前后端独立目录结构**（`backend/` 为独立 Go 模块，`frontend/` 为独立 npm workspace），后端 API 服务与数据爬虫全部使用 **Go** 编写，默认连接独立 **PostgreSQL 16** 数据库（本地开发与单元测试支持纯 Go SQLite 回退），采用前后端独立服务器部署方案（Docker / Docker Compose / 二进制 + systemd），提供 Web 端（React 18 + Vite）和微信小程序端（Taro 4.2.0 + React 18）两种客户端。
 
-> 本项目使用 Git LFS 管理大文件（SQLite 数据库和 normalized JSON），克隆后需执行 `git lfs pull` 获取完整数据文件。
-
-**在线访问**：[https://pokemon-localdex.pages.dev/](https://pokemon-localdex.pages.dev/)
+> 本项目使用 Git LFS 管理 SQLite 数据库文件（`data/sqlite/localdex.sqlite`），克隆后需执行 `git lfs pull` 获取完整数据。
 
 ## 功能概览
 
-Pokemon LocalDex 提供宝可梦系列游戏的完整资料查询、队伍构筑和伤害计算能力。所有数据通过爬虫从 52Poké Wiki 采集，支持两种运行模式：本地模式使用 SQLite 数据库，通过 Hono API 提供服务；生产模式前端部署到 Cloudflare Pages，通过 Pages Functions + Service Binding 代理到 Worker，Worker 从 D1 数据库读取数据。
-
-项目同时提供微信小程序端，基于 Taro 框架（React 语法）开发，通过后端 Hono API 获取数据。小程序端包含图鉴、招式、特性、道具四个核心页面，以及宝可梦详情页、工具箱（属性相克表、队伍构建、伤害计算）。
+- **Go 独立后端 (`backend/`)**：纯 Go (`CGO_ENABLED=0`) 独立 API 服务，基于 **Gin**（HTTP 路由 / CORS 白名单 / Gzip / 图片代理）、**GORM**（默认连接独立 **PostgreSQL 16** 服务，同时保留纯 Go SQLite 驱动供单元测试与本地回退）和 **Cobra**（CLI 参数管理）。
+- **独立前端容器 (`frontend/Dockerfile`)**：Node 22 构建 Web SPA 后由 `nginx:1.27-alpine` 独立托管静态资源，与 Go API 服务完全解耦部署，支持同域 `/api/*` 反代或 `VITE_API_BASE_URL` 独立 API 域名直连。
+- **独立数据库服务 & 迁移工具 (`docker-compose.yml` + `backend/cmd/migrate`)**：通过独立 `postgres:16-alpine` 容器部署数据库，内置 `localdex-migrate` 工具将存量 SQLite 数据高速批量导入 PostgreSQL 并校验全表行数。
+- **纯 Go 伤害计算引擎 (`backend/internal/battle`)**：内置 `goja` JS 运行时执行预打包的 `@fakedplains/smogon-calc`（`//go:embed smogon_bundle.js`），零 Node.js 运行时依赖，支持 Gen 0–9 完整伤害计算与中文描述生成。
+- **Go 数据爬虫 (`backend/cmd/crawler` + `backend/internal/crawler`)**：基于 **Cobra** + **Colly** + `goquery` 的四层结构（基础工具 / 解析层 / 写库层 / CLI 调度），支持缓存优先、`variant=zh-hans` + OpenCC 繁简转换、形态规则共享（`backend/internal/crawler/form_name_rules.json`）及 pokechamdb 使用率采集与回填。
+- **前端多端应用 (`frontend/`)**：包含 Web 端（`frontend/web`）、微信小程序端（`frontend/miniprogram`）及共享类型包（`frontend/shared-types`），提供图鉴、招式、特性、道具、场地效果、属性相克、队伍构建、伤害计算器与击杀分析。
 
 ## 快速开始
 
 ### 环境要求
 
-- Node.js >= 22（使用了实验性 SQLite 支持）
-- Python >= 3.10（爬虫依赖）
-- 微信开发者工具（小程序开发需要）
+- **Go >= 1.25**（`backend/` 后端 API、伤害计算引擎与爬虫）
+- **Node.js >= 22**（`frontend/` Web SPA / 小程序构建及辅助脚本）
+- **Docker & Docker Compose**（推荐用于生产服务器部署）
 
 ### 安装依赖
 
 ```bash
-npm install
-pip install -r packages/crawler_py/requirements.txt
+# 后端 Go 依赖
+cd backend && go mod download
+
+# 前端 npm 依赖
+cd frontend && npm install
 ```
 
-### 爬取数据
+### 本地开发
+
+可使用根目录 `Makefile` 快捷命令，或在 `backend/` / `frontend/` 内分别启动：
 
 ```bash
-# 全量爬取（宝可梦、招式、特性、道具）
-npm run crawl:all
+# 启动 Go API 服务（默认监听 0.0.0.0:3030，自动定位 data/sqlite/localdex.sqlite）
+make dev-api
+# 或：cd backend && go run ./cmd/api
 
-# 单独爬取某一类
-npm run crawl:pokemon
-npm run crawl:abilities
-npm run crawl:moves
-npm run crawl:items
-npm run crawl:champions
+# 启动 Web 前端开发服务器（默认 localhost:5173，Vite 自动代理 /api -> 127.0.0.1:3030）
+make dev-web
+# 或：cd frontend && npm run dev:web
 ```
 
-### 本地开发（SQLite 模式）
-
-本地开发时，后端 API 从 SQLite 数据库读取数据，前端通过 Vite proxy 转发请求到后端。
+### 运行测试与构建
 
 ```bash
-# 启动 API 服务（默认 localhost:3030，数据源 SQLite）
-npm run dev:api
+# 运行全部前后端测试
+make test
 
-# 启动前端开发服务器（默认 localhost:5173）
-npm run dev:web
+# 仅后端 Go 测试（battle / store / api / crawler）
+make test-go
+# 或：cd backend && go test -v ./...
+
+# 编译 Go 独立二进制
+make build-api       # -> backend/bin/localdex-api
+make build-crawler   # -> backend/bin/localdex-crawler
+
+# 构建 Web SPA -> frontend/dist/ 并执行前端检查
+make build-web
+make test-web
 ```
 
-前端的 `.env` 文件中 `VITE_DATA_SOURCE` 留空即走 Hono API 模式。Vite 会将 `/api` 前缀的请求代理到 `http://127.0.0.1:3030`。
+### 运行 Go 爬虫
+
+```bash
+cd backend
+
+# 查看所有子命令和参数
+go run ./cmd/crawler --help
+
+# 小范围演练（--dry-run 不写库）
+go run ./cmd/crawler --dry-run pokemon --pokemon 皮卡丘
+go run ./cmd/crawler --dry-run form-changes
+
+# 常用采集命令
+go run ./cmd/crawler pokemon
+go run ./cmd/crawler catalog
+go run ./cmd/crawler champions
+go run ./cmd/crawler field-effects
+go run ./cmd/crawler usage --season M-2 --format single
+go run ./cmd/crawler usage-relink
+```
 
 ### 小程序开发
 
-小程序端位于 `apps/miniprogram/`，基于 Taro 4.2.0 框架开发，使用 React 语法编写，编译为微信小程序。
-
 ```bash
-# 启动小程序开发模式（监听文件变化，自动编译）
-cd apps/miniprogram
-npx taro build --type weapp --watch
-
-# 或者生产构建
-npx taro build --type weapp
+cd frontend
+npm run dev:weapp     # 开发模式（默认指向 http://localhost:3030）
+API_BASE_URL=https://your-domain.com npm run build:weapp  # 生产构建
 ```
 
-编译产物输出到 `apps/miniprogram/dist/` 目录，用微信开发者工具打开该目录即可预览和调试。小程序 AppID 为 `wx6f183945e108152a`。
+## 独立服务器部署
 
-小程序端通过后端 API 获取数据，API 地址通过 `.env` 文件中的 `API_BASE_URL` 配置，在编译时注入。
+项目已完全移除 Cloudflare 依赖，支持以下两种独立服务器部署方式：
 
-**微信后台域名配置**：需要在微信公众平台的「开发管理 → 开发设置 → 服务器域名」中添加以下合法域名：
+### 方式一：VPS 分组件独立配置 + GHCR 镜像拉取部署（推荐）
 
-- request 合法域名：`https://pokemon-localdex.pages.dev`
-- downloadFile 合法域名：`https://wsrv.nl`（图片代理服务）
+生产配置按组件完全拆分在 `deploy/` 下，每个组件拥有独立的 `docker-compose.yml` 与 `.env`，既可同机按需单独启停/回滚，也可直接拷贝单个子目录跨服务器部署：
 
-### 验证
+```text
+deploy/
+├── db/       docker-compose.yml + .env.example   (统一单实例 PG 16 模板，按环境传不同名称与配置文件多次启动)
+├── api/      docker-compose.yml + .env.example   (Go API，拉取 GHCR)
+├── crawler/  docker-compose.yml + .env.example   (定时使用率爬虫，拉取 GHCR)
+├── web/      docker-compose.yml + .env.example + Caddyfile + nginx.conf (Web SPA + 可选 Caddy HTTPS)
+└── deploy.sh 统一/单组件部署入口
+```
+
+#### 第一步：按需独立部署 PostgreSQL 16 实例（统一模板，多环境隔离）
+1. `deploy/db/docker-compose.yml` 只定义单个原子化的 PostgreSQL 16 实例，通过不同的项目名（`-p` / `--name`）与环境配置文件（`--env-file`）分别拉起线上库与测试库（各自拥有独立的容器、数据卷 `<project>_pg_data` 和桥接网络，互不影响）：
+   ```bash
+   cp deploy/db/.env.example deploy/db/.env.prd   # 填写 prd 密码（端口 5432、网络 localdex-net、别名 pg-prd）
+   cp deploy/db/.env.example deploy/db/.env.test  # 可选：填写 test 密码（端口 5433、网络 localdex-test-net、别名 pg-test）
+
+   ./deploy/deploy.sh db --name localdex-db-prd  --env-file deploy/db/.env.prd
+   ./deploy/deploy.sh db --name localdex-db-test --env-file deploy/db/.env.test
+
+   # 或完全独立运行原生 docker compose：
+   # cd deploy/db && docker compose -p localdex-db-prd  --env-file .env.prd  up -d
+   # cd deploy/db && docker compose -p localdex-db-test --env-file .env.test up -d
+   ```
+   - `localdex-db-prd`：运行在 `localdex-net` 内网（DNS 别名 `pg-prd:5432`），仅绑定宿主机 `127.0.0.1:5432`；
+   - `localdex-db-test`：运行在隔离网络 `localdex-test-net`（DNS 别名 `pg-test:5432`），绑定宿主机 `127.0.0.1:5433`，供本地开发通过 SSH 隧道连接测试（`ssh -N -L 5433:127.0.0.1:5433 user@vps`）。
+2. 在本地开发机通过 SSH 隧道手动执行一次性存量数据迁移（`localdex-migrate` 不打入线上 Docker 镜像）：
+   ```bash
+   ssh -N -L 15432:127.0.0.1:5432 -L 15433:127.0.0.1:5433 user@your-vps
+
+   DATABASE_URL="postgres://localdex_test:<test密码>@127.0.0.1:15433/localdex_test?sslmode=disable" make migrate-pg
+   DATABASE_URL="postgres://localdex:<prd密码>@127.0.0.1:15432/localdex?sslmode=disable" make migrate-pg
+   ```
+
+#### 第二步：构建并推送镜像到 GHCR（GitHub Container Registry）
+- **自动流水线（推荐）**：推送代码到 `main` 分支或打 `v*` 标签，`.github/workflows/build-and-deploy.yml` 会自动运行测试并推送三个 `linux/amd64` 镜像至 GHCR（同时打 `latest` 和 `sha-<7位哈希>` 标签）：
+  - `ghcr.io/fakedplains/pokemon-localdex-api`
+  - `ghcr.io/fakedplains/pokemon-localdex-crawler`
+  - `ghcr.io/fakedplains/pokemon-localdex-web`
+- **本地手动交叉构建推送**（需先 `docker login ghcr.io`）：
+  ```bash
+  make ghcr-push   # 自动使用 docker buildx --platform linux/amd64 推送全部三个镜像
+  ```
+
+#### 第三步：按需独立准备各服务 `.env` 并拉取 GHCR 镜像启动
+- 若 GHCR 包设为私有，先在 VPS 执行一次 `echo <PAT_read_packages> | docker login ghcr.io -u <github用户名> --password-stdin`。
+- 分别为需要的组件拷贝并填写 `.env`（各服务完全解耦，可只部署其中任意一个或多个）：
+  ```bash
+  cp deploy/api/.env.example     deploy/api/.env      # DATABASE_URL / ALLOWED_ORIGINS
+  cp deploy/crawler/.env.example deploy/crawler/.env  # DATABASE_URL / CRAWLER_SCHEDULE / CRAWLER_TRIGGER_TOKEN
+  cp deploy/web/.env.example     deploy/web/.env      # API_UPSTREAM / DOMAIN
+  ```
+- 通过 `deploy/deploy.sh` 统一部署或按组件单独部署/回滚：
+  ```bash
+  ./deploy/deploy.sh --with-proxy             # 拉取并启动 api + crawler + web + Caddy HTTPS
+  ./deploy/deploy.sh api                      # 仅更新 Go API
+  ./deploy/deploy.sh crawler                  # 仅更新定时爬虫服务
+  ./deploy/deploy.sh web --with-proxy         # 仅更新 Web + Caddy
+  ./deploy/deploy.sh api --tag sha-abc1234    # 单独将 API 回滚至指定版本 Tag
+  ```
+- 也可直接进入任意组件目录用原生 `docker compose` 独立操作（无需 `deploy.sh`）：
+  ```bash
+  cd deploy/api     && docker compose pull && docker compose up -d
+  cd deploy/crawler && docker compose pull && docker compose up -d
+  cd deploy/web     && docker compose --profile proxy pull && docker compose --profile proxy up -d
+  ```
+
+**线上每日定时爬虫说明（`crawler` 服务）**：
+- 仅连接 `pg-prd`，默认每日 `04:00`（`CRAWLER_SCHEDULE="0 4 * * *"`，`Asia/Shanghai`）自动识别 `champions_seasons` 中的最新活跃赛季，采集 pokechamdb.com 单打/双打（`single,double`）使用率排名与详细配置并写入生产库。
+- 暴露运维接口（默认绑定宿主机 `127.0.0.1:3031`）：
+  - `GET /healthz`：数据库连通性与调度器健康检查
+  - `GET /status`：查看下次调度时间、运行状态与最近一次采集统计
+  - `POST /trigger`：立即手动触发一次采集（支持 `CRAWLER_TRIGGER_TOKEN` Bearer Token 鉴权与防重入保护）
+- 也可在容器内手动执行一次性采集：
+  ```bash
+  cd deploy/crawler && docker compose exec crawler localdex-crawler --refresh-raw usage --season latest --format all
+  ```
+
+本地全套开发联调（保留根目录 `docker-compose.yml`）：
+```bash
+make db-up               # 启动本地 postgres:16-alpine 容器 (127.0.0.1:5432)
+make migrate-pg          # 将 data/sqlite/localdex.sqlite 全量导入本地 PostgreSQL
+make dev-api             # 连接 DATABASE_URL（本地 PG 或 SSH 隧道映射的 VPS pg-test）
+make dev-crawler-daemon  # 启动独立定时爬虫守护进程 (:3031)
+make dev-web             # 启动 Web 前端 (:5173)
+```
+
+### 方式二：单二进制 + systemd（裸机部署）
 
 ```bash
-npm run check:sqlite   # 检查 SQLite 数据完整性
-npm run check:api      # API smoke test
-npm run check:damage   # 伤害计算验证
+make build-web
+cd backend
+CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-api ./cmd/api
+CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
+CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-migrate ./cmd/migrate
 ```
+
+参考 `deploy/api/pokemon-localdex.service`（API 服务）和 `deploy/crawler/pokemon-localdex-crawler.service`（定时爬虫守护进程）分别配置 systemd 独立托管，均通过 `DATABASE_URL` 连接独立 PostgreSQL 实例，并配合 `deploy/web/nginx.conf` 暴露 80/443 端口。
 
 ## 项目结构
 
-项目采用 npm workspaces 管理的 monorepo 结构，包含三个应用和多个共享包：
-
-```
+```text
 pokemon-localdex/
-├── apps/
-│   ├── api/                Hono API 服务（routes.ts 统一路由，本地 SQLite / Worker D1）
-│   ├── web/                React SPA 客户端（Vite 构建）
-│   └── miniprogram/        微信小程序客户端（Taro + React）
-├── packages/
-│   ├── battle-core/        伤害计算引擎（单一异步入口 calculateDamage）
-│   │   ├── src/index.ts    calculateDamage(input, lookup)
-│   │   └── src/types.ts    计算相关类型定义（DamageCalcInput、NameLookup 等）
-│   ├── store/              数据存储层
-│   │   ├── shared-types/   共享类型、常量和辅助函数（@pokemon-localdex/store-types）
-│   │   ├── drizzle-schema/ Drizzle ORM 表定义（与 d1-schema.sql 对应）
-│   │   ├── drizzle-queries/ 统一查询逻辑（DrizzleStore 实现 IStore + NameLookup）
-│   │   ├── sqlite-store/   SQLite 薄封装（创建连接，委托 drizzle-queries）
-│   │   └── d1-store/       D1 薄封装（创建连接，委托 drizzle-queries）
-│   └── crawler_py/         Python 爬虫（52Poké 数据采集 → SQLite）
-├── functions/              Cloudflare Pages Functions（Service Binding 代理）
-│   └── api/[[path]].ts     将 /api/* 请求代理到 Worker
-├── schema/                 数据库 schema（D1 + 历史遗留）
-├── scripts/                爬虫入口脚本
-├── data/                   本地数据（SQLite [LFS]、页面缓存）
-├── docs/                   技术文档
-├── wrangler.toml           Cloudflare Pages 配置（Service Binding）
-├── wrangler.worker.toml    Cloudflare Worker 配置（D1 绑定）
-└── .github/                CI/CD 工作流
+├── backend/                     Go 后端独立模块（go.mod / go.sum）
+│   ├── Dockerfile               纯 Go API 独立镜像（构建上下文 ./backend）
+│   ├── Dockerfile.crawler       独立定时爬虫服务镜像（构建上下文 ./backend，默认启动 daemon）
+│   ├── schema/                  数据库 Schema（schema.postgres.sql / schema.sql）
+│   ├── cmd/
+│   │   ├── api/                 纯 Go HTTP API 服务入口（Cobra）
+│   │   ├── crawler/             Go 爬虫 CLI & 每日定时守护进程（Cobra + Colly + robfig/cron）
+│   │   └── migrate/             SQLite → PostgreSQL 数据迁移 CLI（pgx CopyFrom）
+│   └── internal/
+│       ├── api/                 HTTP 路由、CORS 白名单、Gzip 与图片代理中间件（Gin）
+│       ├── store/               GORM 单表查询层（PostgreSQL 16）
+│       ├── battle/              伤害计算引擎（goja + 嵌入式 smogon-calc bundle）
+│       └── crawler/             52Poké & pokechamdb 爬虫（Colly / 双数据库写库 / form_name_rules.json）
+├── frontend/                    前端独立 npm workspace（package.json / package-lock.json）
+│   ├── Dockerfile               纯前端独立镜像（Node 构建 + Nginx 静态托管与反代）
+│   ├── nginx.conf.template      前端 Nginx 模板（支持 API_UPSTREAM 环境变量）
+│   ├── web/                     React 18 + Vite Web SPA（构建输出 -> frontend/dist/）
+│   ├── miniprogram/             Taro 4.2.0 + React 18 微信小程序
+│   └── shared-types/            前端共享 TypeScript 类型与常量（@pokemon-localdex/store-types）
+├── deploy/                      分组件独立生产配置（db / api / crawler / web 各含 docker-compose.yml 与 .env.example）与 deploy.sh
+├── scripts/                     辅助脚本（smogon bundle 构建、表单名补全、种子 SQL）
+├── data/                        本地 SQLite 数据库 [Git LFS] 与爬虫缓存
+├── docs/                        项目文档
+├── Makefile                     根目录常用开发/构建/测试快捷入口
+├── docker-compose.yml           多服务独立编排（db + api + crawler + web + 可选 caddy profile）
+└── .github/workflows/           前后端与爬虫并行测试/镜像构建 + Docker/SSH 部署工作流
 ```
 
-## 数据源架构
+## 常用 API 端点
 
-项目支持两种数据源，通过环境变量和部署模式切换，代码层面保持统一的接口。
+所有接口同时支持 `/api/*` 与根路径 `/*`：
 
-**SQLite 模式**（本地开发默认）：Python 爬虫采集数据写入 SQLite，Hono API 通过 `sqlite-store` → `drizzle-queries` 读取数据库，前端通过 API 获取数据。完整链路为 `React SPA → Hono API → sqlite-store → drizzle-queries → SQLite`。
+- `GET /api/health` — 健康检查
+- `GET /api/pokemon` / `/api/pokemon/cards` / `/api/pokemon/table` / `/api/pokemon/cards/position` — 图鉴列表与定位
+- `GET /api/pokemon/:id` / `/api/pokemon/:id/summary` / `/api/pokemon/:id/evolution` — 宝可梦详情、摘要与进化链
+- `GET /api/pokemon/:id/learnset/meta` / `/api/pokemon/:id/learnset` — 招式学习表元信息与明细
+- `GET /api/pokemon/:id/usage` & `GET /api/champions/seasons` — Champions 赛季与对战使用率
+- `GET /api/moves` / `/api/moves/:id` / `/api/moves/:id/pokemon` — 招式列表、详情与反查
+- `GET /api/abilities` / `/api/abilities/:id` / `/api/abilities/:id/pokemon` — 特性列表、详情与反查
+- `GET /api/items` / `/api/items/:id` — 道具列表与详情
+- `GET /api/field-effects` / `/api/field-effects/:id` — 场地效果列表与详情
+- `POST /api/battle/damage` — 伤害计算
+- `GET /api/search?q=...` — 全局搜索
+- `POST /api/resolve-names` — 批量名称/ID 解析
+- `GET /api/image-proxy?url=...` — 52Poké 图片防盗链代理与磁盘缓存
 
-**D1 模式**（Cloudflare Pages 生产部署）：数据存储在 Cloudflare D1（SQLite 兼容），Worker 通过 `d1-store` → `drizzle-queries` 读取数据库，前端通过 Pages Functions 的 Service Binding 代理请求到 Worker。链路为 `React SPA → Pages Functions → Service Binding → Worker → d1-store → drizzle-queries → D1`。
+## 文档导航
 
-**小程序模式**：小程序通过 `Taro.request` 调用后端 API（与 Web 端共用同一套 API），API 地址在编译时通过 `defineConstants` 注入。
+完整文档索引见 [`docs/README.md`](docs/README.md)：
 
-环境变量控制：
+- **系统架构**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`crawler.md`](docs/architecture/crawler.md)
+- **开发规则**：[`AGENTS.md`](AGENTS.md) · [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md)
+- **待办与路线**：[`docs/backlog/INDEX.md`](docs/backlog/INDEX.md) · [`feature-roadmap.md`](docs/backlog/feature-roadmap.md) · [`review-db-and-logic.md`](docs/backlog/review-db-and-logic.md)
 
-| 变量 | 位置 | 值 | 效果 |
-|------|------|------|------|
-| `DATA_SOURCE` | 后端 | `sqlite`（默认） | API 使用 SQLite |
-| `DATA_SOURCE` | Worker | `d1` | Worker 使用 D1 |
-| `API_BASE_URL` | 小程序 | 后端地址 | 小程序请求的 API 基地址 |
-
-## Cloudflare Pages 部署
-
-项目通过 GitHub Actions 自动部署到 Cloudflare Pages。每次推送到 `main` 分支会触发构建和部署。
-
-### 部署架构
-
-```
-用户浏览器
-    │
-    ▼
-Cloudflare Pages（静态资源 + Pages Functions）
-    │
-    │ /api/* → Service Binding
-    ▼
-Cloudflare Worker (pokemon-localdex-api)
-    │
-    │ D1 binding
-    ▼
-Cloudflare D1 数据库 (pokemon-localdex-d1)
-```
-
-Pages Functions（`functions/api/[[path]].ts`）通过 Service Binding 将所有 `/api/*` 请求转发给名为 `pokemon-localdex-api` 的 Worker，Worker 从 D1 数据库读取数据并返回响应。
-
-### CI/CD 工作流
-
-工作流文件位于 `.github/workflows/deploy-cf.yml`，推送到 `main` 分支时自动触发：
-
-1. 删除 `package-lock.json` 后重新 `npm install`（确保 native binding 匹配 CI 平台）
-2. 执行 `npm run build:web` 构建前端
-3. 部署 Worker（`wrangler deploy --config wrangler.worker.toml`）
-4. 部署 Pages（`wrangler pages deploy dist --project-name=pokemon-localdex`）
-
-### GitHub Secrets 配置
-
-首次部署前需在 GitHub 仓库的 Settings → Secrets and variables → Actions 中添加：
-
-- `CLOUDFLARE_API_TOKEN` — Cloudflare API Token（需要 Workers/Pages/D1 权限）
-- `CLOUDFLARE_ACCOUNT_ID` — Cloudflare Account ID
-
-### 分支保护规则
-
-`main` 分支设置了保护规则：禁止强制推送（force push），所有代码变更必须通过 Pull Request 合并。这确保了部署的可追溯性和代码审查流程。
-
-## 已有功能
-
-### Web 端
-
-#### 图鉴浏览
-
-全国图鉴列表，支持按名称/编号搜索、属性筛选和世代筛选。点击宝可梦可查看详情，包括普通/闪光图片切换、多形态切换（超级进化、地区形态、面具形态等）、种族值雷达图、能力值计算器（支持性格/IV/EV 调节）、按世代可学招式表，以及进化链展示。种族值标签页支持世代切换，可查看不同世代的种族值变化。
-
-#### 招式查询
-
-完整招式列表，支持按名称搜索和属性筛选。招式详情展示威力、命中、PP、效果描述，以及各世代的参数变化记录。
-
-#### 特性查询
-
-完整特性列表，支持按名称搜索。特性详情展示效果描述和各世代的效果变化记录。
-
-#### 道具查询
-
-道具列表与详情，展示道具图片、分类和效果说明。
-
-#### 队伍构筑
-
-6 槽队伍编辑器，支持为每个成员配置性格、等级、特性（数字 ID + 中文名称双字段存储）、携带道具和四个招式。队伍数据保存在浏览器 localStorage 中。
-
-#### 伤害计算
-
-独立选择攻击方和防御方，支持完整的对战环境配置：性格搜索选择（带修正属性标注）、特性内联选择、道具搜索（带图片预览）、形态切换（自动绑定道具和特性）、天气切换（晴天/大日照/雨天/大雨/沙暴/雪/乱流）、场地切换（电气/青草/薄雾/精神）等。支持从盒子/队伍快速导入配置并自动转换 EV↔SP，选择攻击方后会按该宝可梦在当前世代可学的招式自动过滤候选。招式搜索采用按需搜索模式（200ms 防抖），不预加载全部招式数据。
-
-### 小程序端
-
-小程序端提供宝可梦资料查询和对战工具功能，包含五个 Tab 页面和多个子页面：
-
-**图鉴页**：宝可梦列表，支持按名称/编号搜索和属性筛选，展示图鉴编号、名称、属性标签和缩略图。点击进入详情页，展示完整信息包括属性、种族值条形图、特性、进化链等。
-
-**招式页**：招式列表，支持按名称搜索和属性筛选，展示招式名称、属性、分类、威力、命中和 PP。
-
-**特性页**：特性列表，支持按名称搜索，展示特性名称和效果描述。
-
-**道具页**：道具列表，支持按名称搜索，展示道具图标、名称和效果说明。
-
-**工具箱页**：包含属性相克表（18 属性完整克制关系矩阵）、队伍构建（本地存储队伍管理）、伤害计算（调用后端 API 计算伤害范围）三个工具。
-
-小程序端的技术特点：通过 `SafeImage` 组件将外部图片（52Poké Wiki 等域名）代理到 `wsrv.nl` 服务加载，绕过微信小程序的域名白名单限制；通过 `Taro.request` 调用后端 Hono API 获取数据。
-
-### 数据采集
-
-Python 爬虫从 52Poké Wiki 采集全部 1025 只宝可梦、939 个招式、314 个特性、429 个道具的完整数据，支持增量更新和全量重建两种模式。爬虫请求时自动追加 `variant=zh-hans` 参数，确保从 Wiki 获取的原始内容即为简体中文，避免繁简转换导致的译名偏差。
-
-## 技术栈
-
-| 模块 | 技术 |
-|------|------|
-| Web 前端 | React 18 + Vite 8 |
-| 小程序端 | Taro 4.2.0 + React 18 + Webpack 5 |
-| 后端 API | Hono + Node.js 22（本地）/ Cloudflare Workers（生产）|
-| 本地数据库 | SQLite（node:sqlite） |
-| 生产数据库 | Cloudflare D1（SQLite 兼容） |
-| 爬虫 | Python 3.10+ + BeautifulSoup4 |
-| 大文件管理 | Git LFS（SQLite、normalized JSON） |
-| 部署 | Cloudflare Pages + Workers + GitHub Actions |
-
-整个项目统一使用 React 18.3.1，确保 Web 端和小程序端共享同一 React 版本，避免 monorepo 中的版本冲突。
-
-## 后续规划
-
-### 近期
-
-- 特性拥有者列表：在特性详情页展示拥有该特性的宝可梦
-- 招式学习者列表：在招式详情页展示可学习该招式的宝可梦
-- 道具数据补全，扩充道具采集覆盖范围
-- 小程序端招式详情页和特性详情页
-
-### 中期
-
-- 伤害计算器增强：接入属性克制、性格修正、道具和特性对伤害的联动影响
-- 队伍分析：属性覆盖率、弱点分布、速度线对比
-- 世代差异提示：在详情页高亮标注跨世代变化的字段
-
-### 远期
-
-- 离线 PWA 支持，完全脱离网络使用
-- 多语言支持（日文、英文）
-
-## 文档
-
-详细的技术文档位于 `docs/` 目录：
-
-- [系统架构](docs/architecture.md) — 整体架构设计、数据源、部署模式、小程序架构
-- [数据库设计](docs/database.md) — SQLite/D1 表结构、索引和关系说明
-- [API 接口](docs/api.md) — RESTful API 端点、参数和响应格式
-- [爬虫指南](docs/crawler.md) — 爬虫命令、参数和运行流程
-- [项目概览](docs/project-overview.md) — 目录结构、包职责和数据流
-- [开发规范](docs/dev-guidelines.md) — 编码约束、分层职责和常见模式
-
-## 数据来源
-
-所有数据来源于 [52Poké Wiki](https://wiki.52poke.com/)，宝可梦和道具图片使用 52Poké 在线图片 URL。小程序端通过 [wsrv.nl](https://wsrv.nl/) 图片代理服务加载外部图片。

@@ -1,0 +1,50 @@
+# ==============================================================================
+# Unified Single-Instance PostgreSQL 16 Service
+#
+# Deploy multiple isolated environments (prd, test, staging, ...) by running
+# this template multiple times with distinct project names (-p) and env files:
+#
+#   cd deploy/db
+#   cp .env.example .env.prd   # configure prd  (port 5432, localdex-net, alias pg-prd)
+#   cp .env.example .env.test  # configure test (port 5433, localdex-test-net, alias pg-test)
+#
+#   docker compose -p localdex-db-prd  --env-file .env.prd  up -d
+#   docker compose -p localdex-db-test --env-file .env.test up -d
+#
+# Each instance owns an independent Compose project, container, data volume
+# (<project>_pg_data), and Docker bridge network, ensuring atomic operations
+# and strict isolation between environments.
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${PG_DB:-localdex}"
+      POSTGRES_USER: "${PG_USER:-localdex}"
+      POSTGRES_PASSWORD: "${PG_PASSWORD:?PG_PASSWORD is required in the env file}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    ports:
+      - "${PG_BIND:-127.0.0.1}:${PG_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ../../backend/schema/schema.postgres.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    networks:
+      db-net:
+        aliases:
+          - "${PG_NETWORK_ALIAS:-pg}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-localdex} -d ${PG_DB:-localdex}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+networks:
+  db-net:
+    name: "${PG_NETWORK:-localdex-net}"
+    driver: bridge
+
+volumes:
+  pg_data:
