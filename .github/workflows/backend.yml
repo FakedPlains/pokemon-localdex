@@ -26,8 +26,9 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  backend:
-    name: Backend (Go API & Worker -> GHCR)
+  # Stage 1: Test & compile Go binaries ONCE (shared with Docker packaging)
+  build-backend:
+    name: Test & Build Go Binaries
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -43,13 +44,41 @@ jobs:
         working-directory: backend
         run: go test -v ./...
 
-      - name: Verify Go static builds (API, Worker, Crawler, Migrate)
+      - name: Build linux/amd64 Go binaries (API, Worker, Crawler, Migrate)
         working-directory: backend
         run: |
-          CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-api ./cmd/api
-          CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-worker ./cmd/worker
-          CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
-          CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-migrate ./cmd/migrate
+          mkdir -p bin
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-api ./cmd/api
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-worker ./cmd/worker
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-crawler ./cmd/crawler
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-migrate ./cmd/migrate
+
+      - name: Upload compiled API & Worker binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-bins
+          path: |
+            backend/bin/localdex-api
+            backend/bin/localdex-worker
+          retention-days: 1
+
+  # Stage 2: Package prebuilt Go binaries into lightweight Alpine GHCR images (no duplicate Go compile)
+  build-docker:
+    name: Build & Push Backend Docker Images (GHCR)
+    needs: [build-backend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download compiled Go binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-bins
+          path: prebuilt-ctx
+
+      - name: Ensure executable permissions on binaries
+        run: chmod +x prebuilt-ctx/localdex-api prebuilt-ctx/localdex-worker
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -85,31 +114,32 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push API Docker image
+      - name: Build & Push API Docker image (from prebuilt binary)
         uses: docker/build-push-action@v6
         with:
-          context: ./backend
-          file: ./backend/Dockerfile
+          context: ./prebuilt-ctx
+          file: ./backend/Dockerfile.api.prebuilt
           platforms: linux/amd64
           push: ${{ steps.meta.outputs.should_push == 'true' }}
           tags: ${{ steps.meta.outputs.api_tags }}
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,mode=max,scope=api
+          cache-from: type=gha,scope=api-prebuilt
+          cache-to: type=gha,mode=max,scope=api-prebuilt
 
-      - name: Build & Push Worker Docker image
+      - name: Build & Push Worker Docker image (from prebuilt binary)
         uses: docker/build-push-action@v6
         with:
-          context: ./backend
-          file: ./backend/Dockerfile.worker
+          context: ./prebuilt-ctx
+          file: ./backend/Dockerfile.worker.prebuilt
           platforms: linux/amd64
           push: ${{ steps.meta.outputs.should_push == 'true' }}
           tags: ${{ steps.meta.outputs.worker_tags }}
-          cache-from: type=gha,scope=worker
-          cache-to: type=gha,mode=max,scope=worker
+          cache-from: type=gha,scope=worker-prebuilt
+          cache-to: type=gha,mode=max,scope=worker-prebuilt
 
+  # Stage 3: Deploy API & Worker Docker images to VPS (when SERVER_HOST is configured)
   deploy-backend:
     name: Deploy Backend to VPS (API & Worker)
-    needs: [backend]
+    needs: [build-docker]
     if: startsWith(github.ref, 'refs/tags/') && vars.SERVER_HOST != ''
     concurrency:
       group: vps-deploy

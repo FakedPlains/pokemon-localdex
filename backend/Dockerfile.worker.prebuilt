@@ -1,0 +1,37 @@
+# ==============================================================================
+# Lightweight Alpine Runtime Image from Prebuilt Go Worker Binary (CI Single Build)
+# Context contains:
+#   - localdex-worker  (prebuilt CGO_ENABLED=0 GOOS=linux GOARCH=amd64 binary)
+# ==============================================================================
+FROM alpine:3.21
+
+# curl is used by Docker HEALTHCHECK
+RUN apk add --no-cache ca-certificates tzdata curl
+
+WORKDIR /app
+
+COPY --chmod=755 localdex-worker /usr/local/bin/localdex-worker
+
+ENV DATABASE_URL=postgres://localdex:localdex@db:5432/localdex?sslmode=disable \
+    WORKER_TZ=Asia/Shanghai \
+    WORKER_HTTP_ADDR=:3031 \
+    WORKER_RAW_DIR=/app/data/raw \
+    USAGE_SYNC_ENABLED=true \
+    USAGE_SYNC_SCHEDULE="0 4 * * *" \
+    USAGE_SYNC_SEASON=latest \
+    USAGE_SYNC_FORMATS=single,double \
+    USAGE_SYNC_INTERVAL=4.0 \
+    USAGE_SYNC_REFRESH_RAW=true \
+    USAGE_SYNC_RUN_ON_START=false \
+    TZ=Asia/Shanghai
+
+RUN mkdir -p /app/data/raw/pokechamdb
+
+VOLUME ["/app/data/raw"]
+
+EXPOSE 3031
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3031/healthz || exit 1
+
+ENTRYPOINT ["/usr/local/bin/localdex-worker"]

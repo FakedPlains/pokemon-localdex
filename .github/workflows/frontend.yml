@@ -176,17 +176,13 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT || 'pokemon-localdex' }} --branch=main --commit-hash=${{ github.sha }}
 
-  # Stage 2d: Deploy shared artifact to GitHub Pages (with runtime API base injection)
-  deploy-github-pages:
-    name: Deploy Frontend to GitHub Pages
+  # Stage 2d-1: Package GitHub Pages artifact (isolated from deploy so deploy retries never duplicate artifacts)
+  package-github-pages:
+    name: Package GitHub Pages Artifact
     needs: [build-frontend]
     if: startsWith(github.ref, 'refs/tags/') || inputs.push_images == true
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      artifact_name: ${{ steps.pages-meta.outputs.artifact_name }}
     runs-on: ubuntu-latest
     steps:
       - name: Download shared Web SPA artifact
@@ -196,6 +192,7 @@ jobs:
           path: dist
 
       - name: Inject runtime API config & disable Jekyll
+        id: pages-meta
         env:
           PUBLIC_API_BASE_URL: ${{ vars.PUBLIC_API_BASE_URL }}
         run: |
@@ -205,6 +202,7 @@ jobs:
             fs.writeFileSync("dist/runtime-config.js", `window.__LOCALDEX_CONFIG__ = ${JSON.stringify({ apiBaseUrl })};\n`);
           '
           touch dist/.nojekyll
+          echo "artifact_name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -212,8 +210,24 @@ jobs:
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
+          name: ${{ steps.pages-meta.outputs.artifact_name }}
           path: dist
 
+  # Stage 2d-2: Pure GitHub Pages deployment (safe to re-run independently without re-uploading artifact)
+  deploy-github-pages:
+    name: Deploy Frontend to GitHub Pages
+    needs: [package-github-pages]
+    if: startsWith(github.ref, 'refs/tags/') || inputs.push_images == true
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.package-github-pages.outputs.artifact_name }}

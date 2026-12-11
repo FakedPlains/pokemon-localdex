@@ -1,0 +1,30 @@
+# ==============================================================================
+# Lightweight Alpine Runtime Image from Prebuilt Go API Binary (CI Single Build)
+# Context contains:
+#   - localdex-api  (prebuilt CGO_ENABLED=0 GOOS=linux GOARCH=amd64 binary)
+# ==============================================================================
+FROM alpine:3.21
+
+RUN apk add --no-cache ca-certificates tzdata curl
+
+WORKDIR /app
+
+COPY --chmod=755 localdex-api /usr/local/bin/localdex-api
+
+ENV HOST=0.0.0.0 \
+    PORT=3030 \
+    DATABASE_URL=postgres://localdex:localdex@db:5432/localdex?sslmode=disable \
+    IMAGE_CACHE_DIR=/app/data/cache/images \
+    ALLOWED_ORIGINS=* \
+    TZ=Asia/Shanghai
+
+RUN mkdir -p /app/data/cache/images
+
+VOLUME ["/app/data"]
+
+EXPOSE 3030
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:${PORT}/api/health || exit 1
+
+ENTRYPOINT ["/usr/local/bin/localdex-api"]

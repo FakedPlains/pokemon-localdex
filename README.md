@@ -8,12 +8,19 @@
 
 ## 在线访问
 
-| 版本 | 访问地址 | 状态与说明 |
-| --- | --- | --- |
-| **当前线上版本（推荐）** | [http://191.223.214.60](http://191.223.214.60) | **正在维护与更新** — 独立 VPS 部署（Go + PostgreSQL 16），每日定时自动同步最新 Champions 赛季使用率数据 |
-| **迁移前历史版本** | [https://pokemon-localdex.pages.dev/](https://pokemon-localdex.pages.dev/) | **历史保留（已停止更新）** — 早期 Cloudflare Pages + Worker + D1 架构，仍可访问，后续新功能与数据更新仅发布至新线上地址 |
+前端打 `frontend-v*`（或全量 `v*`）Tag 后，同一份 Web SPA 静态产物会**并行发布到三处站点**，统一对接 VPS 上的 Go API + PostgreSQL 16 后端（每日定时同步最新 Champions 赛季使用率数据）：
 
-> 提示：您的**宝可梦盒子与队伍数据保存在浏览器的 `localStorage` 中**，与访问域名绑定。如需将旧地址的队伍数据迁移到新地址，可在旧站「队伍」页使用 **JSON 导出 / Showdown 导出**，再到新地址一键导入。
+| 站点 | 访问地址 | 部署方式与说明 |
+| --- | --- | --- |
+| **VPS（推荐，完整同源）** | [http://191.223.214.60](http://191.223.214.60) | GHCR Nginx 镜像拉取部署；前端与 API 同域，`/api/*` 由 Nginx 反代到 Go API，图片代理与缓存也在同一入口 |
+| **Cloudflare Pages** | [https://pokemon-localdex.pages.dev/](https://pokemon-localdex.pages.dev/) | 静态 SPA 托管；运行时通过 `runtime-config.js` 注入 API 基址，跨域请求 VPS 后端 |
+| **GitHub Pages** | [https://fakedplains.github.io/pokemon-localdex/](https://fakedplains.github.io/pokemon-localdex/) | 静态 SPA 托管（仓库子路径）；同样通过 `runtime-config.js` 注入 API 基址，跨域请求 VPS 后端 |
+
+> **使用提示**
+>
+> - 三个站点前端功能一致，后端数据同源；优先推荐使用 **VPS 地址**（同源反代，链路最短）。
+> - Cloudflare / GitHub Pages 为静态站，需配置仓库 Variable `PUBLIC_API_BASE_URL`（HTTPS 后端地址）后才能正常拉数；若未配置或后端未开放跨域，页面可打开但图鉴等数据会加载失败。
+> - **宝可梦盒子与队伍数据保存在浏览器 `localStorage` 中，按访问域名隔离**。在不同站点之间切换时，可在「队伍」页用 **JSON 导出 / Showdown 导出**，再到目标站点一键导入。
 
 ---
 
@@ -247,7 +254,7 @@ API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（�
 
 ## 生产部署与 CI/CD
 
-项目已完全移除 Cloudflare 依赖，采用 **VPS 分组件独立配置 + GHCR 镜像拉取** 方案（零服务端编译）。
+后端与数据层已迁出 Cloudflare Worker / D1，改为 **VPS 分组件独立配置 + GHCR 镜像拉取**（零服务端编译）；前端静态站可同时发布到 VPS、Cloudflare Pages 与 GitHub Pages。
 
 ### CI/CD 自动构建与发布（GitHub Actions）
 
