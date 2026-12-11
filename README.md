@@ -10,10 +10,14 @@
 
 | 版本 | 访问地址 | 状态与说明 |
 | --- | --- | --- |
-| **当前线上版本（推荐）** | [http://191.223.214.60](http://191.223.214.60) | **正在维护与更新** — 独立 VPS 部署（Go + PostgreSQL 16），每日定时自动同步最新 Champions 赛季使用率数据 |
-| **迁移前历史版本** | [https://pokemon-localdex.pages.dev/](https://pokemon-localdex.pages.dev/) | **历史保留（已停止更新）** — 早期 Cloudflare Pages + Worker + D1 架构，仍可访问，后续新功能与数据更新仅发布至新线上地址 |
+| **VPS** | [http://191.223.214.60](http://191.223.214.60) | **正在维护与更新** — 独立 VPS 部署（Go + PostgreSQL 16），每日定时自动同步最新 Champions 赛季使用率数据 |
+| **Cloudflare Pages** | [https://pokemon-localdex.pages.dev/](https://pokemon-localdex.pages.dev/) | Cloudflare Pages，后端已接入上述 VPS 数据源，访问效果同直接访问 VPS，**历史保留并迁移** — 早期 Cloudflare Pages + Worker + D1 架构 |
+| **GitHub Pages** | [https://fakedplains.github.io/pokemon-localdex/](https://fakedplains.github.io/pokemon-localdex/) | 同上，通过 GitHub Pages 托管前端页面 |
 
-> 提示：您的**宝可梦盒子与队伍数据保存在浏览器的 `localStorage` 中**，与访问域名绑定。如需将旧地址的队伍数据迁移到新地址，可在旧站「队伍」页使用 **JSON 导出 / Showdown 导出**，再到新地址一键导入。
+> 使用提示：
+> 
+> - 三个站点前端功能一致，后端数据同源，访问任意网址都可使用最新数据和功能，可根据网站响应速度自行选择
+> - 您的**宝可梦盒子与队伍数据保存在浏览器的 `localStorage` 中**，与访问域名绑定。如需将旧地址的队伍数据迁移到新地址，可在旧站「队伍」页使用 **JSON 导出 / Showdown 导出**，再到新地址一键导入。
 
 ---
 
