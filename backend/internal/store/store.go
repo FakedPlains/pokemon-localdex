@@ -96,6 +96,18 @@ func (s *Store) GormDB() *gorm.DB {
 	return s.gdb
 }
 
+// WithTx executes fn within a database transaction, passing a transaction-scoped *Store
+// so callers can compose multiple single-table store operations atomically.
+func (s *Store) WithTx(ctx context.Context, fn func(tx *Store) error) error {
+	return s.gdb.WithContext(ctx).Transaction(func(txDB *gorm.DB) error {
+		return fn(&Store{
+			gdb:    txDB,
+			db:     s.db,
+			driver: s.driver,
+		})
+	})
+}
+
 func (s *Store) HasData(ctx context.Context) bool {
 	var cnt int64
 	err := s.gdb.WithContext(ctx).Model(&PokemonModel{}).Count(&cnt).Error

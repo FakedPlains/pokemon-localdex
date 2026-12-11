@@ -6,40 +6,6 @@ import (
 	"strings"
 )
 
-// CoreSchemaTables lists the tables required by crawler DML operations.
-// All table/index DDL is managed exclusively by backend/schema/schema.postgres.sql (never by crawler code).
-var CoreSchemaTables = []string{
-	"pokemon",
-	"pokemon_forms",
-	"pokemon_form_stats",
-	"pokemon_form_types",
-	"pokemon_form_abilities",
-	"pokemon_form_images",
-	"evolution_chains",
-	"pokemon_moves",
-	"moves",
-	"move_generation_records",
-	"abilities",
-	"ability_generation_records",
-	"items",
-	"item_generation_records",
-	"field_effects",
-	"field_effect_modifiers",
-	"field_effect_generation_records",
-	"field_effect_sources",
-	"champions_regulations",
-	"champions_seasons",
-	"champions_regulation_pokemon",
-	"champions_regulation_items",
-	"champions_usage_pokemon",
-	"champions_usage_moves",
-	"champions_usage_items",
-	"champions_usage_abilities",
-	"champions_usage_natures",
-	"champions_usage_partners",
-	"champions_usage_ev_spreads",
-}
-
 // IsPostgresTarget reports whether target is a PostgreSQL DSN/URL.
 func IsPostgresTarget(target string) bool {
 	t := strings.TrimSpace(target)
@@ -70,45 +36,6 @@ func OpenDB(target string) (*sql.DB, error) {
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 	return db, nil
-}
-
-// VerifySchemaTables performs a read-only check confirming that all required tables
-// already exist in the current PostgreSQL schema. Schema initialization must be performed via
-// backend/schema/schema.postgres.sql.
-func VerifySchemaTables(db *sql.DB, requiredTables ...string) error {
-	if len(requiredTables) == 0 {
-		requiredTables = CoreSchemaTables
-	}
-	rows, err := db.Query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()")
-	if err != nil {
-		return fmt.Errorf("query schema tables: %w", err)
-	}
-	defer rows.Close()
-
-	existing := make(map[string]bool)
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err == nil {
-			existing[name] = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("scan schema tables: %w", err)
-	}
-
-	var missing []string
-	for _, tbl := range requiredTables {
-		if !existing[tbl] {
-			missing = append(missing, tbl)
-		}
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf(
-			"database schema is not initialized (missing tables: %s); please apply backend/schema/schema.postgres.sql first",
-			strings.Join(missing, ", "),
-		)
-	}
-	return nil
 }
 
 func nullableStr(s string) any {

@@ -101,7 +101,7 @@ func (s *Store) FindMovesByIDs(ctx context.Context, moveIDs []int) ([]MoveModel,
 func (s *Store) ListAllMovesForResolve(ctx context.Context) ([]MoveModel, error) {
 	var rows []MoveModel
 	err := s.gdb.WithContext(ctx).
-		Select("id", "name_zh", "name_en", "type_name", "category", "power").
+		Select("id", "name_zh", "name_ja", "name_en", "type_name", "category", "power").
 		Find(&rows).Error
 	return rows, err
 }

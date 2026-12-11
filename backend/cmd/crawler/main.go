@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/crawler"
+	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/pokechamdb"
+	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -31,8 +34,9 @@ type pokemonFilterOpts struct {
 }
 
 type appContext struct {
-	opts commonOpts
-	db   *sql.DB
+	opts  commonOpts
+	db    *sql.DB
+	store *store.Store
 }
 
 func (a *appContext) openDB() error {
@@ -47,11 +51,23 @@ func (a *appContext) openDB() error {
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
-	if err := crawler.VerifySchemaTables(db); err != nil {
-		_ = db.Close()
-		return err
-	}
 	a.db = db
+	return nil
+}
+
+func (a *appContext) openStore() error {
+	if a.store != nil {
+		return nil
+	}
+	target := strings.TrimSpace(a.opts.databaseURL)
+	if target == "" {
+		return fmt.Errorf("PostgreSQL DATABASE_URL (or --database-url) is required")
+	}
+	st, err := store.Open(target)
+	if err != nil {
+		return fmt.Errorf("open store: %w", err)
+	}
+	a.store = st
 	return nil
 }
 
@@ -59,6 +75,10 @@ func (a *appContext) close() {
 	if a.db != nil {
 		_ = a.db.Close()
 		a.db = nil
+	}
+	if a.store != nil {
+		_ = a.store.Close()
+		a.store = nil
 	}
 }
 
@@ -90,10 +110,14 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors: false,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			// Skip DB open for help/completion commands
-			if cmd.Name() == "help" || cmd.Name() == "completion" {
+			switch cmd.Name() {
+			case "help", "completion":
 				return nil
+			case "usage", "usage-relink":
+				return app.openStore()
+			default:
+				return app.openDB()
 			}
-			return app.openDB()
 		},
 		PersistentPostRun: func(cmd *cobra.Command, args []string) {
 			app.close()
@@ -118,7 +142,6 @@ func newRootCmd() *cobra.Command {
 		newFieldEffectsCmd(app),
 		newUsageCmd(app),
 		newUsageRelinkCmd(app),
-		newDaemonCmd(app),
 		newAllCmd(app),
 	)
 
@@ -330,7 +353,20 @@ func newUsageCmd(app *appContext) *cobra.Command {
 		Use:   "usage",
 		Short: "Crawl Pokemon usage stats from pokechamdb.com (supports --season latest and --format all / single,double)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, err := execUsage(app.db, app.opts, season, battleFormat, eventID, limit, intervalSec, pokemon)
+			src := pokechamdb.NewClient(
+				filepath.Join(app.opts.rawDir, "pokechamdb"),
+				app.opts.refreshRaw,
+				time.Duration(intervalSec*float64(time.Second)),
+			)
+			svc := service.NewUsageSync(app.store, src)
+			_, err := svc.Sync(cmd.Context(), service.UsageSyncRequest{
+				Season:  season,
+				Formats: battleFormat,
+				EventID: eventID,
+				Limit:   limit,
+				Pokemon: pokemon,
+				DryRun:  app.opts.dryRun,
+			})
 			return err
 		},
 	}
@@ -353,11 +389,12 @@ func newUsageRelinkCmd(app *appContext) *cobra.Command {
 				fmt.Println("[dry-run] Would relink usage pokemon/move/item/ability IDs.")
 				return nil
 			}
-			stats, err := crawler.RelinkUsageRecords(app.db)
+			svc := service.NewUsageSync(app.store, nil)
+			stats, err := svc.Relink(cmd.Context())
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Relinked usage IDs: %v\n", stats)
+			fmt.Printf("Relinked usage IDs: %+v\n", stats)
 			return nil
 		},
 	}
@@ -847,183 +884,6 @@ func execFieldEffects(db *sql.DB, fetcher *crawler.PageFetcher, opts commonOpts,
 	fmt.Printf("Field effects finished. total=%d updated=%d errors=%d dryRun=%v\n",
 		len(seeds), updated, errCount, opts.dryRun)
 	return nil
-}
-
-type usageFormatStat struct {
-	Format       string `json:"format"`
-	PokemonCount int    `json:"pokemonCount"`
-	DetailOK     int    `json:"detailOk"`
-	DetailErrors int    `json:"detailErrors"`
-}
-
-type usageRunSummary struct {
-	SeasonID   int64             `json:"seasonId"`
-	SeasonCode string            `json:"seasonCode"`
-	Formats    []string          `json:"formats"`
-	Results    []usageFormatStat `json:"results"`
-}
-
-func parseUsageFormats(raw string) []string {
-	raw = strings.TrimSpace(strings.ToLower(raw))
-	if raw == "" || raw == "all" {
-		return []string{"single", "double"}
-	}
-	seen := make(map[string]bool)
-	var out []string
-	for _, part := range strings.Split(raw, ",") {
-		f := strings.TrimSpace(part)
-		switch f {
-		case "all":
-			for _, x := range []string{"single", "double"} {
-				if !seen[x] {
-					seen[x] = true
-					out = append(out, x)
-				}
-			}
-		case "single", "double", "tournament":
-			if !seen[f] {
-				seen[f] = true
-				out = append(out, f)
-			}
-		}
-	}
-	return out
-}
-
-func execUsage(db *sql.DB, opts commonOpts, season, battleFormat, eventID string, limit int, intervalSec float64, pokemon []string) (*usageRunSummary, error) {
-	var (
-		seasonID   int64
-		seasonCode string
-		err        error
-	)
-	trimmedSeason := strings.TrimSpace(season)
-	if trimmedSeason == "" || strings.EqualFold(trimmedSeason, "latest") {
-		seasonID, seasonCode, err = crawler.ResolveLatestChampionsSeason(db, time.Now())
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		seasonCode = trimmedSeason
-		if err := db.QueryRow("SELECT id FROM champions_seasons WHERE season_code = ?", seasonCode).Scan(&seasonID); err != nil {
-			return nil, fmt.Errorf("season %q not found in champions_seasons (run 'champions' subcommand first)", seasonCode)
-		}
-	}
-
-	formats := parseUsageFormats(battleFormat)
-	if len(formats) == 0 {
-		return nil, fmt.Errorf("invalid battle format %q (expected single, double, all, or tournament)", battleFormat)
-	}
-
-	// Share one PokechamdbFetcher across all formats in this run so each pokemon/<slug>.json
-	// snapshot is refreshed at most once even when crawling both single and double.
-	pcdb := crawler.NewPokechamdbFetcher(
-		filepath.Join(opts.rawDir, "pokechamdb"),
-		opts.refreshRaw,
-		time.Duration(intervalSec*float64(time.Second)),
-	)
-
-	summary := &usageRunSummary{
-		SeasonID:   seasonID,
-		SeasonCode: seasonCode,
-		Formats:    formats,
-		Results:    make([]usageFormatStat, 0, len(formats)),
-	}
-
-	for _, fmtName := range formats {
-		fmt.Printf("Season: %s (id=%d), format=%s\n", seasonCode, seasonID, fmtName)
-
-		listPage, err := pcdb.FetchUsageList(seasonCode, fmtName, eventID)
-		if err != nil {
-			return summary, fmt.Errorf("fetch usage list (season=%s format=%s): %w", seasonCode, fmtName, err)
-		}
-		entries := crawler.ParseUsageList(listPage.HTML)
-		if len(entries) == 0 {
-			fmt.Printf("[warn] No Pokemon found in usage ranking snapshot (season=%s format=%s).\n", seasonCode, fmtName)
-			summary.Results = append(summary.Results, usageFormatStat{Format: fmtName})
-			continue
-		}
-		jaToSlug := make(map[string]string, len(entries))
-		for _, e := range entries {
-			if e.NameJa != "" {
-				jaToSlug[e.NameJa] = e.Slug
-			}
-		}
-
-		if len(pokemon) > 0 {
-			filterSet := toStringSet(pokemon)
-			var filtered []crawler.UsagePokemonEntry
-			for _, e := range entries {
-				if filterSet[e.Slug] || filterSet[e.NameZh] {
-					filtered = append(filtered, e)
-				}
-			}
-			entries = filtered
-		}
-		if limit > 0 && len(entries) > limit {
-			entries = entries[:limit]
-		}
-
-		var slugToID map[string]int64
-		if opts.dryRun {
-			for _, e := range entries {
-				fmt.Printf("  [dry-run] #%d %s (slug=%s)\n", e.Rank, e.NameZh, e.Slug)
-			}
-		} else {
-			slugToID, err = crawler.UpsertUsagePokemon(db, seasonID, fmtName, eventID, entries, listPage.FetchedAt)
-			if err != nil {
-				return summary, err
-			}
-			fmt.Printf("Wrote %d usage_pokemon records.\n", len(slugToID))
-		}
-
-		detailOK, detailErr := 0, 0
-		for idx, entry := range entries {
-			detailPage, err := pcdb.FetchPokemonDetail(entry.Slug, seasonCode, fmtName, eventID)
-			if err != nil {
-				fmt.Printf("  [%d/%d] ERROR %s: %v\n", idx+1, len(entries), entry.Slug, err)
-				detailErr++
-				continue
-			}
-			detail := crawler.ParseUsageDetail(detailPage.HTML, entry.Slug, seasonCode, fmtName, jaToSlug)
-			if detail.NameZh == "" {
-				detail.NameZh = entry.NameZh
-			}
-			if opts.dryRun {
-				fmt.Printf("  [%d/%d] dry-run %s: moves=%d items=%d abilities=%d natures=%d partners=%d evs=%d\n",
-					idx+1, len(entries), entry.Slug, len(detail.Moves), len(detail.Items),
-					len(detail.Abilities), len(detail.Natures), len(detail.Partners), len(detail.EvSpreads))
-			} else {
-				uid := slugToID[entry.Slug]
-				if uid == 0 {
-					continue
-				}
-				stats, err := crawler.UpsertUsageDetail(db, uid, detail)
-				if err != nil {
-					return summary, err
-				}
-				fmt.Printf("  [%d/%d] %s: %v\n", idx+1, len(entries), entry.Slug, stats)
-			}
-			detailOK++
-		}
-
-		fmt.Printf("Usage crawl finished. season=%s format=%s pokemon=%d details=%d errors=%d dryRun=%v\n",
-			seasonCode, fmtName, len(entries), detailOK, detailErr, opts.dryRun)
-		summary.Results = append(summary.Results, usageFormatStat{
-			Format:       fmtName,
-			PokemonCount: len(entries),
-			DetailOK:     detailOK,
-			DetailErrors: detailErr,
-		})
-	}
-
-	if !opts.dryRun {
-		relinkStats, err := crawler.RelinkUsageRecords(db)
-		if err != nil {
-			return summary, err
-		}
-		fmt.Printf("Relinked usage IDs: %v\n", relinkStats)
-	}
-	return summary, nil
 }
 
 // --- Helpers ---

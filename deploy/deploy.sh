@@ -6,7 +6,7 @@ set -euo pipefail
 # Each service owns its own compose file & .env config under deploy/<service>/:
 #   deploy/db/       (Unified single-instance PostgreSQL 16 template; launch per env with --name & --env-file)
 #   deploy/api/      (Go API -> GHCR)
-#   deploy/crawler/  (Scheduled usage crawler -> GHCR)
+#   deploy/worker/   (Scheduled background worker -> GHCR)
 #   deploy/web/      (Web SPA + optional Caddy HTTPS -> GHCR)
 #
 # Usage:
@@ -14,17 +14,17 @@ set -euo pipefail
 #   ./deploy/deploy.sh db --name localdex-db-test --env-file deploy/db/.env.test  # Start isolated test PG
 #   ./deploy/deploy.sh db                                                         # Start PG using deploy/db/.env
 #   ./deploy/deploy.sh api                       # Pull & restart API only
-#   ./deploy/deploy.sh crawler                   # Pull & restart Crawler only
+#   ./deploy/deploy.sh worker                    # Pull & restart Worker only
 #   ./deploy/deploy.sh web                       # Pull & restart Web only
 #   ./deploy/deploy.sh web --with-proxy          # Pull & restart Web + Caddy HTTPS
-#   ./deploy/deploy.sh                           # Deploy all app services (api + crawler + web)
-#   ./deploy/deploy.sh --with-proxy              # Deploy api + crawler + web + Caddy HTTPS
+#   ./deploy/deploy.sh                           # Deploy all app services (api + worker + web)
+#   ./deploy/deploy.sh --with-proxy              # Deploy api + worker + web + Caddy HTTPS
 #   ./deploy/deploy.sh api --tag sha-abc1234     # Deploy or rollback API to specific GHCR tag
 #   ./deploy/deploy.sh --tag sha-abc1234         # Deploy or rollback all app services to tag
 #
 # Backwards-compatible flags:
 #   --init-db          (alias for `db`)
-#   --service <name>   (alias for positional service name: db|api|crawler|web)
+#   --service <name>   (alias for positional service name: db|api|worker|web)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPLOY_DIR="$ROOT_DIR/deploy"
@@ -41,8 +41,12 @@ usage() {
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    db|api|crawler|web|all)
+    db|api|worker|web|all)
       TARGETS+=("$1")
+      ;;
+    crawler)
+      echo "[deploy] Note: 'crawler' service was renamed to 'worker'; deploying 'worker'." >&2
+      TARGETS+=("worker")
       ;;
     --init-db)
       TARGETS+=("db")
@@ -77,10 +81,15 @@ while [ "$#" -gt 0 ]; do
     --service)
       shift
       if [ "$#" -eq 0 ]; then
-        echo "[deploy] Error: --service requires a value (db|api|crawler|web)" >&2
+        echo "[deploy] Error: --service requires a value (db|api|worker|web)" >&2
         exit 1
       fi
-      TARGETS+=("$1")
+      if [ "$1" = "crawler" ]; then
+        echo "[deploy] Note: 'crawler' service was renamed to 'worker'; deploying 'worker'." >&2
+        TARGETS+=("worker")
+      else
+        TARGETS+=("$1")
+      fi
       ;;
     -h|--help)
       usage
@@ -97,12 +106,12 @@ done
 
 # Default target: all stateless app services (db is managed separately via `deploy.sh db`)
 if [ "${#TARGETS[@]}" -eq 0 ]; then
-  TARGETS=("api" "crawler" "web")
+  TARGETS=("api" "worker" "web")
 else
   EXPANDED=()
   for t in "${TARGETS[@]}"; do
     if [ "$t" = "all" ]; then
-      EXPANDED+=("api" "crawler" "web")
+      EXPANDED+=("api" "worker" "web")
     else
       EXPANDED+=("$t")
     fi
@@ -220,10 +229,10 @@ deploy_api() {
   )
 }
 
-deploy_crawler() {
-  local svc_dir="$DEPLOY_DIR/crawler"
+deploy_worker() {
+  local svc_dir="$DEPLOY_DIR/worker"
   local env_file
-  env_file="$(resolve_env_file "crawler")"
+  env_file="$(resolve_env_file "worker")"
   local project_args=()
   if [ -n "$NAME_OVERRIDE" ]; then
     project_args=(-p "$NAME_OVERRIDE")
@@ -236,10 +245,10 @@ deploy_crawler() {
     if [ -n "$TAG_OVERRIDE" ]; then
       export IMAGE_TAG="$TAG_OVERRIDE"
     fi
-    echo "[deploy] Pulling & starting Crawler (tag=${IMAGE_TAG:-latest}, network=${DOCKER_NETWORK:-localdex-net})..."
+    echo "[deploy] Pulling & starting Worker (tag=${IMAGE_TAG:-latest}, network=${DOCKER_NETWORK:-localdex-net})..."
     docker compose "${project_args[@]}" --env-file "$env_file" pull
     docker compose "${project_args[@]}" --env-file "$env_file" up -d --remove-orphans
-    wait_http "Crawler" "http://127.0.0.1:${CRAWLER_PORT:-3031}/healthz" "$svc_dir" "crawler" "$env_file"
+    wait_http "Worker" "http://127.0.0.1:${WORKER_PORT:-3031}/healthz" "$svc_dir" "worker" "$env_file"
   )
 }
 
@@ -274,10 +283,10 @@ for target in "${TARGETS[@]}"; do
   case "$target" in
     db) deploy_db ;;
     api) deploy_api ;;
-    crawler) deploy_crawler ;;
+    worker) deploy_worker ;;
     web) deploy_web ;;
     *)
-      echo "[deploy] Unknown service: $target (expected: db|api|crawler|web)" >&2
+      echo "[deploy] Unknown service: $target (expected: db|api|worker|web)" >&2
       exit 1
       ;;
   esac

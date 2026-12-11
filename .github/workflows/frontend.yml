@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       push_images:
-        description: "Push built images to GHCR"
+        description: "Push GHCR image and deploy static sites (Cloudflare Pages / GitHub Pages)"
         required: false
         default: true
         type: boolean
@@ -21,13 +21,16 @@ on:
 permissions:
   contents: read
   packages: write
+  pages: write
+  id-token: write
 
 env:
   REGISTRY: ghcr.io
 
 jobs:
-  frontend:
-    name: Frontend (Web SPA -> GHCR)
+  # Stage 1: Test & build static SPA ONCE (shared across Docker/VPS, Cloudflare Pages, GitHub Pages)
+  build-frontend:
+    name: Test & Build Web SPA (Single Artifact)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -38,7 +41,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install Frontend dependencies, test & build Web SPA
+      - name: Install dependencies, test & build Web SPA
         working-directory: frontend
         run: |
           rm -f package-lock.json
@@ -46,6 +49,31 @@ jobs:
           npm run check:web:type
           npm run check:web:unit
           npm run build:web
+
+      - name: Upload shared Web SPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: frontend/dist
+          retention-days: 1
+
+  # Stage 2a: Package prebuilt artifact into GHCR Nginx Docker image
+  build-docker:
+    name: Build & Push Web Docker Image (GHCR)
+    needs: [build-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download shared Web SPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: prebuilt-ctx/dist
+
+      - name: Prepare Docker build context
+        run: cp frontend/nginx.conf.template prebuilt-ctx/nginx.conf.template
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -76,20 +104,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & Push Web Docker image
+      - name: Build & Push Web Docker image (from shared artifact)
         uses: docker/build-push-action@v6
         with:
-          context: ./frontend
-          file: ./frontend/Dockerfile
+          context: ./prebuilt-ctx
+          file: ./frontend/Dockerfile.prebuilt
           platforms: linux/amd64
           push: ${{ steps.meta.outputs.should_push == 'true' }}
           tags: ${{ steps.meta.outputs.web_tags }}
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
+          cache-from: type=gha,scope=web-prebuilt
+          cache-to: type=gha,mode=max,scope=web-prebuilt
 
-  deploy-frontend:
-    name: Deploy Frontend to VPS (Web SPA)
-    needs: [frontend]
+  # Stage 2b: Deploy Web Docker image to VPS (when SERVER_HOST is configured)
+  deploy-vps:
+    name: Deploy Frontend to VPS (Docker)
+    needs: [build-docker]
     if: startsWith(github.ref, 'refs/tags/') && vars.SERVER_HOST != ''
     concurrency:
       group: vps-deploy
@@ -115,3 +144,76 @@ jobs:
             fi
             FULL_SHA="${{ github.sha }}"
             ./deploy/deploy.sh web --tag "sha-${FULL_SHA:0:7}" ${PROXY_FLAG}
+
+  # Stage 2c: Deploy shared artifact to Cloudflare Pages (with runtime API base injection)
+  deploy-cloudflare-pages:
+    name: Deploy Frontend to Cloudflare Pages
+    needs: [build-frontend]
+    if: startsWith(github.ref, 'refs/tags/') || inputs.push_images == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download shared Web SPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Inject runtime API config & cache headers
+        env:
+          PUBLIC_API_BASE_URL: ${{ vars.PUBLIC_API_BASE_URL }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const apiBaseUrl = (process.env.PUBLIC_API_BASE_URL || "").trim().replace(/\/+$/, "");
+            fs.writeFileSync("dist/runtime-config.js", `window.__LOCALDEX_CONFIG__ = ${JSON.stringify({ apiBaseUrl })};\n`);
+            fs.writeFileSync("dist/_headers", "/index.html\n  Cache-Control: no-cache\n\n/runtime-config.js\n  Cache-Control: no-cache\n");
+          '
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT || 'pokemon-localdex' }} --branch=main --commit-hash=${{ github.sha }}
+
+  # Stage 2d: Deploy shared artifact to GitHub Pages (with runtime API base injection)
+  deploy-github-pages:
+    name: Deploy Frontend to GitHub Pages
+    needs: [build-frontend]
+    if: startsWith(github.ref, 'refs/tags/') || inputs.push_images == true
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download shared Web SPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Inject runtime API config & disable Jekyll
+        env:
+          PUBLIC_API_BASE_URL: ${{ vars.PUBLIC_API_BASE_URL }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const apiBaseUrl = (process.env.PUBLIC_API_BASE_URL || "").trim().replace(/\/+$/, "");
+            fs.writeFileSync("dist/runtime-config.js", `window.__LOCALDEX_CONFIG__ = ${JSON.stringify({ apiBaseUrl })};\n`);
+          '
+          touch dist/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

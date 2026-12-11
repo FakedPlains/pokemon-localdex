@@ -1,4 +1,4 @@
-.PHONY: dev-api dev-crawler-daemon crawl-usage-latest dev-web build build-api build-crawler build-migrate build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down migrate-pg docker-build docker-build-api docker-build-crawler docker-build-web docker-up docker-down ghcr-push ghcr-push-api ghcr-push-crawler ghcr-push-web
+.PHONY: dev-api dev-worker crawl-usage-latest dev-web build build-api build-worker build-crawler build-migrate build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down migrate-pg docker-build docker-build-api docker-build-worker docker-build-web docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker ghcr-push-web
 
 -include backend/.env
 ifdef DATABASE_URL
@@ -45,9 +45,9 @@ migrate-pg:
 dev-api:
 	@./scripts/ensure-db-tunnel.sh run -- sh -c 'cd backend && go build -o /tmp/localdex-api-dev ./cmd/api && DATABASE_URL="$(EFFECTIVE_DATABASE_URL)" exec /tmp/localdex-api-dev'
 
-# 本地开发（独立定时爬虫守护进程，提供 :3031 /healthz & /status；退出时自动关闭隧道）
-dev-crawler-daemon:
-	@./scripts/ensure-db-tunnel.sh run -- sh -c 'cd backend && go build -o /tmp/localdex-crawler-dev ./cmd/crawler && DATABASE_URL="$(EFFECTIVE_DATABASE_URL)" exec /tmp/localdex-crawler-dev daemon'
+# 本地开发（独立后台定时任务服务，提供 :3031 /healthz, /status & POST /trigger；退出时自动关闭隧道）
+dev-worker:
+	@./scripts/ensure-db-tunnel.sh run -- sh -c 'cd backend && go build -o /tmp/localdex-worker-dev ./cmd/worker && DATABASE_URL="$(EFFECTIVE_DATABASE_URL)" exec /tmp/localdex-worker-dev'
 
 # 手动立即执行一次最新赛季单双打使用率采集（完成后自动关闭隧道）
 crawl-usage-latest:
@@ -57,10 +57,13 @@ dev-web:
 	cd frontend && npm run dev:web
 
 # 编译构建
-build: build-api build-crawler build-migrate build-web
+build: build-api build-worker build-crawler build-migrate build-web
 
 build-api:
 	cd backend && go build -o bin/localdex-api ./cmd/api
+
+build-worker:
+	cd backend && go build -o bin/localdex-worker ./cmd/worker
 
 build-crawler:
 	cd backend && go build -o bin/localdex-crawler ./cmd/crawler
@@ -90,8 +93,8 @@ docker-build:
 docker-build-api:
 	docker build -f backend/Dockerfile -t pokemon-localdex-api:latest ./backend
 
-docker-build-crawler:
-	docker build -f backend/Dockerfile.crawler -t pokemon-localdex-crawler:latest ./backend
+docker-build-worker:
+	docker build -f backend/Dockerfile.worker -t pokemon-localdex-worker:latest ./backend
 
 docker-build-web:
 	docker build -f frontend/Dockerfile -t pokemon-localdex-web:latest ./frontend
@@ -103,13 +106,13 @@ docker-down:
 	docker compose down
 
 # 手动交叉编译并推送 linux/amd64 生产镜像至 GHCR（需先 docker login ghcr.io）
-ghcr-push: ghcr-push-api ghcr-push-crawler ghcr-push-web
+ghcr-push: ghcr-push-api ghcr-push-worker ghcr-push-web
 
 ghcr-push-api:
 	docker buildx build --platform $(DOCKER_PLAT) -f backend/Dockerfile -t ghcr.io/$(GHCR_OWNER)/pokemon-localdex-api:$(IMAGE_TAG) --push ./backend
 
-ghcr-push-crawler:
-	docker buildx build --platform $(DOCKER_PLAT) -f backend/Dockerfile.crawler -t ghcr.io/$(GHCR_OWNER)/pokemon-localdex-crawler:$(IMAGE_TAG) --push ./backend
+ghcr-push-worker:
+	docker buildx build --platform $(DOCKER_PLAT) -f backend/Dockerfile.worker -t ghcr.io/$(GHCR_OWNER)/pokemon-localdex-worker:$(IMAGE_TAG) --push ./backend
 
 ghcr-push-web:
 	docker buildx build --platform $(DOCKER_PLAT) -f frontend/Dockerfile -t ghcr.io/$(GHCR_OWNER)/pokemon-localdex-web:$(IMAGE_TAG) --push ./frontend

@@ -190,7 +190,16 @@ func (s *Store) SearchPokemon(ctx context.Context, query string, limit int) ([]P
 
 func (s *Store) ListAllPokemonForResolve(ctx context.Context) ([]PokemonModel, error) {
 	var rows []PokemonModel
-	err := s.gdb.WithContext(ctx).Select("id", "name_zh", "name_en").Find(&rows).Error
+	err := s.gdb.WithContext(ctx).Select("id", "name_zh", "name_ja", "name_en").Find(&rows).Error
+	return rows, err
+}
+
+func (s *Store) ListAllPokemonFormsForResolve(ctx context.Context) ([]PokemonFormModel, error) {
+	var rows []PokemonFormModel
+	err := s.gdb.WithContext(ctx).
+		Select("id", "pokemon_id", "form_type", "name_zh", "display_name_zh", "name_en", "is_default").
+		Order("id ASC").
+		Find(&rows).Error
 	return rows, err
 }
 

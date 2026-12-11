@@ -1,0 +1,522 @@
+package scheduler
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/robfig/cron/v3"
+)
+
+// ErrJobNotFound is returned when triggering an unregistered job name.
+var ErrJobNotFound = errors.New("scheduler: job not found")
+
+// Pinger checks downstream dependency health (e.g. PostgreSQL) for /healthz.
+// *store.Store implements this interface directly.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// JobFunc executes one scheduled or manually triggered task run.
+// The optional result value is serialized into /status lastRun.result.
+type JobFunc func(ctx context.Context) (result any, err error)
+
+// JobConfig describes one periodic job registered with the Scheduler.
+type JobConfig struct {
+	Name        string
+	Description string
+	Schedule    string
+	RunOnStart  bool
+	Fn          JobFunc
+}
+
+// Config configures the Scheduler runtime and optional HTTP admin probe server.
+type Config struct {
+	ServiceName  string
+	Timezone     string
+	HTTPAddr     string
+	TriggerToken string
+}
+
+// RunRecord captures telemetry for the most recent execution of a job.
+type RunRecord struct {
+	Job        string    `json:"job"`
+	Trigger    string    `json:"trigger"`
+	StartedAt  time.Time `json:"startedAt"`
+	FinishedAt time.Time `json:"finishedAt"`
+	Duration   string    `json:"duration"`
+	Success    bool      `json:"success"`
+	Result     any       `json:"result,omitempty"`
+	Error      string    `json:"error,omitempty"`
+}
+
+// JobStatus is the public status view of one registered job returned by /status.
+type JobStatus struct {
+	Name        string     `json:"name"`
+	Description string     `json:"description,omitempty"`
+	Schedule    string     `json:"schedule"`
+	Running     bool       `json:"running"`
+	TotalRuns   int        `json:"totalRuns"`
+	NextRun     *time.Time `json:"nextRun,omitempty"`
+	LastRun     *RunRecord `json:"lastRun,omitempty"`
+}
+
+type registeredJob struct {
+	cfg     JobConfig
+	entryID cron.EntryID
+
+	mu        sync.Mutex
+	running   bool
+	totalRuns int
+	lastRun   *RunRecord
+}
+
+// Scheduler runs registered periodic jobs via cron with per-job single-flight protection
+// and exposes /healthz, /status, and POST /trigger[/{job}] HTTP endpoints.
+type Scheduler struct {
+	cfg    Config
+	loc    *time.Location
+	pinger Pinger
+	cron   *cron.Cron
+
+	mu       sync.RWMutex
+	runCtx   context.Context
+	jobs     map[string]*registeredJob
+	jobOrder []string
+
+	wg sync.WaitGroup
+}
+
+// New validates configuration and constructs a Scheduler.
+func New(cfg Config, pinger Pinger) (*Scheduler, error) {
+	if strings.TrimSpace(cfg.ServiceName) == "" {
+		cfg.ServiceName = "pokemon-localdex-worker"
+	}
+	if strings.TrimSpace(cfg.Timezone) == "" {
+		cfg.Timezone = "Asia/Shanghai"
+	}
+	loc, err := time.LoadLocation(cfg.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("invalid timezone %q: %w", cfg.Timezone, err)
+	}
+
+	logger := cron.PrintfLogger(log.New(os.Stdout, "[SCHEDULER-CRON] ", log.LstdFlags))
+	c := cron.New(
+		cron.WithLocation(loc),
+		cron.WithChain(
+			cron.Recover(logger),
+			cron.SkipIfStillRunning(logger),
+		),
+	)
+
+	return &Scheduler{
+		cfg:    cfg,
+		loc:    loc,
+		pinger: pinger,
+		cron:   c,
+		runCtx: context.Background(),
+		jobs:   make(map[string]*registeredJob),
+	}, nil
+}
+
+// Register adds a periodic job to the scheduler.
+// Job names must be non-empty and unique; schedules use standard 5-field cron syntax.
+func (s *Scheduler) Register(job JobConfig) error {
+	name := strings.TrimSpace(job.Name)
+	if name == "" {
+		return fmt.Errorf("job name is required")
+	}
+	if strings.Contains(name, "/") {
+		return fmt.Errorf("job name %q must not contain '/'", name)
+	}
+	if job.Fn == nil {
+		return fmt.Errorf("job %q handler function is required", name)
+	}
+	schedule := strings.TrimSpace(job.Schedule)
+	if schedule == "" {
+		return fmt.Errorf("job %q cron schedule is required", name)
+	}
+	job.Name = name
+	job.Schedule = schedule
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, exists := s.jobs[name]; exists {
+		return fmt.Errorf("job %q is already registered", name)
+	}
+
+	rj := &registeredJob{cfg: job}
+	entryID, err := s.cron.AddFunc(schedule, func() {
+		_, _ = s.RunJob(name, "cron")
+	})
+	if err != nil {
+		return fmt.Errorf("job %q invalid cron schedule %q: %w", name, schedule, err)
+	}
+	rj.entryID = entryID
+	s.jobs[name] = rj
+	s.jobOrder = append(s.jobOrder, name)
+	return nil
+}
+
+// Start starts the internal cron loop without blocking (primarily for tests).
+func (s *Scheduler) Start() {
+	s.cron.Start()
+}
+
+// Stop stops the internal cron loop and waits for active scheduled callbacks to exit.
+func (s *Scheduler) Stop() {
+	stopCtx := s.cron.Stop()
+	<-stopCtx.Done()
+}
+
+// RunJob executes one single-flight run of the named job synchronously.
+// Returns (false, nil) if the job is already running, or (false, ErrJobNotFound) if unknown.
+func (s *Scheduler) RunJob(name, trigger string) (bool, error) {
+	rj, ctx, ok, err := s.acquireJob(name)
+	if err != nil || !ok {
+		return false, err
+	}
+	s.executeAcquired(rj, ctx, trigger)
+	return true, nil
+}
+
+// triggerJobAsync atomically acquires single-flight ownership and launches the job in a goroutine.
+func (s *Scheduler) triggerJobAsync(name, trigger string) (bool, error) {
+	rj, ctx, ok, err := s.acquireJob(name)
+	if err != nil || !ok {
+		return false, err
+	}
+	go s.executeAcquired(rj, ctx, trigger)
+	return true, nil
+}
+
+func (s *Scheduler) acquireJob(name string) (*registeredJob, context.Context, bool, error) {
+	s.mu.RLock()
+	rj, exists := s.jobs[name]
+	ctx := s.runCtx
+	s.mu.RUnlock()
+
+	if !exists {
+		return nil, nil, false, fmt.Errorf("%w: %s", ErrJobNotFound, name)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	rj.mu.Lock()
+	if rj.running {
+		rj.mu.Unlock()
+		return rj, nil, false, nil
+	}
+	rj.running = true
+	s.wg.Add(1)
+	rj.mu.Unlock()
+	return rj, ctx, true, nil
+}
+
+func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trigger string) {
+	defer s.wg.Done()
+
+	started := time.Now().In(s.loc)
+	log.Printf("[WORKER] Starting job %q (trigger=%s)", rj.cfg.Name, trigger)
+
+	res, err := rj.cfg.Fn(ctx)
+	finished := time.Now().In(s.loc)
+
+	rec := &RunRecord{
+		Job:        rj.cfg.Name,
+		Trigger:    trigger,
+		StartedAt:  started,
+		FinishedAt: finished,
+		Duration:   finished.Sub(started).Round(time.Millisecond).String(),
+		Success:    err == nil,
+		Result:     res,
+	}
+	if err != nil {
+		rec.Error = err.Error()
+		log.Printf("[WORKER] Job %q FAILED in %s: %v", rj.cfg.Name, rec.Duration, err)
+	} else {
+		log.Printf("[WORKER] Job %q SUCCEEDED in %s", rj.cfg.Name, rec.Duration)
+	}
+
+	rj.mu.Lock()
+	rj.running = false
+	rj.totalRuns++
+	rj.lastRun = rec
+	rj.mu.Unlock()
+}
+
+func (s *Scheduler) nextRunTime(entryID cron.EntryID) *time.Time {
+	if s.cron == nil {
+		return nil
+	}
+	entry := s.cron.Entry(entryID)
+	if entry.Next.IsZero() {
+		return nil
+	}
+	t := entry.Next.In(s.loc)
+	return &t
+}
+
+// Statuses returns a snapshot of all registered jobs in registration order.
+func (s *Scheduler) Statuses() []JobStatus {
+	s.mu.RLock()
+	order := append([]string(nil), s.jobOrder...)
+	jobList := make([]*registeredJob, 0, len(order))
+	for _, name := range order {
+		if rj, ok := s.jobs[name]; ok {
+			jobList = append(jobList, rj)
+		}
+	}
+	s.mu.RUnlock()
+
+	out := make([]JobStatus, 0, len(jobList))
+	for _, rj := range jobList {
+		rj.mu.Lock()
+		running := rj.running
+		totalRuns := rj.totalRuns
+		var lastCopy *RunRecord
+		if rj.lastRun != nil {
+			cp := *rj.lastRun
+			lastCopy = &cp
+		}
+		rj.mu.Unlock()
+
+		out = append(out, JobStatus{
+			Name:        rj.cfg.Name,
+			Description: rj.cfg.Description,
+			Schedule:    rj.cfg.Schedule,
+			Running:     running,
+			TotalRuns:   totalRuns,
+			NextRun:     s.nextRunTime(rj.entryID),
+			LastRun:     lastCopy,
+		})
+	}
+	return out
+}
+
+// Handler builds the HTTP handler serving /healthz, /status, and POST /trigger[/{job}].
+func (s *Scheduler) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if s.pinger != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			if err := s.pinger.Ping(ctx); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+					"ok":      false,
+					"service": s.cfg.ServiceName,
+					"error":   err.Error(),
+				})
+				return
+			}
+		}
+		statuses := s.Statuses()
+		anyRunning := false
+		for _, st := range statuses {
+			if st.Running {
+				anyRunning = true
+				break
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":       true,
+			"service":  s.cfg.ServiceName,
+			"timezone": s.cfg.Timezone,
+			"running":  anyRunning,
+			"jobCount": len(statuses),
+		})
+	})
+
+	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		statuses := s.Statuses()
+		anyRunning := false
+		for _, st := range statuses {
+			if st.Running {
+				anyRunning = true
+				break
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"service":  s.cfg.ServiceName,
+			"timezone": s.cfg.Timezone,
+			"running":  anyRunning,
+			"jobs":     statuses,
+		})
+	})
+
+	triggerHandler := func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if s.cfg.TriggerToken != "" {
+			auth := strings.TrimSpace(r.Header.Get("Authorization"))
+			token := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+			if token == "" {
+				token = strings.TrimSpace(r.Header.Get("X-Trigger-Token"))
+			}
+			if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.TriggerToken)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+				return
+			}
+		}
+
+		targetJob := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/trigger"))
+		targetJob = strings.Trim(targetJob, "/")
+		if targetJob == "" {
+			targetJob = strings.TrimSpace(r.URL.Query().Get("job"))
+		}
+
+		if targetJob == "" {
+			s.mu.RLock()
+			order := append([]string(nil), s.jobOrder...)
+			s.mu.RUnlock()
+			switch len(order) {
+			case 0:
+				writeJSON(w, http.StatusNotFound, map[string]any{"error": "no jobs registered"})
+				return
+			case 1:
+				targetJob = order[0]
+			default:
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error": "multiple jobs registered; specify /trigger/{job} or ?job=<name>",
+					"jobs":  order,
+				})
+				return
+			}
+		}
+
+		started, err := s.triggerJobAsync(targetJob, "manual")
+		if errors.Is(err, ErrJobNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]any{
+				"error": fmt.Sprintf("unknown job %q", targetJob),
+			})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		if !started {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": fmt.Sprintf("job %q is already running", targetJob),
+				"job":   targetJob,
+			})
+			return
+		}
+
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"accepted": true,
+			"job":      targetJob,
+			"message":  fmt.Sprintf("job %q started", targetJob),
+		})
+	}
+
+	mux.HandleFunc("/trigger", triggerHandler)
+	mux.HandleFunc("/trigger/", triggerHandler)
+
+	return mux
+}
+
+// Serve starts the cron scheduler and optional HTTP probe server, blocking until ctx
+// is cancelled or SIGINT/SIGTERM is received, then cancels any active jobs and drains gracefully.
+func (s *Scheduler) Serve(ctx context.Context) error {
+	runCtx, cancelRun := context.WithCancel(ctx)
+	s.mu.Lock()
+	s.runCtx = runCtx
+	startupJobs := make([]string, 0, len(s.jobOrder))
+	for _, name := range s.jobOrder {
+		if rj, ok := s.jobs[name]; ok && rj.cfg.RunOnStart {
+			startupJobs = append(startupJobs, name)
+		}
+	}
+	s.mu.Unlock()
+	defer cancelRun()
+
+	s.cron.Start()
+	defer func() {
+		stopCtx := s.cron.Stop()
+		<-stopCtx.Done()
+		cancelRun()
+		s.wg.Wait()
+	}()
+
+	var httpServer *http.Server
+	httpErrCh := make(chan error, 1)
+	if s.cfg.HTTPAddr != "" {
+		httpServer = &http.Server{
+			Addr:              s.cfg.HTTPAddr,
+			Handler:           s.Handler(),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      15 * time.Second,
+		}
+		go func() {
+			log.Printf("[WORKER] Health/status HTTP server listening on %s (/healthz, /status, POST /trigger[/{job}])", s.cfg.HTTPAddr)
+			if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				httpErrCh <- err
+			}
+		}()
+	}
+
+	for _, st := range s.Statuses() {
+		nextStr := "none"
+		if st.NextRun != nil {
+			nextStr = st.NextRun.Format(time.RFC3339)
+		}
+		log.Printf("[WORKER] Scheduled job %q (schedule=%q, tz=%s, nextRun=%s)",
+			st.Name, st.Schedule, s.cfg.Timezone, nextStr)
+	}
+
+	for _, name := range startupJobs {
+		_, _ = s.triggerJobAsync(name, "startup")
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	select {
+	case err := <-httpErrCh:
+		return err
+	case <-ctx.Done():
+		log.Printf("[WORKER] Context cancelled, shutting down...")
+	case sig := <-sigCh:
+		log.Printf("[WORKER] Received %s, shutting down gracefully...", sig)
+	}
+
+	cancelRun()
+	if httpServer != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutCtx)
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

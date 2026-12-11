@@ -48,32 +48,33 @@ services:
       retries: 3
       start_period: 5s
 
-  crawler:
+  worker:
     build:
       context: ./backend
-      dockerfile: Dockerfile.crawler
-    image: pokemon-localdex-crawler:latest
-    container_name: pokemon-localdex-crawler
+      dockerfile: Dockerfile.worker
+    image: pokemon-localdex-worker:latest
+    container_name: pokemon-localdex-worker
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "${CRAWLER_BIND:-127.0.0.1}:${CRAWLER_PORT:-3031}:3031"
+      - "${WORKER_BIND:-127.0.0.1}:${WORKER_PORT:-3031}:3031"
     environment:
       DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-localdex}:${POSTGRES_PASSWORD:-localdex}@db:5432/${POSTGRES_DB:-localdex}?sslmode=disable}"
-      CRAWLER_SCHEDULE: "${CRAWLER_SCHEDULE:-0 4 * * *}"
-      CRAWLER_TZ: "${CRAWLER_TZ:-${TZ:-Asia/Shanghai}}"
-      CRAWLER_SEASON: "${CRAWLER_SEASON:-latest}"
-      CRAWLER_USAGE_FORMATS: "${CRAWLER_USAGE_FORMATS:-single,double}"
-      CRAWLER_INTERVAL: "${CRAWLER_INTERVAL:-4.0}"
-      CRAWLER_REFRESH_RAW: "${CRAWLER_REFRESH_RAW:-true}"
-      CRAWLER_RUN_ON_START: "${CRAWLER_RUN_ON_START:-false}"
-      CRAWLER_HTTP_ADDR: ":3031"
-      CRAWLER_TRIGGER_TOKEN: "${CRAWLER_TRIGGER_TOKEN:-}"
+      WORKER_TZ: "${WORKER_TZ:-${TZ:-Asia/Shanghai}}"
+      WORKER_HTTP_ADDR: ":3031"
+      WORKER_TRIGGER_TOKEN: "${WORKER_TRIGGER_TOKEN:-}"
+      USAGE_SYNC_ENABLED: "${USAGE_SYNC_ENABLED:-true}"
+      USAGE_SYNC_SCHEDULE: "${USAGE_SYNC_SCHEDULE:-0 4 * * *}"
+      USAGE_SYNC_SEASON: "${USAGE_SYNC_SEASON:-latest}"
+      USAGE_SYNC_FORMATS: "${USAGE_SYNC_FORMATS:-single,double}"
+      USAGE_SYNC_INTERVAL: "${USAGE_SYNC_INTERVAL:-4.0}"
+      USAGE_SYNC_REFRESH_RAW: "${USAGE_SYNC_REFRESH_RAW:-true}"
+      USAGE_SYNC_RUN_ON_START: "${USAGE_SYNC_RUN_ON_START:-false}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
-      - crawler_raw:/app/data/raw
+      - worker_raw:/app/data/raw
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3031/healthz"]
       interval: 30s
@@ -131,6 +132,6 @@ services:
 volumes:
   pg_data:
   api_cache:
-  crawler_raw:
+  worker_raw:
   caddy_data:
   caddy_config:

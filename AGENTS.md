@@ -29,19 +29,21 @@
 
 - `backend/`：纯 Go 后端与爬虫模块
   - `backend/cmd/api`：纯 Go HTTP API 入口（Cobra，优先 `DATABASE_URL` 连接 PostgreSQL 16，未设置时回退 `DB_PATH` SQLite；**不托管前端静态资源**）。
-  - `backend/cmd/crawler`：Go 爬虫 CLI 与独立定时守护进程（Cobra + Colly + `robfig/cron/v3`，`daemon` 子命令每日自动采集最新赛季 pokechamdb 单双打使用率并暴露 `:3031` `/healthz` `/status` `POST /trigger`）。
+  - `backend/cmd/worker`：独立后台定时任务服务入口（Cobra + `internal/scheduler`，按 cron 调度 `usage-sync` 及未来各类非爬虫后台定时任务，暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`）。
+  - `backend/cmd/crawler`：一次性 Go 爬虫 CLI（Cobra + Colly + goquery，用于手动或按需采集 52Poké Wiki 与 pokechamdb.com）。
   - `backend/cmd/migrate`：SQLite → PostgreSQL 批量迁移 CLI（`pgx.CopyFrom` 导入 33 张表 + 重置序列 + 行数校验）。
   - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、图片代理与中间件（仅依赖 `internal/service`，严禁导入 `internal/store` 或 `internal/battle`）。
-  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析与 `battle.NameLookup` 适配器（单向依赖 `internal/store` 与 `internal/battle`）。
+  - `backend/internal/scheduler`：通用多任务 Cron 调度器与运维探针 HTTP 层（`robfig/cron/v3`，按任务独立单飞锁、`/healthz` `/status` `POST /trigger[/{job}]`、优雅停机，零业务耦合）。
+  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步与 `battle.NameLookup` 适配器（单向依赖 `internal/store` 与 `internal/battle`）。
   - `backend/internal/store`：纯单表 GORM ORM 模型与原子查询层（PostgreSQL 主驱动 + 纯 Go `glebarez/sqlite` 测试/回退，零跨模型调用、零 `internal/battle` 依赖）。
   - `backend/internal/battle`：纯 Go 伤害计算引擎（内嵌 `goja` + `//go:embed smogon_bundle.js`，通过 `NameLookup` 接口解耦存储）。
-  - `backend/internal/crawler`：四层爬虫实现（基础工具 / 解析层 / 写库层 / `form_name_rules.json`）。
+  - `backend/internal/crawler`：四层爬虫实现（基础工具 / 解析层 / 写库层 / `source/pokechamdb` / `form_name_rules.json`）。
   - `backend/schema/`：DDL 唯一真实来源（`schema.postgres.sql` 与 `schema.sql`，共 33 张表）。
 - `frontend/`：前端 npm workspace
   - `frontend/web`：React 18 + Vite Web SPA（输出 `frontend/dist/`）。
   - `frontend/miniprogram`：Taro 4.2.0 + React 18 微信小程序（输出 `frontend/miniprogram/dist/`）。
   - `frontend/shared-types`：共享 TypeScript 类型与常量（`@pokemon-localdex/store-types`）。
-- `deploy/`、`docker-compose.yml`、`Makefile`：多服务独立部署（`db` + `api` + `crawler` + `web` + 可选 `caddy`）与快捷命令。
+- `deploy/`、`docker-compose.yml`、`Makefile`：多服务独立部署（`db` + `api` + `worker` + `web` + 可选 `caddy`）与快捷命令。
 
 ---
 

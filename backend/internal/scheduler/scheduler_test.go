@@ -1,0 +1,273 @@
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type stubPinger struct {
+	err error
+}
+
+func (p stubPinger) Ping(context.Context) error { return p.err }
+
+func TestNewAndRegisterValidation(t *testing.T) {
+	if _, err := New(Config{Timezone: "Invalid/Zone"}, nil); err == nil {
+		t.Fatal("expected error for invalid timezone")
+	}
+
+	s, err := New(Config{Timezone: "Asia/Shanghai"}, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	if err := s.Register(JobConfig{Name: "", Schedule: "0 4 * * *", Fn: func(context.Context) (any, error) { return nil, nil }}); err == nil {
+		t.Fatal("expected error for empty job name")
+	}
+	if err := s.Register(JobConfig{Name: "bad/name", Schedule: "0 4 * * *", Fn: func(context.Context) (any, error) { return nil, nil }}); err == nil {
+		t.Fatal("expected error for job name with slash")
+	}
+	if err := s.Register(JobConfig{Name: "no-fn", Schedule: "0 4 * * *"}); err == nil {
+		t.Fatal("expected error for nil handler")
+	}
+	if err := s.Register(JobConfig{Name: "bad-cron", Schedule: "not a cron", Fn: func(context.Context) (any, error) { return nil, nil }}); err == nil {
+		t.Fatal("expected error for invalid cron expression")
+	}
+	if err := s.Register(JobConfig{Name: "usage-sync", Schedule: "0 4 * * *", Fn: func(context.Context) (any, error) { return nil, nil }}); err != nil {
+		t.Fatalf("Register valid job: %v", err)
+	}
+	if err := s.Register(JobConfig{Name: "usage-sync", Schedule: "0 5 * * *", Fn: func(context.Context) (any, error) { return nil, nil }}); err == nil {
+		t.Fatal("expected error for duplicate job name")
+	}
+}
+
+func TestEndpointsSingleJobHealthStatusAndTrigger(t *testing.T) {
+	var runs atomic.Int32
+	s, err := New(Config{
+		ServiceName:  "test-worker",
+		Timezone:     "Asia/Shanghai",
+		TriggerToken: "secret-token",
+	}, stubPinger{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := s.Register(JobConfig{
+		Name:        "usage-sync",
+		Description: "Sync daily ranked usage",
+		Schedule:    "0 4 * * *",
+		Fn: func(ctx context.Context) (any, error) {
+			runs.Add(1)
+			return map[string]any{"season": "M-9"}, nil
+		},
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	s.Start()
+	defer s.Stop()
+	h := s.Handler()
+
+	// GET /healthz
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d, want 200", rec.Code)
+	}
+	var health map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+		t.Fatalf("decode /healthz: %v", err)
+	}
+	if health["ok"] != true || health["service"] != "test-worker" || health["jobCount"] != float64(1) {
+		t.Fatalf("unexpected /healthz payload: %v", health)
+	}
+
+	// POST /trigger without token -> 401
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /trigger without token = %d, want 401", rec.Code)
+	}
+
+	// POST /trigger with Bearer token -> 202 (defaults to sole job)
+	req := httptest.NewRequest(http.MethodPost, "/trigger", nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST /trigger with token = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if runs.Load() >= 1 && !s.Statuses()[0].Running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("expected 1 run, got %d", runs.Load())
+	}
+
+	// GET /status reflects completed run
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /status = %d, want 200", rec.Code)
+	}
+	var status struct {
+		Service string      `json:"service"`
+		Jobs    []JobStatus `json:"jobs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatalf("decode /status: %v", err)
+	}
+	if len(status.Jobs) != 1 || status.Jobs[0].TotalRuns != 1 || status.Jobs[0].LastRun == nil || !status.Jobs[0].LastRun.Success || status.Jobs[0].NextRun == nil {
+		t.Fatalf("unexpected /status payload: %+v", status)
+	}
+}
+
+func TestMultiJobIndependentConcurrencyAndTriggerRouting(t *testing.T) {
+	startedA := make(chan struct{})
+	releaseA := make(chan struct{})
+	var runsB atomic.Int32
+
+	s, err := New(Config{Timezone: "Asia/Shanghai"}, stubPinger{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := s.Register(JobConfig{
+		Name:     "job-a",
+		Schedule: "0 4 * * *",
+		Fn: func(ctx context.Context) (any, error) {
+			close(startedA)
+			<-releaseA
+			return "done-a", nil
+		},
+	}); err != nil {
+		t.Fatalf("Register job-a: %v", err)
+	}
+	if err := s.Register(JobConfig{
+		Name:     "job-b",
+		Schedule: "30 7 * * *",
+		Fn: func(ctx context.Context) (any, error) {
+			runsB.Add(1)
+			return "done-b", nil
+		},
+	}); err != nil {
+		t.Fatalf("Register job-b: %v", err)
+	}
+
+	h := s.Handler()
+
+	// Multiple jobs registered: POST /trigger without job name -> 400
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /trigger ambiguous = %d, want 400", rec.Code)
+	}
+
+	// Unknown job -> 404
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger/unknown", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("POST /trigger/unknown = %d, want 404", rec.Code)
+	}
+
+	// Start job-a
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger/job-a", nil))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST /trigger/job-a = %d, want 202", rec.Code)
+	}
+	<-startedA
+
+	// Triggering job-a again while running -> 409 Conflict
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger/job-a", nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate POST /trigger/job-a = %d, want 409", rec.Code)
+	}
+
+	// Meanwhile job-b can run independently via ?job=job-b -> 202
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger?job=job-b", nil))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST /trigger?job=job-b while job-a running = %d, want 202", rec.Code)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && runsB.Load() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if runsB.Load() != 1 {
+		t.Fatalf("expected job-b to complete independently, runsB=%d", runsB.Load())
+	}
+
+	close(releaseA)
+	s.wg.Wait()
+}
+
+func TestHealthzReturns503WhenPingFails(t *testing.T) {
+	s, err := New(Config{Timezone: "UTC"}, stubPinger{err: errors.New("db down")})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("GET /healthz on ping error = %d, want 503", rec.Code)
+	}
+}
+
+func TestServeGracefulShutdownCancelsActiveJob(t *testing.T) {
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+
+	s, err := New(Config{Timezone: "UTC"}, stubPinger{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := s.Register(JobConfig{
+		Name:       "slow-job",
+		Schedule:   "0 4 * * *",
+		RunOnStart: true,
+		Fn: func(ctx context.Context) (any, error) {
+			close(started)
+			<-ctx.Done()
+			close(cancelled)
+			return nil, ctx.Err()
+		},
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Serve(ctx)
+	}()
+
+	<-started
+	cancel()
+
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("active job context was not cancelled on shutdown")
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve returned unexpected error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve did not exit promptly after shutdown")
+	}
+}

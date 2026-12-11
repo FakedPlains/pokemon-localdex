@@ -70,6 +70,34 @@ func (s *Store) FindChampionsSeasonByID(ctx context.Context, seasonID int) (*Cha
 	return &season, nil
 }
 
+func (s *Store) FindChampionsSeasonByCode(ctx context.Context, seasonCode string) (*ChampionsSeasonModel, error) {
+	var season ChampionsSeasonModel
+	err := s.gdb.WithContext(ctx).Where("season_code = ?", seasonCode).First(&season).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &season, nil
+}
+
+// FindLatestActiveChampionsSeason returns the active season covering today, ordered by id DESC.
+func (s *Store) FindLatestActiveChampionsSeason(ctx context.Context, today string) (*ChampionsSeasonModel, error) {
+	var season ChampionsSeasonModel
+	err := s.gdb.WithContext(ctx).
+		Where("start_at <= ? AND end_at >= ?", today, today).
+		Order("id DESC").
+		First(&season).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &season, nil
+}
+
 func (s *Store) FindChampionsRegulationsByIDs(ctx context.Context, regIDs []int) ([]ChampionsRegulationModel, error) {
 	ids := uniqueInts(regIDs)
 	out := make([]ChampionsRegulationModel, 0, len(ids))

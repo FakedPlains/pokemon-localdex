@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 )
@@ -77,6 +78,8 @@ type PokemonUsageData struct {
 
 type natureDef struct {
 	NameZh     string
+	NameEn     string
+	NameJa     string
 	UpStatID   int
 	DownStatID int
 }
@@ -89,32 +92,58 @@ var natureStatKeyByID = map[int]string{
 	6: "spe",
 }
 
+// Canonical 25 natures aligned 1:1 with frontend/shared-types/src/constants.ts.
 var natureDefs = map[int]natureDef{
-	1:  {"勤奋", 0, 0},
-	2:  {"怕寂寞", 2, 3},
-	3:  {"勇敢", 2, 6},
-	4:  {"固执", 2, 4},
-	5:  {"顽皮", 2, 5},
-	6:  {"大胆", 3, 2},
-	7:  {"坦率", 0, 0},
-	8:  {"悠闲", 3, 6},
-	9:  {"淘气", 3, 4},
-	10: {"乐天", 3, 5},
-	11: {"胆小", 6, 2},
-	12: {"急躁", 6, 3},
-	13: {"认真", 0, 0},
-	14: {"爽朗", 6, 4},
-	15: {"天真", 6, 5},
-	16: {"内敛", 4, 2},
-	17: {"慢吞吞", 4, 3},
-	18: {"冷静", 4, 6},
-	19: {"马虎", 4, 5},
-	20: {"温和", 5, 2},
-	21: {"温顺", 5, 3},
-	22: {"自大", 5, 6},
-	23: {"慎重", 5, 4},
-	24: {"害羞", 0, 0},
-	25: {"浮躁", 0, 0},
+	1:  {"勤奋", "hardy", "がんばりや", 0, 0},
+	2:  {"怕寂寞", "lonely", "さみしがり", 2, 3},
+	3:  {"固执", "adamant", "いじっぱり", 2, 4},
+	4:  {"顽皮", "naughty", "やんちゃ", 2, 5},
+	5:  {"勇敢", "brave", "ゆうかん", 2, 6},
+	6:  {"大胆", "bold", "ずぶとい", 3, 2},
+	7:  {"坦率", "docile", "すなお", 0, 0},
+	8:  {"淘气", "impish", "わんぱく", 3, 4},
+	9:  {"乐天", "lax", "のうてんき", 3, 5},
+	10: {"悠闲", "relaxed", "のんき", 3, 6},
+	11: {"胆小", "timid", "おくびょう", 6, 2},
+	12: {"急躁", "hasty", "せっかち", 6, 3},
+	13: {"认真", "serious", "まじめ", 0, 0},
+	14: {"爽朗", "jolly", "ようき", 6, 4},
+	15: {"天真", "naive", "むじゃき", 6, 5},
+	16: {"内敛", "modest", "ひかえめ", 4, 2},
+	17: {"慢吞吞", "mild", "おっとり", 4, 3},
+	18: {"害羞", "bashful", "てれや", 0, 0},
+	19: {"马虎", "rash", "うっかりや", 4, 5},
+	20: {"冷静", "quiet", "れいせい", 4, 6},
+	21: {"温和", "calm", "おだやか", 5, 2},
+	22: {"温顺", "gentle", "おとなしい", 5, 3},
+	23: {"慎重", "careful", "しんちょう", 5, 4},
+	24: {"浮躁", "quirky", "きまぐれ", 0, 0},
+	25: {"自大", "sassy", "なまいき", 5, 6},
+}
+
+var natureIDByName = func() map[string]int {
+	m := make(map[string]int, len(natureDefs)*3)
+	for id, def := range natureDefs {
+		m[def.NameZh] = id
+		m[def.NameEn] = id
+		m[def.NameJa] = id
+	}
+	return m
+}()
+
+// ResolveNatureID resolves a Chinese, Japanese, or English nature name to its canonical ID (1..25).
+func ResolveNatureID(name string) *int {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil
+	}
+	if id, ok := natureIDByName[trimmed]; ok {
+		return &id
+	}
+	if id, ok := natureIDByName[strings.ToLower(trimmed)]; ok {
+		return &id
+	}
+	return nil
 }
 
 // ── Service Method ──

@@ -67,7 +67,7 @@ func openEmptyTestSchema(t *testing.T) *sql.DB {
 }
 
 // openTestDBFromSchema initializes an isolated temporary PostgreSQL schema directly from
-// backend/schema/schema.postgres.sql (the sole DDL source of truth) and verifies all core tables exist.
+// backend/schema/schema.postgres.sql (the sole DDL source of truth).
 func openTestDBFromSchema(t *testing.T) *sql.DB {
 	t.Helper()
 	db := openEmptyTestSchema(t)
@@ -79,9 +79,6 @@ func openTestDBFromSchema(t *testing.T) *sql.DB {
 	}
 	if _, err := db.Exec(string(ddl)); err != nil {
 		t.Fatalf("exec %s: %v", schemaPath, err)
-	}
-	if err := VerifySchemaTables(db); err != nil {
-		t.Fatalf("VerifySchemaTables after applying schema.postgres.sql: %v", err)
 	}
 	return db
 }
@@ -577,14 +574,8 @@ func TestResolveLatestChampionsSeason(t *testing.T) {
 	}
 }
 
-func TestVerifySchemaTablesAndIncrementalUpsert(t *testing.T) {
-	// Empty PostgreSQL schema must fail read-only schema verification (never auto-creating tables)
-	emptyDB := openEmptyTestSchema(t)
-	if err := VerifySchemaTables(emptyDB); err == nil {
-		t.Fatalf("expected VerifySchemaTables to fail on uninitialized schema")
-	}
-
-	// Schema initialized from backend/schema/schema.postgres.sql passes verification and supports incremental DML upserts
+func TestIncrementalUpsert(t *testing.T) {
+	// Schema initialized from backend/schema/schema.postgres.sql supports incremental DML upserts
 	db := openTestDBFromSchema(t)
 	num := 85
 	moveID, err := UpsertMoveDetail(db, MovePayload{

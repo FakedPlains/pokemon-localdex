@@ -64,10 +64,10 @@
 
 ```text
 52Poké Wiki / pokechamdb.com
-        │  Colly + goquery (缓存优先 / 每日 cron)
+        │  Colly + goquery / net/http (缓存优先)
         ▼
-localdex-crawler (CLI & 定时守护进程 :3031)
-        │  DML-only Upsert
+localdex-crawler (一次性 CLI)  &  localdex-worker (定时任务服务 :3031)
+        │  DML-only Upsert / internal/scheduler → internal/service
         ▼
    PostgreSQL 16 (33 张表，形态优先 & 世代范围模型)
         ▲  GORM 纯单表原子查询 (internal/store)
@@ -85,7 +85,8 @@ localdex-api (Gin :3030)
 
 - **清晰的单向分层后端 (`backend/`)**：严格遵守 `cmd/api → internal/api → internal/service → internal/store & internal/battle` 依赖边界；`internal/store` 只做纯单表 GORM 原子查询，跨表内存组装与业务编排收敛在 `internal/service`。
 - **纯 Go 内嵌伤害计算引擎 (`backend/internal/battle`)**：通过 `goja` JS 引擎执行预打包的 `@fakedplains/smogon-calc`（`//go:embed smogon_bundle.js`），单二进制即可完成 Gen 0–9 精确计算。
-- **Go 爬虫 + 每日定时守护进程 (`backend/cmd/crawler`)**：基于 **Cobra + Colly + goquery + robfig/cron**，提供 13 个子命令（含 `daemon`），遵守缓存优先、简体优先（`variant=zh-hans` + OpenCC 兜底）与 DML-only 增量 upsert 规范，默认每日自动采集最新 Champions 赛季单双打使用率并暴露 `:3031` 运维接口。
+- **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/scheduler`)**：通用多任务 Cron 调度器（`robfig/cron/v3`，按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，默认注册每日最新赛季使用率同步任务（`usage-sync`），并作为后续各类非爬虫定时任务（日报、快照归档等）的统一宿主。
+- **一次性 Go 爬虫 CLI (`backend/cmd/crawler`)**：基于 **Cobra + Colly + goquery**，遵守缓存优先、简体优先（`variant=zh-hans` + OpenCC 兜底）与 DML-only 增量 upsert 规范，按需运行全量或单实体采集。
 - **防盗链图片代理 (`GET /api/image-proxy`)**：解决 52Poké 图片外链限制并提供本地磁盘缓存。
 - **高速数据迁移 (`backend/cmd/migrate`)**：通过 `pgx.CopyFrom` 将历史 SQLite 备份（`data/sqlite/localdex.sqlite`，Git LFS 管理）一次性批量导入 PostgreSQL 16 并校验全表行数。
 
@@ -97,19 +98,21 @@ localdex-api (Gin :3030)
 pokemon-localdex/
 ├── backend/                          Go 后端独立模块（Go 1.25+, go.mod / go.sum）
 │   ├── Dockerfile                    Go API 独立生产镜像（CGO_ENABLED=0）
-│   ├── Dockerfile.crawler            定时爬虫服务独立生产镜像（默认运行 daemon）
+│   ├── Dockerfile.worker             后台定时任务服务独立生产镜像（CGO_ENABLED=0）
 │   ├── .env.example                  本地开发数据库与自动 SSH 隧道配置模板
 │   ├── schema/                       DDL 唯一真实来源（schema.postgres.sql / schema.sql，33 张表）
 │   ├── cmd/
 │   │   ├── api/                      Go HTTP API 入口（Cobra）
-│   │   ├── crawler/                  爬虫 CLI 与每日定时守护进程（Cobra + robfig/cron）
+│   │   ├── worker/                   后台定时任务服务入口（Cobra + internal/scheduler）
+│   │   ├── crawler/                  一次性 Go 爬虫 CLI（Cobra + Colly）
 │   │   └── migrate/                  SQLite → PostgreSQL 批量迁移 CLI（pgx.CopyFrom）
 │   └── internal/
 │       ├── api/                      Gin 路由、按领域拆分的 handler_*.go、CORS/Gzip/图片代理
-│       ├── service/                  业务编排、跨表内存组装、DTO 映射、battle 适配层
+│       ├── scheduler/                通用多任务 Cron 调度器与运维探针（/healthz /status /trigger）
+│       ├── service/                  业务编排、跨表内存组装、DTO 映射、使用率同步、battle 适配层
 │       ├── store/                    纯单表 GORM 模型与原子查询（PostgreSQL 16）
 │       ├── battle/                   伤害计算引擎（goja + 嵌入式 smogon_bundle.js）
-│       └── crawler/                  四层爬虫（工具/解析/DML-only 写库/form_name_rules.json）
+│       └── crawler/                  四层爬虫（工具/解析/DML-only 写库/source/form_name_rules.json）
 │
 ├── frontend/                         前端独立 npm workspace（Node.js 22+）
 │   ├── Dockerfile                    纯前端生产镜像（Node 22 构建 + nginx:1.27-alpine）
@@ -121,7 +124,7 @@ pokemon-localdex/
 ├── deploy/                           VPS 分组件独立生产部署配置（GHCR 镜像拉取）
 │   ├── db/                           统一单实例 PG 16 模板（按环境隔离多实例运行）
 │   ├── api/                          Go API compose / .env.example / systemd unit
-│   ├── crawler/                      定时爬虫 compose / .env.example / systemd unit
+│   ├── worker/                       后台定时任务 worker compose / .env.example / systemd unit
 │   ├── web/                          Web SPA compose / Caddyfile / nginx.conf
 │   └── deploy.sh                     统一或单组件部署/回滚脚本
 │
@@ -160,7 +163,7 @@ cp backend/.env.example backend/.env
 # 编辑 backend/.env，填入测试库 DATABASE_URL 与 DB_SSH_HOST / DB_SSH_USER 等信息
 ```
 
-配置完成后，运行 `make dev-api`、`make dev-crawler-daemon`、`make test-go`、`make crawl-usage-latest` 时会自动通过 `scripts/ensure-db-tunnel.sh` 建立断线重连的 SSH 端口转发隧道，并在服务退出后自动关闭。也可手动管理隧道：
+配置完成后，运行 `make dev-api`、`make dev-worker`、`make test-go`、`make crawl-usage-latest` 时会自动通过 `scripts/ensure-db-tunnel.sh` 建立断线重连的 SSH 端口转发隧道，并在服务退出后自动关闭。也可手动管理隧道：
 
 ```bash
 make db-tunnel         # 后台常驻启动隧道
@@ -186,8 +189,8 @@ make dev-api
 # 启动 Web 开发服务器（localhost:5173，Vite 自动代理 /api -> 127.0.0.1:3030）
 make dev-web
 
-# 按需启动定时爬虫守护进程（监听 :3031，提供 /healthz /status POST /trigger）
-make dev-crawler-daemon
+# 按需启动后台定时任务服务（监听 :3031，提供 /healthz /status POST /trigger[/{job}]）
+make dev-worker
 ```
 
 ### 5. 构建与测试
@@ -201,8 +204,9 @@ make test-go           # cd backend && go test -v ./...
 make test-web          # cd frontend && npm run check:web:type && npm run check:web:unit
 
 # 编译独立二进制与 Web 产物
-make build             # 构建 localdex-api / localdex-crawler / localdex-migrate + frontend/dist/
+make build             # 构建 localdex-api / localdex-worker / localdex-crawler / localdex-migrate + frontend/dist/
 make build-api
+make build-worker
 make build-crawler
 make build-migrate
 make build-web
@@ -227,7 +231,7 @@ DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler --dry-run learnsets --pokemon 
 
 # 常用采集子命令：catalog / pokemon / pokemon-abilities / evolution /
 # form-changes / form-items / learnsets / champions / field-effects /
-# usage / usage-relink / daemon / all
+# usage / usage-relink / all
 DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler usage --season latest --format all --refresh-raw
 ```
 
@@ -249,16 +253,20 @@ API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（�
 
 工作流位于 `.github/workflows/`，**仅在推送 Git Tag 时**按前缀分流触发并推送 `linux/amd64` 镜像至 GHCR（普通分支提交、PR 均不触发自动构建；镜像同时生成 `<tag>`、`latest` 与 `sha-<7位哈希>` 标签），配置 `SERVER_HOST` 后自动 SSH 登录 VPS 拉取新镜像重启对应服务：
 
-| 工作流 | 触发条件（Git Tag） | 产出 GHCR 镜像 |
+| 工作流 | 触发条件（Git Tag） | 产出与部署目标 |
 | --- | --- | --- |
-| `.github/workflows/backend.yml` | 推送 `backend-v*`（如 `backend-v1.0.0`） | `ghcr.io/fakedplains/pokemon-localdex-api`<br>`ghcr.io/fakedplains/pokemon-localdex-crawler` |
-| `.github/workflows/frontend.yml` | 推送 `frontend-v*`（如 `frontend-v1.0.0`） | `ghcr.io/fakedplains/pokemon-localdex-web` |
-| `.github/workflows/release.yml` | 推送 `v*`（如 `v1.0.0`）或手动 `workflow_dispatch` | 全量构建并发布后端与前端镜像 |
+| `.github/workflows/backend.yml` | 推送 `backend-v*`（如 `backend-v1.0.0`） | GHCR 后端镜像（`api` / `worker`）+ 可选 VPS 自动部署 |
+| `.github/workflows/frontend.yml` | 推送 `frontend-v*`（如 `frontend-v1.0.0`） | 一次静态构建复用三路部署：<br>1. GHCR 前端镜像（`web`）+ 可选 VPS 自动部署<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
+| `.github/workflows/release.yml` | 推送 `v*`（如 `v1.0.0`）或手动 `workflow_dispatch` | 全量构建并发布后端与前端全部目标 |
+
+> **多站点共享单份静态产物**：前端构建使用相对路径 `base: "./"`，通过部署时覆写 `runtime-config.js` 注入 `window.__LOCALDEX_CONFIG__.apiBaseUrl`：
+> - **VPS Docker**：保持空串，走同源 Nginx `/api/*` 反代；
+> - **Cloudflare Pages / GitHub Pages**：读取 GitHub Repository Variable `PUBLIC_API_BASE_URL`（需为 HTTPS 后端地址，如自定义域名 Caddy 或 VPS `cloudflared` 隧道）。
 
 本地也可直接交叉构建并推送（需先 `docker login ghcr.io`）：
 
 ```bash
-make ghcr-push          # 推送 api / crawler / web 三个 linux/amd64 镜像
+make ghcr-push          # 推送 api / worker / web 三个 linux/amd64 镜像
 ```
 
 ### 方式一：VPS 分组件容器部署（推荐）
@@ -286,7 +294,7 @@ DATABASE_URL="postgres://localdex:<password>@127.0.0.1:15432/localdex?sslmode=di
 
 ```bash
 cp deploy/api/.env.example     deploy/api/.env      # DATABASE_URL / ALLOWED_ORIGINS
-cp deploy/crawler/.env.example deploy/crawler/.env  # DATABASE_URL / CRAWLER_SCHEDULE / CRAWLER_TRIGGER_TOKEN
+cp deploy/worker/.env.example  deploy/worker/.env   # DATABASE_URL / USAGE_SYNC_SCHEDULE / WORKER_TRIGGER_TOKEN
 cp deploy/web/.env.example     deploy/web/.env      # API_UPSTREAM / DOMAIN
 
 # 全量部署（含 Caddy 自动 HTTPS）
@@ -294,24 +302,18 @@ cp deploy/web/.env.example     deploy/web/.env      # API_UPSTREAM / DOMAIN
 
 # 按组件单独更新或回滚至指定 Tag
 ./deploy/deploy.sh api
-./deploy/deploy.sh crawler
+./deploy/deploy.sh worker
 ./deploy/deploy.sh web --with-proxy
 ./deploy/deploy.sh api --tag sha-abc1234
 ```
 
-#### 3. 定时爬虫守护进程运维（`crawler` 服务）
+#### 3. 后台定时任务服务运维（`worker` 服务）
 
-默认每日 `04:00`（`Asia/Shanghai`）自动识别 `champions_seasons` 最新赛季并采集 pokechamdb.com 单双打使用率；默认绑定宿主机 `127.0.0.1:3031` 提供运维接口：
+默认注册 `usage-sync` 任务，每日 `04:00`（`Asia/Shanghai`）自动识别 `champions_seasons` 最新赛季并同步 pokechamdb.com 单双打使用率；默认绑定宿主机 `127.0.0.1:3031` 提供运维接口：
 
 - `GET /healthz`：数据库连通性与调度器健康检查
-- `GET /status`：下次调度时间、当前运行状态与最近采集统计
-- `POST /trigger`：手动立即触发一次采集（支持 `CRAWLER_TRIGGER_TOKEN` Bearer Token 鉴权与防重入）
-
-也可在容器内手动触发一次性 CLI 任务：
-
-```bash
-cd deploy/crawler && docker compose exec crawler localdex-crawler --refresh-raw usage --season latest --format all
-```
+- `GET /status`：所有已注册任务的下次调度时间、当前运行状态与最近执行统计
+- `POST /trigger` / `POST /trigger/{job}`：手动立即触发指定任务（支持 `WORKER_TRIGGER_TOKEN` Bearer Token 鉴权与单任务防重入；仅注册单任务时可直接 `POST /trigger`）
 
 ### 方式二：裸机单二进制 + systemd
 
@@ -319,10 +321,11 @@ cd deploy/crawler && docker compose exec crawler localdex-crawler --refresh-raw 
 make build-web
 cd backend
 CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-api ./cmd/api
+CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-worker ./cmd/worker
 CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 ```
 
-参考 `deploy/api/pokemon-localdex.service`、`deploy/crawler/pokemon-localdex-crawler.service` 与 `deploy/web/nginx.conf` 完成托管与反代配置。
+参考 `deploy/api/pokemon-localdex.service`、`deploy/worker/pokemon-localdex-worker.service` 与 `deploy/web/nginx.conf` 完成托管与反代配置。
 
 ---
 
