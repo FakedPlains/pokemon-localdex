@@ -30,7 +30,7 @@ func TestEnsurePostgresTimezoneDSN(t *testing.T) {
 		{
 			name: "url without timezone",
 			in:   "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable",
-			want: "postgres://u:p@127.0.0.1:5432/localdex?TimeZone=Asia/Shanghai&sslmode=disable",
+			want: "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable&TimeZone=Asia/Shanghai",
 		},
 		{
 			name: "url already has timezone lowercase",
