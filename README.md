@@ -132,14 +132,16 @@ pokemon-localdex/
 │   ├── api/                          Go API compose / .env.example / systemd unit
 │   ├── worker/                       后台定时任务 worker compose / .env.example / systemd unit
 │   ├── web/                          Web SPA compose / Caddyfile / nginx.conf
-│   └── deploy.sh                     统一或单组件部署/回滚脚本
+│   ├── deploy.sh                     统一或单组件部署/回滚脚本
+│   ├── db-ops.sh                     PostgreSQL 热备份 / 列表 / 原子回滚脚本（VPS 直跑与 CI 复用）
+│   └── worker-ops.sh                 Worker 定时任务状态查询与手动触发脚本（VPS 直跑与 CI 复用）
 │
 ├── scripts/                          辅助工具（ensure-db-tunnel.sh / build-smogon-bundle.mjs / fill-form-names.mjs）
 ├── data/                             本地 SQLite 快照 [Git LFS] 与本地缓存（gitignored）
 ├── docs/                             结构化项目文档（architecture / rules / backlog / archive）
 ├── Makefile                          本地开发、构建、测试、隧道与 GHCR 推送快捷入口
 ├── docker-compose.yml                本地全套多服务 Docker 联调编排
-└── .github/workflows/                按 Tag 前缀分流的 CI/CD 工作流（api-v* / worker-v* / backend-v* / frontend-v* / v* + rollback）
+└── .github/workflows/                按 Tag 前缀分流的 CI/CD 工作流（api/worker/backend/frontend/release + rollback + db-backup/restore）
 ```
 
 ---
@@ -267,6 +269,9 @@ API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（�
 | `.github/workflows/frontend.yml` | 推送 `frontend-v*`（如 `frontend-v1.0.0`） | 一次静态构建复用三路部署（`prd-publish` 审批门禁）：<br>1. GHCR 前端镜像（`web`）+ VPS 自动部署<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
 | `.github/workflows/release.yml` | 推送 `v*`（如 `v1.0.0`）或手动 `workflow_dispatch` | 全量构建并发布 API、Worker 与前端全部目标 |
 | `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 将 VPS 指定服务（`api` / `worker` / `web` / `all`）回滚至指定 GHCR 标签 |
+| `.github/workflows/db-backup.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 对 VPS PostgreSQL（`test` / `prd`）执行 `pg_dump -Fc` 热备份、校验完整性并按保留数清理旧包 |
+| `.github/workflows/db-restore.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批 + 输入 `RESTORE`） | 将 VPS PostgreSQL（`test` / `prd`）原子回滚至指定或最新备份（默认先留一份 `pre-restore` 保险快照） |
+| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 查看 VPS Worker 任务状态或手动触发指定定时任务（如 `usage-sync`，支持异步触发或等待结果） |
 
 > **多站点共享单份静态产物**：前端构建使用相对路径 `base: "./"`，通过部署时覆写 `runtime-config.js` 注入 `window.__LOCALDEX_CONFIG__.apiBaseUrl`：
 > - **VPS Docker**：保持空串，走同源 Nginx `/api/*` 反代；
