@@ -33,8 +33,12 @@ func EnsurePostgresTimezoneDSN(dsn string) string {
 				return trimmed
 			}
 		}
-		q.Set("TimeZone", ShanghaiTZName)
-		u.RawQuery = q.Encode()
+		raw := strings.TrimRight(u.RawQuery, "&")
+        if raw == "" {
+            u.RawQuery = "TimeZone=" + ShanghaiTZName
+        } else {
+            u.RawQuery = raw + "&TimeZone=" + ShanghaiTZName
+        }
 		return u.String()
 	}
 	for _, field := range strings.Fields(trimmed) {
