@@ -7,157 +7,24 @@ on:
   workflow_dispatch:
     inputs:
       push_images:
-        description: "Push built images to GHCR"
+        description: "Push built API & Worker images to GHCR"
         required: false
         default: true
-        type: boolean
-  workflow_call:
-    inputs:
-      push_images:
-        required: false
-        default: false
         type: boolean
 
 permissions:
   contents: read
   packages: write
 
-env:
-  REGISTRY: ghcr.io
-
 jobs:
-  # Stage 1: Test & compile Go binaries ONCE (shared with Docker packaging)
-  build-backend:
-    name: Test & Build Go Binaries
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+  api:
+    uses: ./.github/workflows/api.yml
+    with:
+      push_images: ${{ inputs.push_images || false }}
+    secrets: inherit
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.25"
-          cache-dependency-path: backend/go.sum
-
-      - name: Run Go backend & worker tests
-        working-directory: backend
-        run: go test -v ./...
-
-      - name: Build linux/amd64 Go binaries (API, Worker, Crawler, Migrate)
-        working-directory: backend
-        run: |
-          mkdir -p bin
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-api ./cmd/api
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-worker ./cmd/worker
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-crawler ./cmd/crawler
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-migrate ./cmd/migrate
-
-      - name: Upload compiled API & Worker binaries
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-bins
-          path: |
-            backend/bin/localdex-api
-            backend/bin/localdex-worker
-          retention-days: 1
-
-  # Stage 2: Package prebuilt Go binaries into lightweight Alpine GHCR images (no duplicate Go compile)
-  build-docker:
-    name: Build & Push Backend Docker Images (GHCR)
-    needs: [build-backend]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download compiled Go binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: backend-bins
-          path: prebuilt-ctx
-
-      - name: Ensure executable permissions on binaries
-        run: chmod +x prebuilt-ctx/localdex-api prebuilt-ctx/localdex-worker
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Compute GHCR image names & tags
-        id: meta
-        run: |
-          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
-          SHORT_SHA="${GITHUB_SHA::7}"
-          SHOULD_PUSH="false"
-          if [[ "${GITHUB_REF}" == refs/tags/* || "${{ inputs.push_images }}" == "true" ]]; then
-            SHOULD_PUSH="true"
-          fi
-          echo "owner=${OWNER_LOWER}" >> "$GITHUB_OUTPUT"
-          echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "should_push=${SHOULD_PUSH}" >> "$GITHUB_OUTPUT"
-
-          API_TAGS="${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:sha-${SHORT_SHA}"
-          WORKER_TAGS="${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-worker:sha-${SHORT_SHA}"
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            TAG_NAME="${GITHUB_REF#refs/tags/}"
-            API_TAGS="${API_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:${TAG_NAME},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:latest"
-            WORKER_TAGS="${WORKER_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-worker:${TAG_NAME},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-worker:latest"
-          fi
-          echo "api_tags=${API_TAGS}" >> "$GITHUB_OUTPUT"
-          echo "worker_tags=${WORKER_TAGS}" >> "$GITHUB_OUTPUT"
-
-      - name: Log in to GHCR
-        if: steps.meta.outputs.should_push == 'true'
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build & Push API Docker image (from prebuilt binary)
-        uses: docker/build-push-action@v6
-        with:
-          context: ./prebuilt-ctx
-          file: ./backend/Dockerfile.api.prebuilt
-          platforms: linux/amd64
-          push: ${{ steps.meta.outputs.should_push == 'true' }}
-          tags: ${{ steps.meta.outputs.api_tags }}
-          cache-from: type=gha,scope=api-prebuilt
-          cache-to: type=gha,mode=max,scope=api-prebuilt
-
-      - name: Build & Push Worker Docker image (from prebuilt binary)
-        uses: docker/build-push-action@v6
-        with:
-          context: ./prebuilt-ctx
-          file: ./backend/Dockerfile.worker.prebuilt
-          platforms: linux/amd64
-          push: ${{ steps.meta.outputs.should_push == 'true' }}
-          tags: ${{ steps.meta.outputs.worker_tags }}
-          cache-from: type=gha,scope=worker-prebuilt
-          cache-to: type=gha,mode=max,scope=worker-prebuilt
-
-  # Stage 3: Deploy API & Worker Docker images to VPS (when SERVER_HOST is configured)
-  deploy-backend:
-    name: Deploy Backend to VPS (API & Worker)
-    needs: [build-docker]
-    if: startsWith(github.ref, 'refs/tags/') && vars.SERVER_HOST != ''
-    concurrency:
-      group: vps-deploy
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    steps:
-      - name: Pull GHCR backend images & restart API/Worker on VPS
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ vars.SERVER_HOST }}
-          username: ${{ vars.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ vars.SERVER_PORT || 22 }}
-          script: |
-            set -euo pipefail
-            cd "${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}"
-            if [ -n "${{ secrets.GHCR_PULL_TOKEN }}" ]; then
-              echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
-            fi
-            FULL_SHA="${{ github.sha }}"
-            ./deploy/deploy.sh api worker --tag "sha-${FULL_SHA:0:7}"
+  worker:
+    uses: ./.github/workflows/worker.yml
+    with:
+      push_images: ${{ inputs.push_images || false }}
+    secrets: inherit

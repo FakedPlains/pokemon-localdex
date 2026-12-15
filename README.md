@@ -139,7 +139,7 @@ pokemon-localdex/
 ├── docs/                             结构化项目文档（architecture / rules / backlog / archive）
 ├── Makefile                          本地开发、构建、测试、隧道与 GHCR 推送快捷入口
 ├── docker-compose.yml                本地全套多服务 Docker 联调编排
-└── .github/workflows/                按 Tag 前缀分流的 CI/CD 工作流（backend-v* / frontend-v* / v*）
+└── .github/workflows/                按 Tag 前缀分流的 CI/CD 工作流（api-v* / worker-v* / backend-v* / frontend-v* / v* + rollback）
 ```
 
 ---
@@ -261,9 +261,12 @@ API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（�
 
 | 工作流 | 触发条件（Git Tag） | 产出与部署目标 |
 | --- | --- | --- |
-| `.github/workflows/backend.yml` | 推送 `backend-v*`（如 `backend-v1.0.0`） | GHCR 后端镜像（`api` / `worker`）+ 可选 VPS 自动部署 |
-| `.github/workflows/frontend.yml` | 推送 `frontend-v*`（如 `frontend-v1.0.0`） | 一次静态构建复用三路部署：<br>1. GHCR 前端镜像（`web`）+ 可选 VPS 自动部署<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
-| `.github/workflows/release.yml` | 推送 `v*`（如 `v1.0.0`）或手动 `workflow_dispatch` | 全量构建并发布后端与前端全部目标 |
+| `.github/workflows/api.yml` | 推送 `api-v*`（如 `api-v1.0.0`） | GHCR 后端 API 镜像（`api`）+ `prd-publish` 审批后自动部署 VPS |
+| `.github/workflows/worker.yml` | 推送 `worker-v*`（如 `worker-v1.0.0`） | GHCR 后台调度镜像（`worker`）+ `prd-publish` 审批后自动部署 VPS |
+| `.github/workflows/backend.yml` | 推送 `backend-v*`（如 `backend-v1.0.0`） | 编排并行调用 `api.yml` + `worker.yml`，同时构建并发布后端全部服务 |
+| `.github/workflows/frontend.yml` | 推送 `frontend-v*`（如 `frontend-v1.0.0`） | 一次静态构建复用三路部署（`prd-publish` 审批门禁）：<br>1. GHCR 前端镜像（`web`）+ VPS 自动部署<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
+| `.github/workflows/release.yml` | 推送 `v*`（如 `v1.0.0`）或手动 `workflow_dispatch` | 全量构建并发布 API、Worker 与前端全部目标 |
+| `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 将 VPS 指定服务（`api` / `worker` / `web` / `all`）回滚至指定 GHCR 标签 |
 
 > **多站点共享单份静态产物**：前端构建使用相对路径 `base: "./"`，通过部署时覆写 `runtime-config.js` 注入 `window.__LOCALDEX_CONFIG__.apiBaseUrl`：
 > - **VPS Docker**：保持空串，走同源 Nginx `/api/*` 反代；

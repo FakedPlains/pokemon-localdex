@@ -200,6 +200,7 @@ deploy_db() {
   fi
   echo "[deploy] Starting standalone PostgreSQL instance (env=${env_file}${NAME_OVERRIDE:+, name=${NAME_OVERRIDE}})..."
   (
+    unset COMPOSE_PROJECT_NAME
     cd "$svc_dir"
     docker compose "${project_args[@]}" --env-file "$env_file" up -d
     docker compose "${project_args[@]}" --env-file "$env_file" ps
@@ -215,6 +216,7 @@ deploy_api() {
     project_args=(-p "$NAME_OVERRIDE")
   fi
   (
+    unset COMPOSE_PROJECT_NAME
     cd "$svc_dir"
     # shellcheck disable=SC1090
     set -a && source "$env_file" && set +a
@@ -238,6 +240,7 @@ deploy_worker() {
     project_args=(-p "$NAME_OVERRIDE")
   fi
   (
+    unset COMPOSE_PROJECT_NAME
     cd "$svc_dir"
     # shellcheck disable=SC1090
     set -a && source "$env_file" && set +a
@@ -261,6 +264,7 @@ deploy_web() {
     project_args=(-p "$NAME_OVERRIDE")
   fi
   (
+    unset COMPOSE_PROJECT_NAME
     cd "$svc_dir"
     # shellcheck disable=SC1090
     set -a && source "$env_file" && set +a
@@ -269,10 +273,12 @@ deploy_web() {
       export IMAGE_TAG="$TAG_OVERRIDE"
     fi
     local profile_args=()
+    local web_label="Web"
     if [ "$WITH_PROXY" = true ]; then
       profile_args=(--profile proxy)
+      web_label="Web + Caddy"
     fi
-    echo "[deploy] Pulling & starting Web${WITH_PROXY:+ + Caddy} (tag=${IMAGE_TAG:-latest}, network=${DOCKER_NETWORK:-localdex-net})..."
+    echo "[deploy] Pulling & starting ${web_label} (tag=${IMAGE_TAG:-latest}, network=${DOCKER_NETWORK:-localdex-net})..."
     docker compose "${project_args[@]}" --env-file "$env_file" "${profile_args[@]}" pull
     docker compose "${project_args[@]}" --env-file "$env_file" "${profile_args[@]}" up -d --remove-orphans
     wait_http "Web" "http://127.0.0.1:${WEB_PORT:-8080}/healthz" "$svc_dir" "web" "$env_file"

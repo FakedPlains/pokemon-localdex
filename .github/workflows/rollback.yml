@@ -1,0 +1,65 @@
+name: Rollback VPS Service
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Service to rollback on VPS"
+        required: true
+        default: "api"
+        type: choice
+        options:
+          - api
+          - worker
+          - web
+          - all
+      image_tag:
+        description: "Target GHCR image tag (e.g. sha-3963288, api-v1.0.0, worker-v1.0.0, frontend-v1.0.0, latest)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Rollback ${{ inputs.service }} -> ${{ inputs.image_tag }}
+    environment: prd-publish
+    concurrency:
+      group: vps-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate rollback parameters
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          SERVER_HOST: ${{ vars.SERVER_HOST }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SERVER_HOST}" ]; then
+            echo "Error: vars.SERVER_HOST is not configured (set it in Repository or prd-publish Environment variables)." >&2
+            exit 1
+          fi
+          if ! [[ "${IMAGE_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Error: Invalid image_tag '${IMAGE_TAG}' (allowed characters: A-Z, a-z, 0-9, ., _, -)." >&2
+            exit 1
+          fi
+
+      - name: Pull target GHCR image & restart service on VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ vars.SERVER_HOST }}
+          username: ${{ vars.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ vars.SERVER_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd "${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}"
+            if [ -n "${{ secrets.GHCR_PULL_TOKEN }}" ]; then
+              echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
+            fi
+            PROXY_FLAG=""
+            if [ "${{ vars.ENABLE_CADDY_PROXY }}" = "true" ] && { [ "${{ inputs.service }}" = "web" ] || [ "${{ inputs.service }}" = "all" ]; }; then
+              PROXY_FLAG="--with-proxy"
+            fi
+            ./deploy/deploy.sh "${{ inputs.service }}" --tag "${{ inputs.image_tag }}" ${PROXY_FLAG}

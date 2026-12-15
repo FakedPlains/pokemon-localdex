@@ -115,17 +115,31 @@ jobs:
           cache-from: type=gha,scope=web-prebuilt
           cache-to: type=gha,mode=max,scope=web-prebuilt
 
-  # Stage 2b: Deploy Web Docker image to VPS (when SERVER_HOST is configured)
+  # Stage 2b: Deploy Web Docker image to VPS (gated by prd-publish approval)
   deploy-vps:
     name: Deploy Frontend to VPS (Docker)
     needs: [build-docker]
-    if: startsWith(github.ref, 'refs/tags/') && vars.SERVER_HOST != ''
+    if: startsWith(github.ref, 'refs/tags/')
+    environment: prd-publish
     concurrency:
       group: vps-deploy
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
+      - name: Check VPS deployment target
+        id: target
+        env:
+          SERVER_HOST: ${{ vars.SERVER_HOST }}
+        run: |
+          if [ -z "${SERVER_HOST}" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SERVER_HOST is not configured; skipping VPS deployment."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Pull GHCR web image & restart Web on VPS
+        if: steps.target.outputs.enabled == 'true'
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ vars.SERVER_HOST }}
@@ -145,11 +159,12 @@ jobs:
             FULL_SHA="${{ github.sha }}"
             ./deploy/deploy.sh web --tag "sha-${FULL_SHA:0:7}" ${PROXY_FLAG}
 
-  # Stage 2c: Deploy shared artifact to Cloudflare Pages (with runtime API base injection)
+  # Stage 2c: Deploy shared artifact to Cloudflare Pages (gated by prd-publish approval)
   deploy-cloudflare-pages:
     name: Deploy Frontend to Cloudflare Pages
     needs: [build-frontend]
     if: startsWith(github.ref, 'refs/tags/') || inputs.push_images == true
+    environment: prd-publish
     runs-on: ubuntu-latest
     steps:
       - name: Download shared Web SPA artifact
