@@ -1,0 +1,71 @@
+name: Database Backup (VPS PostgreSQL)
+
+on:
+  workflow_dispatch:
+    inputs:
+      db_env:
+        description: "Target PostgreSQL environment on VPS (reads deploy/db/.env.<db_env>)"
+        required: true
+        default: "test"
+        type: choice
+        options:
+          - test
+          - prd
+      note:
+        description: "Optional backup label (allowed: A-Z, a-z, 0-9, ., _, -; e.g. before-migration)"
+        required: false
+        default: ""
+        type: string
+      keep_count:
+        description: "Number of newest backups to retain on VPS for this env (0 = keep all)"
+        required: false
+        default: "10"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    name: Backup VPS PostgreSQL (${{ inputs.db_env }})
+    environment: prd-publish
+    concurrency:
+      group: vps-db-ops-${{ inputs.db_env }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate backup parameters
+        env:
+          NOTE: ${{ inputs.note }}
+          KEEP_COUNT: ${{ inputs.keep_count }}
+          SERVER_HOST: ${{ vars.SERVER_HOST }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SERVER_HOST}" ]; then
+            echo "Error: vars.SERVER_HOST is not configured (set it in Repository or prd-publish Environment variables)." >&2
+            exit 1
+          fi
+          if ! [[ "${KEEP_COUNT}" =~ ^[0-9]+$ ]]; then
+            echo "Error: keep_count must be a non-negative integer, got '${KEEP_COUNT}'." >&2
+            exit 1
+          fi
+          if [ -n "${NOTE}" ] && ! [[ "${NOTE}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Error: Invalid note '${NOTE}' (allowed characters: A-Z, a-z, 0-9, ., _, -)." >&2
+            exit 1
+          fi
+
+      - name: Run deploy/db-ops.sh backup on VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ vars.SERVER_HOST }}
+          username: ${{ vars.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ vars.SERVER_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd "${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}"
+            ARGS=(backup --env "${{ inputs.db_env }}" --keep "${{ inputs.keep_count }}")
+            if [ -n "${{ inputs.note }}" ]; then
+              ARGS+=(--note "${{ inputs.note }}")
+            fi
+            ./deploy/db-ops.sh "${ARGS[@]}"

@@ -17,9 +17,12 @@ frontend/node_modules/
 # Compiler/bundler caches
 .swc/
 
-# SQLite WAL/SHM temp files
+# Local DB files & temp files
+*.sqlite
 *.sqlite-shm
 *.sqlite-wal
+/data/localdex.db
+/data/pokemon.db
 
 # Teams data (user-specific)
 data/teams.json
@@ -40,15 +43,11 @@ yarn-error.log*
 project.private.config.json
 frontend/miniprogram/dist/
 
-# Local DB files (not the main data/sqlite/localdex.sqlite)
-/data/localdex.db
-/data/pokemon.db
-
 # Generated type icon assets (duplicated in frontend/web/public/)
 /data/type-icons/
 
-# Generated 52Poke import/cache artifacts
-/data/raw/
+# Generated runtime/crawler cache artifacts
+/backend/data/raw/
 /data/cache/
 /backend/data/
 

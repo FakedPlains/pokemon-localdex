@@ -28,20 +28,22 @@
 仓库采用**前后端独立目录结构**（`backend/` 为独立 Go 1.25+ 模块，`frontend/` 为独立 Node.js 22+ npm workspace）：
 
 - `backend/`：纯 Go 后端与爬虫模块
-  - `backend/cmd/api`：纯 Go HTTP API 入口（Cobra，优先 `DATABASE_URL` 连接 PostgreSQL 16，未设置时回退 `DB_PATH` SQLite；**不托管前端静态资源**）。
-  - `backend/cmd/crawler`：Go 爬虫 CLI 与独立定时守护进程（Cobra + Colly + `robfig/cron/v3`，`daemon` 子命令每日自动采集最新赛季 pokechamdb 单双打使用率并暴露 `:3031` `/healthz` `/status` `POST /trigger`）。
-  - `backend/cmd/migrate`：SQLite → PostgreSQL 批量迁移 CLI（`pgx.CopyFrom` 导入 33 张表 + 重置序列 + 行数校验）。
+  - `backend/cmd/api`：纯 Go HTTP API 入口（Cobra，通过 `DATABASE_URL` 连接 PostgreSQL 16；**不托管前端静态资源**）。
+  - `backend/cmd/worker`：独立后台定时任务服务入口（Cobra + `internal/scheduler`，按 cron 调度 `usage-sync` 及未来各类非爬虫后台定时任务，暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`）。
+  - `backend/cmd/crawler`：一次性 Go 爬虫 CLI（Cobra + Colly + goquery，用于手动或按需采集 52Poké Wiki 与 pokechamdb.com）。
+  - `backend/cmd/migrate`：历史 SQLite 备份 → PostgreSQL 批量迁移 CLI（`pgx.CopyFrom` 导入 + 重置序列 + 行数校验）。
   - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、图片代理与中间件（仅依赖 `internal/service`，严禁导入 `internal/store` 或 `internal/battle`）。
-  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析与 `battle.NameLookup` 适配器（单向依赖 `internal/store` 与 `internal/battle`）。
-  - `backend/internal/store`：纯单表 GORM ORM 模型与原子查询层（PostgreSQL 主驱动 + 纯 Go `glebarez/sqlite` 测试/回退，零跨模型调用、零 `internal/battle` 依赖）。
+  - `backend/internal/scheduler`：通用多任务 Cron 调度器与运维探针 HTTP 层（`robfig/cron/v3`，按任务独立单飞锁、`/healthz` `/status` `POST /trigger[/{job}]`、优雅停机，零业务耦合）。
+  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步与 `battle.NameLookup` 适配器（单向依赖 `internal/store` 与 `internal/battle`）。
+  - `backend/internal/store`：纯单表 GORM ORM 模型与原子查询层（PostgreSQL 16，全链路锁定 `Asia/Shanghai` 时区，零跨模型调用、零 `internal/battle` 依赖）。
   - `backend/internal/battle`：纯 Go 伤害计算引擎（内嵌 `goja` + `//go:embed smogon_bundle.js`，通过 `NameLookup` 接口解耦存储）。
-  - `backend/internal/crawler`：四层爬虫实现（基础工具 / 解析层 / 写库层 / `form_name_rules.json`）。
-  - `backend/schema/`：DDL 唯一真实来源（`schema.postgres.sql` 与 `schema.sql`，共 33 张表）。
+  - `backend/internal/crawler`：四层爬虫实现（基础工具 / 解析层 / 写库层 / `source/pokechamdb` / `form_name_rules.json`）。
+  - `backend/schema/`：DDL 唯一真实来源（`schema.postgres.sql` + `migrations/`，共 34 张表）。
 - `frontend/`：前端 npm workspace
   - `frontend/web`：React 18 + Vite Web SPA（输出 `frontend/dist/`）。
   - `frontend/miniprogram`：Taro 4.2.0 + React 18 微信小程序（输出 `frontend/miniprogram/dist/`）。
   - `frontend/shared-types`：共享 TypeScript 类型与常量（`@pokemon-localdex/store-types`）。
-- `deploy/`、`docker-compose.yml`、`Makefile`：多服务独立部署（`db` + `api` + `crawler` + `web` + 可选 `caddy`）与快捷命令。
+- `deploy/`、`docker-compose.yml`、`Makefile`：多服务独立部署（`db` + `api` + `worker` + `web` + 可选 `caddy`）与快捷命令。
 
 ---
 
@@ -64,7 +66,7 @@
 - **世代范围查询**：使用 `generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)`。
 - **ID 优先**：持久引用与 API 请求优先使用数据库数字 ID（形态 `formId` -> `pokemonId` 默认形态 -> 中文名 fallback；实体 `id` -> 中文名 fallback）。招式表请求必须用 `formId` 参数。
 - **单表 SQL 与内存组装规范**：`backend/internal/store` 按模型边界拆分纯单表 GORM 模型与原子查询（含分批 `IN (...)` 与 `positionByID` 优化），避免复杂 `JOIN` / `EXISTS` 子查询与列表 N+1；跨表关联组装、排序、过滤与 DTO 映射统一在 `backend/internal/service` 完成。
-- **Schema 修改 5 步同步**：`backend/schema/{schema.sql,schema.postgres.sql}` → `backend/internal/store/` 与 `backend/internal/service/` 对应领域文件 → `frontend/shared-types/src/` → `backend/internal/crawler/upsert_*.go` → 文档与多端调用。
+- **Schema 修改 5 步同步**：`backend/schema/schema.postgres.sql`（及增量 `migrations/`）→ `backend/internal/store/` 与 `backend/internal/service/` 对应领域文件 → `frontend/shared-types/src/` → `backend/internal/crawler/upsert_*.go` → 文档与多端调用。
 
 ### 4. 数据源与爬虫红线
 - 仅使用两个已接入数据源：**52Poké Wiki**（主数据）与 **pokechamdb.com**（Champions 使用率），不引入未审批第三方数据源或手写权威数据。
@@ -79,8 +81,7 @@
 
 ### 6. 文件与密钥安全红线
 - 严禁提交私密环境变量：`frontend/web/.env.local`、`frontend/miniprogram/.env`、`deploy/*/.env` 及含密钥的未跟踪 `.env` 文件。
-- 非明确要求，不得手改生成物与缓存：`frontend/dist/`、`frontend/miniprogram/dist/`、`frontend/node_modules/`、`backend/bin/`、`data/raw/`、SQLite WAL/SHM。
-- `data/sqlite/localdex.sqlite` 由 Git LFS 管理（首次 clone 后先 `git lfs pull`），非数据任务不得改写。
+- 非明确要求，不得手改生成物与缓存：`frontend/dist/`、`frontend/miniprogram/dist/`、`frontend/node_modules/`、`backend/bin/`、`backend/data/raw/`、`data/cache/`。
 
 ---
 
@@ -91,11 +92,10 @@
 cd backend && go mod download
 cd frontend && npm install
 
-# 本地开发（独立 PostgreSQL 模式 / SQLite 回退模式）
+# 本地开发（PostgreSQL 16）
 make db-up            # 启动本地 postgres:16-alpine (:5432)
-make migrate-pg       # 从 data/sqlite/localdex.sqlite 导入 PostgreSQL
+make migrate-pg       # 从历史 SQLite 备份导入 PostgreSQL
 make dev-api          # 启动 Go API (:3030, 连接 DATABASE_URL)
-make dev-api-sqlite   # 启动 Go API (:3030, 回退本地 SQLite)
 make dev-web          # 启动 Web Vite (:5173, 代理 /api -> :3030)
 
 # 编译与测试
@@ -105,8 +105,8 @@ make test-go          # cd backend && go test -v ./...
 make test-web         # cd frontend && npm run check:web:type && npm run check:web:unit
 cd frontend && npm run build:weapp
 
-# 爬虫小范围调试（需指定 DATABASE_URL 或 --db-path）
-cd backend && go run ./cmd/crawler --db-path ../data/sqlite/localdex.sqlite --dry-run pokemon --pokemon 皮卡丘
+# 爬虫小范围调试（需指定 DATABASE_URL）
+cd backend && go run ./cmd/crawler --dry-run pokemon --pokemon 皮卡丘
 
 # Smogon 伤害计算库打包（仅在升级 @fakedplains/smogon-calc 时执行）
 make build-smogon-bundle

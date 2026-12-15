@@ -37,8 +37,12 @@ server {
         try_files $uri =404;
     }
 
-    # Do not cache HTML entry point
+    # Do not cache HTML entry point or deploy-time runtime config
     location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+
+    location = /runtime-config.js {
         add_header Cache-Control "no-cache";
     }
 

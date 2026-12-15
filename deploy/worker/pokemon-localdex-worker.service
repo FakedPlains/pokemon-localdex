@@ -1,0 +1,26 @@
+[Unit]
+Description=Pokemon LocalDex Scheduled Background Worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/pokemon-localdex
+Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable
+Environment=WORKER_TZ=Asia/Shanghai
+Environment=WORKER_HTTP_ADDR=127.0.0.1:3031
+Environment=WORKER_RAW_DIR=/opt/pokemon-localdex/data/raw
+Environment=WORKER_TRIGGER_TOKEN=
+Environment=USAGE_SYNC_ENABLED=true
+Environment=USAGE_SYNC_SCHEDULE=0 4 * * *
+Environment=USAGE_SYNC_SEASON=latest
+Environment=USAGE_SYNC_FORMATS=single,double
+Environment=USAGE_SYNC_INTERVAL=4.0
+Environment=USAGE_SYNC_REFRESH_RAW=true
+Environment=USAGE_SYNC_RUN_ON_START=false
+ExecStart=/opt/pokemon-localdex/backend/bin/localdex-worker
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

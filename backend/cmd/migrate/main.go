@@ -9,12 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 	_ "modernc.org/sqlite"
 )
 
-// orderedTables lists all 33 schema tables in strict foreign-key dependency order.
+// orderedTables lists all 34 schema tables in strict foreign-key dependency order.
 var orderedTables = []string{
 	"pokemon",
 	"moves",
@@ -43,6 +44,7 @@ var orderedTables = []string{
 	"champions_regulation_pokemon",
 	"champions_regulation_items",
 	"champions_usage_pokemon",
+	"champions_usage_rank_daily",
 	"champions_usage_moves",
 	"champions_usage_items",
 	"champions_usage_abilities",
@@ -61,6 +63,8 @@ func resolveDefaultPath(candidates ...string) string {
 }
 
 func main() {
+	utils.InitShanghaiLocal()
+
 	var (
 		fromSQLite string
 		toPostgres string
@@ -109,11 +113,14 @@ func runMigrate(ctx context.Context, sqlitePath, pgURL, schemaPath string, initS
 		return fmt.Errorf("ping source sqlite %s: %w", sqlitePath, err)
 	}
 
-	pgConn, err := pgx.Connect(ctx, pgURL)
+	pgConn, err := pgx.Connect(ctx, utils.EnsurePostgresTimezoneDSN(pgURL))
 	if err != nil {
 		return fmt.Errorf("connect target postgres: %w", err)
 	}
 	defer pgConn.Close(ctx)
+	if _, err := pgConn.Exec(ctx, "SET TIME ZONE 'Asia/Shanghai'"); err != nil {
+		return fmt.Errorf("set postgres timezone: %w", err)
+	}
 
 	if initSchema {
 		ddl, err := os.ReadFile(schemaPath)
@@ -211,7 +218,63 @@ func listSQLiteTables(ctx context.Context, db *sql.DB) (map[string]bool, error) 
 	return out, rows.Err()
 }
 
+func loadTargetColumnTypes(ctx context.Context, dstTx pgx.Tx, table string) (map[string]string, error) {
+	rows, err := dstTx.Query(ctx, `
+		SELECT column_name, data_type
+		FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = $1
+	`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	types := make(map[string]string)
+	for rows.Next() {
+		var col, dt string
+		if err := rows.Scan(&col, &dt); err != nil {
+			return nil, err
+		}
+		types[col] = dt
+	}
+	return types, rows.Err()
+}
+
+func convertCopyValue(val any, pgDataType string) (any, error) {
+	if val == nil {
+		return nil, nil
+	}
+	if b, ok := val.([]byte); ok {
+		val = string(b)
+	}
+	switch pgDataType {
+	case "timestamp with time zone", "timestamp without time zone":
+		if s, ok := val.(string); ok {
+			if strings.TrimSpace(s) == "" {
+				return nil, nil
+			}
+			return utils.ParseTimestampShanghai(s)
+		}
+	case "date":
+		if s, ok := val.(string); ok {
+			if strings.TrimSpace(s) == "" {
+				return nil, nil
+			}
+			ts, err := utils.ParseTimestampShanghai(s)
+			if err != nil {
+				return nil, err
+			}
+			return utils.ShanghaiDate(ts), nil
+		}
+	}
+	return val, nil
+}
+
 func copyTable(ctx context.Context, srcDB *sql.DB, dstTx pgx.Tx, table string) (int64, error) {
+	colTypes, err := loadTargetColumnTypes(ctx, dstTx, table)
+	if err != nil {
+		return 0, fmt.Errorf("load column types for %s: %w", table, err)
+	}
+
 	rows, err := srcDB.QueryContext(ctx, "SELECT * FROM "+table)
 	if err != nil {
 		return 0, err
@@ -252,11 +315,11 @@ func copyTable(ctx context.Context, srcDB *sql.DB, dstTx pgx.Tx, table string) (
 		}
 		rowCopy := make([]any, colCount)
 		for i, v := range rawVals {
-			if b, ok := v.([]byte); ok {
-				rowCopy[i] = string(b)
-			} else {
-				rowCopy[i] = v
+			converted, err := convertCopyValue(v, colTypes[cols[i]])
+			if err != nil {
+				return 0, fmt.Errorf("convert column %s.%s: %w", table, cols[i], err)
 			}
+			rowCopy[i] = converted
 		}
 		batch = append(batch, rowCopy)
 		if len(batch) >= batchSize {

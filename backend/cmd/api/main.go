@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -15,18 +14,9 @@ import (
 	"github.com/fakedplains/pokemon-localdex/internal/api"
 	"github.com/fakedplains/pokemon-localdex/internal/service"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"github.com/spf13/cobra"
 )
-
-func redactDSN(dsn string) string {
-	if u, err := url.Parse(dsn); err == nil && u.User != nil {
-		if _, hasPass := u.User.Password(); hasPass {
-			u.User = url.UserPassword(u.User.Username(), "***")
-			return u.String()
-		}
-	}
-	return dsn
-}
 
 func envOr(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
@@ -36,6 +26,8 @@ func envOr(key, fallback string) string {
 }
 
 func main() {
+	utils.InitShanghaiLocal()
+
 	var host, port, databaseURL, imageCacheDir, allowedOrigins string
 
 	rootCmd := &cobra.Command{
@@ -71,7 +63,7 @@ func main() {
 			errCh := make(chan error, 1)
 			go func() {
 				log.Printf("[API] Pokemon LocalDex Go API server (Gin + GORM, driver=%s) listening on http://%s (db=%s, imageCache=%s, cors=%s)",
-					st.Driver(), addr, redactDSN(dbTarget), imageCacheDir, allowedOrigins)
+					st.Driver(), addr, utils.RedactDSN(dbTarget), imageCacheDir, allowedOrigins)
 				if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 					errCh <- err
 				}

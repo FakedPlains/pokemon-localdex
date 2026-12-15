@@ -499,6 +499,20 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   position: static;
 }
 
+.dex-rank-delta {
+  margin-left: 3px;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.dex-rank-delta-up {
+  color: #16a34a;
+}
+
+.dex-rank-delta-down {
+  color: #dc2626;
+}
+
 /* ── Item Image ── */
 .dex-item-img {
   --type-rgb: 200, 200, 200;

@@ -61,7 +61,17 @@ export default function PokedexCardList({
             {!iconOnly && (
               <div className="dex-item-numbers">
                 {member.usageRank != null && (
-                  <span className="dex-item-usage-rank">#{member.usageRank}</span>
+                  <span className="dex-item-usage-rank">
+                    #{member.usageRank}
+                    {member.usageRankChange != null && member.usageRankChange !== 0 && (
+                      <span
+                        className={`dex-rank-delta ${member.usageRankChange > 0 ? "dex-rank-delta-up" : "dex-rank-delta-down"}`}
+                        title={`较上一统计日${member.usageRankChange > 0 ? `上升 ${member.usageRankChange}` : `下降 ${Math.abs(member.usageRankChange)}`} 位`}
+                      >
+                        {member.usageRankChange > 0 ? `↑${member.usageRankChange}` : `↓${Math.abs(member.usageRankChange)}`}
+                      </span>
+                    )}
+                  </span>
                 )}
                 <span className="dex-item-dex">#{String(member.dexNumber || "?").padStart(4, "0")}</span>
               </div>

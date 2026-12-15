@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 // ── Champions Usage DTOs ──
@@ -61,22 +64,45 @@ type PokemonUsageTeammate struct {
 	IconURL   string `json:"iconUrl,omitempty"`
 }
 
+type PokemonUsageRankHistoryPoint struct {
+	Date string `json:"date"`
+	Rank int    `json:"rank"`
+}
+
+type PokemonUsageRankHistoryData struct {
+	CurrentRank    int                            `json:"currentRank"`
+	PreviousRank   *int                           `json:"previousRank,omitempty"`
+	RankChange     *int                           `json:"rankChange,omitempty"`
+	SeasonID       int                            `json:"seasonId"`
+	SeasonCode     string                         `json:"seasonCode"`
+	RegulationCode string                         `json:"regulationCode"`
+	Format         string                         `json:"format"`
+	UpdatedAt      string                         `json:"updatedAt,omitempty"`
+	History        []PokemonUsageRankHistoryPoint `json:"history"`
+}
+
 type PokemonUsageData struct {
-	Rank           int                    `json:"rank"`
-	SeasonID       int                    `json:"seasonId"`
-	SeasonCode     string                 `json:"seasonCode"`
-	RegulationCode string                 `json:"regulationCode"`
-	Format         string                 `json:"format"`
-	Abilities      []PokemonUsageAbility  `json:"abilities"`
-	Items          []PokemonUsageItem     `json:"items"`
-	Natures        []PokemonUsageNature   `json:"natures"`
-	Moves          []PokemonUsageMove     `json:"moves"`
-	Spreads        []PokemonUsageSpread   `json:"spreads"`
-	Teammates      []PokemonUsageTeammate `json:"teammates"`
+	Rank           int                            `json:"rank"`
+	PreviousRank   *int                           `json:"previousRank,omitempty"`
+	RankChange     *int                           `json:"rankChange,omitempty"`
+	RankHistory    []PokemonUsageRankHistoryPoint `json:"rankHistory,omitempty"`
+	UpdatedAt      string                         `json:"updatedAt,omitempty"`
+	SeasonID       int                            `json:"seasonId"`
+	SeasonCode     string                         `json:"seasonCode"`
+	RegulationCode string                         `json:"regulationCode"`
+	Format         string                         `json:"format"`
+	Abilities      []PokemonUsageAbility          `json:"abilities"`
+	Items          []PokemonUsageItem             `json:"items"`
+	Natures        []PokemonUsageNature           `json:"natures"`
+	Moves          []PokemonUsageMove             `json:"moves"`
+	Spreads        []PokemonUsageSpread           `json:"spreads"`
+	Teammates      []PokemonUsageTeammate         `json:"teammates"`
 }
 
 type natureDef struct {
 	NameZh     string
+	NameEn     string
+	NameJa     string
 	UpStatID   int
 	DownStatID int
 }
@@ -89,32 +115,58 @@ var natureStatKeyByID = map[int]string{
 	6: "spe",
 }
 
+// Canonical 25 natures aligned 1:1 with frontend/shared-types/src/constants.ts.
 var natureDefs = map[int]natureDef{
-	1:  {"勤奋", 0, 0},
-	2:  {"怕寂寞", 2, 3},
-	3:  {"勇敢", 2, 6},
-	4:  {"固执", 2, 4},
-	5:  {"顽皮", 2, 5},
-	6:  {"大胆", 3, 2},
-	7:  {"坦率", 0, 0},
-	8:  {"悠闲", 3, 6},
-	9:  {"淘气", 3, 4},
-	10: {"乐天", 3, 5},
-	11: {"胆小", 6, 2},
-	12: {"急躁", 6, 3},
-	13: {"认真", 0, 0},
-	14: {"爽朗", 6, 4},
-	15: {"天真", 6, 5},
-	16: {"内敛", 4, 2},
-	17: {"慢吞吞", 4, 3},
-	18: {"冷静", 4, 6},
-	19: {"马虎", 4, 5},
-	20: {"温和", 5, 2},
-	21: {"温顺", 5, 3},
-	22: {"自大", 5, 6},
-	23: {"慎重", 5, 4},
-	24: {"害羞", 0, 0},
-	25: {"浮躁", 0, 0},
+	1:  {"勤奋", "hardy", "がんばりや", 0, 0},
+	2:  {"怕寂寞", "lonely", "さみしがり", 2, 3},
+	3:  {"固执", "adamant", "いじっぱり", 2, 4},
+	4:  {"顽皮", "naughty", "やんちゃ", 2, 5},
+	5:  {"勇敢", "brave", "ゆうかん", 2, 6},
+	6:  {"大胆", "bold", "ずぶとい", 3, 2},
+	7:  {"坦率", "docile", "すなお", 0, 0},
+	8:  {"淘气", "impish", "わんぱく", 3, 4},
+	9:  {"乐天", "lax", "のうてんき", 3, 5},
+	10: {"悠闲", "relaxed", "のんき", 3, 6},
+	11: {"胆小", "timid", "おくびょう", 6, 2},
+	12: {"急躁", "hasty", "せっかち", 6, 3},
+	13: {"认真", "serious", "まじめ", 0, 0},
+	14: {"爽朗", "jolly", "ようき", 6, 4},
+	15: {"天真", "naive", "むじゃき", 6, 5},
+	16: {"内敛", "modest", "ひかえめ", 4, 2},
+	17: {"慢吞吞", "mild", "おっとり", 4, 3},
+	18: {"害羞", "bashful", "てれや", 0, 0},
+	19: {"马虎", "rash", "うっかりや", 4, 5},
+	20: {"冷静", "quiet", "れいせい", 4, 6},
+	21: {"温和", "calm", "おだやか", 5, 2},
+	22: {"温顺", "gentle", "おとなしい", 5, 3},
+	23: {"慎重", "careful", "しんちょう", 5, 4},
+	24: {"浮躁", "quirky", "きまぐれ", 0, 0},
+	25: {"自大", "sassy", "なまいき", 5, 6},
+}
+
+var natureIDByName = func() map[string]int {
+	m := make(map[string]int, len(natureDefs)*3)
+	for id, def := range natureDefs {
+		m[def.NameZh] = id
+		m[def.NameEn] = id
+		m[def.NameJa] = id
+	}
+	return m
+}()
+
+// ResolveNatureID resolves a Chinese, Japanese, or English nature name to its canonical ID (1..25).
+func ResolveNatureID(name string) *int {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil
+	}
+	if id, ok := natureIDByName[trimmed]; ok {
+		return &id
+	}
+	if id, ok := natureIDByName[strings.ToLower(trimmed)]; ok {
+		return &id
+	}
+	return nil
 }
 
 // ── Service Method ──
@@ -337,8 +389,24 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 		})
 	}
 
+	// Daily rank history (latest 30 days)
+	dailyRows, err := s.store.ListChampionsUsageRankDailyByUsageID(ctx, usage.ID, 30)
+	if err != nil {
+		return nil, err
+	}
+	rankHistory, prevRank, rankChange := buildUsageRankHistory(dailyRows)
+
+	var updatedAt string
+	if !usage.FetchedAt.IsZero() {
+		updatedAt = usage.FetchedAt.In(utils.ShanghaiLocation).Format(time.RFC3339)
+	}
+
 	return &PokemonUsageData{
 		Rank:           usage.Rank,
+		PreviousRank:   prevRank,
+		RankChange:     rankChange,
+		RankHistory:    rankHistory,
+		UpdatedAt:      updatedAt,
 		SeasonID:       seasonID,
 		SeasonCode:     seasonCode,
 		RegulationCode: regCode,
@@ -350,4 +418,80 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 		Spreads:        spreads,
 		Teammates:      teammates,
 	}, nil
+}
+
+// GetPokemonUsageRankHistory returns chronological daily usage rank snapshots for one Pokemon/form.
+func (s *Service) GetPokemonUsageRankHistory(ctx context.Context, pokemonID, seasonID int, format string, formID *int, days int) (*PokemonUsageRankHistoryData, error) {
+	if days <= 0 {
+		days = 30
+	}
+	if days > 365 {
+		days = 365
+	}
+	usage, err := s.store.FindChampionsUsagePokemon(ctx, seasonID, format, pokemonID, formID)
+	if err != nil || usage == nil {
+		return nil, err
+	}
+
+	season, err := s.store.FindChampionsSeasonByID(ctx, seasonID)
+	if err != nil {
+		return nil, err
+	}
+	seasonCode := ""
+	regCode := ""
+	if season != nil {
+		seasonCode = season.SeasonCode
+		regCode = season.RegulationCode
+	}
+
+	dailyRows, err := s.store.ListChampionsUsageRankDailyByUsageID(ctx, usage.ID, days)
+	if err != nil {
+		return nil, err
+	}
+	history, prevRank, rankChange := buildUsageRankHistory(dailyRows)
+	if history == nil {
+		history = make([]PokemonUsageRankHistoryPoint, 0)
+	}
+
+	var updatedAt string
+	if !usage.FetchedAt.IsZero() {
+		updatedAt = usage.FetchedAt.In(utils.ShanghaiLocation).Format(time.RFC3339)
+	}
+
+	return &PokemonUsageRankHistoryData{
+		CurrentRank:    usage.Rank,
+		PreviousRank:   prevRank,
+		RankChange:     rankChange,
+		SeasonID:       seasonID,
+		SeasonCode:     seasonCode,
+		RegulationCode: regCode,
+		Format:         usage.Format,
+		UpdatedAt:      updatedAt,
+		History:        history,
+	}, nil
+}
+
+// buildUsageRankHistory converts DESC-ordered daily rows into ASC chronological history
+// and derives previousRank and rankChange (prevRank - latestRank; >0 means rose in rank).
+func buildUsageRankHistory(descRows []store.ChampionsUsageRankDailyModel) ([]PokemonUsageRankHistoryPoint, *int, *int) {
+	if len(descRows) == 0 {
+		return nil, nil, nil
+	}
+	history := make([]PokemonUsageRankHistoryPoint, len(descRows))
+	for i := range descRows {
+		r := descRows[len(descRows)-1-i]
+		history[i] = PokemonUsageRankHistoryPoint{
+			Date: utils.FormatShanghaiDate(r.SnapshotDate),
+			Rank: r.Rank,
+		}
+	}
+	var prevRank, rankChange *int
+	if len(history) >= 2 {
+		prev := history[len(history)-2].Rank
+		curr := history[len(history)-1].Rank
+		delta := prev - curr
+		prevRank = &prev
+		rankChange = &delta
+	}
+	return history, prevRank, rankChange
 }

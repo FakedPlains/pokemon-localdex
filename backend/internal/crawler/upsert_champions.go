@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 // PokechamdbNameZhAliases maps pokechamdb Chinese names that differ from 52Poké standard names.
@@ -580,7 +582,7 @@ func (r *usageResolver) LookupPartnerPokemonID(tx *sql.Tx, slug, nameZh string) 
 // UpsertUsagePokemon writes top-level usage rankings and returns slug -> usage_pokemon.id.
 func UpsertUsagePokemon(db *sql.DB, seasonID int64, fmtName, eventID string, entries []UsagePokemonEntry, fetchedAt string) (map[string]int64, error) {
 	if fetchedAt == "" {
-		fetchedAt = time.Now().UTC().Format(time.RFC3339)
+		fetchedAt = utils.NowShanghai().Format(time.RFC3339)
 	}
 	resolver := newUsageResolver(db)
 	tx, err := db.Begin()

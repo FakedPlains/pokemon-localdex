@@ -11,7 +11,7 @@ Pokemon LocalDex 是一个面向宝可梦玩家与对战研究者的资料库及
 
 1. **数据源权威可控**：基础资料全部来源于 [52Poké Wiki](https://wiki.52poke.com/)，Champions 排位使用率数据来源于 [pokechamdb.com](https://pokechamdb.com/)。
 2. **前后端完全解耦**：`backend/` 为独立 Go 1.25+ 模块（纯 API + 爬虫 + 迁移工具，零 Node.js 运行时依赖）；`frontend/` 为独立 Node.js 22+ npm workspace（Web SPA + 微信小程序 + 共享类型包）。
-3. **独立服务器自主部署**：支持 Docker Compose（`db` PostgreSQL 16 + `api` Go Gin + `web` Nginx + 可选 `caddy` 自动 HTTPS）与裸机单二进制 + systemd 部署；同时保留纯 Go SQLite 驱动供本地测试与离线回退。
+3. **独立服务器自主部署**：支持 Docker Compose（`db` PostgreSQL 16 + `api` Go Gin + `worker` 定时任务 + `web` Nginx + 可选 `caddy` 自动 HTTPS）与裸机单二进制 + systemd 部署。
 4. **多端共享统一后端**：Web SPA 与微信小程序均通过同一套 RESTful Go API 获取数据并执行伤害计算。
 
 ### 运行模式对比
@@ -30,9 +30,9 @@ Pokemon LocalDex 是一个面向宝可梦玩家与对战研究者的资料库及
 pokemon-localdex/
 ├── backend/                             Go 后端独立模块（go.mod / go.sum, Go 1.25+）
 │   ├── Dockerfile                       纯 Go 两阶段构建（产出 api / crawler / migrate）
-│   ├── schema/                          数据库 DDL 唯一真实来源（33 张表）
+│   ├── schema/                          数据库 DDL 唯一真实来源（34 张表）
 │   │   ├── schema.postgres.sql          PostgreSQL 16 Schema
-│   │   └── schema.sql                   SQLite Schema（单元测试与回退）
+│   │   └── migrations/                  PostgreSQL 增量迁移脚本
 │   ├── cmd/
 │   │   ├── api/main.go                  纯 Go HTTP API 入口（Cobra）
 │   │   ├── crawler/main.go              Go 爬虫 CLI 入口（Cobra + Colly, 12 个子命令）
@@ -62,14 +62,10 @@ pokemon-localdex/
 │
 ├── deploy/                              生产部署脚本与配置（deploy.sh / Caddyfile / nginx.conf / systemd）
 ├── scripts/                             辅助工具脚本（build-smogon-bundle.mjs / fill-form-names.mjs / 历史 seed SQL）
-├── data/
-│   ├── sqlite/localdex.sqlite           本地基础数据库快照 [Git LFS]
-│   ├── raw/                             爬虫原始页面缓存 [gitignored]
-│   └── cache/images/                    图片代理磁盘缓存 [gitignored]
 ├── docs/                                结构化项目文档（见 docs/README.md）
 ├── Makefile                             根目录开发/构建/测试/迁移/Docker 快捷入口
 ├── docker-compose.yml                   独立服务器编排（db + api + web + 可选 caddy profile）
-└── .github/workflows/                   按 Tag 前缀拆分 CI/CD（backend-v* / frontend-v* / v*）
+└── .github/workflows/                   按 Tag 前缀拆分 CI/CD（api/worker/backend/frontend/release + rollback + db-backup/restore）
 ```
 
 ---
@@ -143,9 +139,9 @@ pokemon-localdex/
        │  Colly / curl (缓存优先 → data/raw/)
        ▼
 Go Crawler (localdex-crawler, DML-only Upsert)
-       │  pgx-rebind / SQLite
+       │  pgx-rebind
        ▼
-PostgreSQL 16 (主库)  ◄── localdex-migrate ──  data/sqlite/localdex.sqlite (LFS 初始快照/测试)
+PostgreSQL 16 (唯一主库，配合 db-backup / db-restore 备份回滚)
        │  GORM 单表分批查询
        ▼
 Go API Server (Gin, :3030, 内嵌 goja 伤害引擎 + 图片代理)
@@ -173,10 +169,10 @@ Edge Reverse Proxy: Caddy (docker-compose --profile proxy) 或 宿主机 Nginx (
 | | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*` |
 | | `IMAGE_CACHE_DIR` | 图片代理磁盘缓存目录，默认 `data/cache/images` |
 | **Go Crawler (`backend/cmd/crawler`)** | `DATABASE_URL` | 目标 PostgreSQL 数据库连接串（必填） |
-| | `RAW_DIR` | 原始页面缓存目录，默认 `data/raw` |
+| | `RAW_DIR` | 原始页面缓存目录，默认 `../../backend/data/raw` |
 | **Web 构建 & 容器 (`frontend/`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（留空走同源 `/api`） |
 | | `API_UPSTREAM` | 前端 Nginx 反代 `/api/*` 的上游地址（默认 `api:3030`） |
 | **小程序 (`frontend/miniprogram`)** | `API_BASE_URL` | 编译时注入的后端 API 基址 |
-| **CI/CD (`.github/workflows/{backend,frontend,release}.yml`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` | 仅推送 Tag 触发：`backend-v*` 仅构后端、`frontend-v*` 仅构前端、`v*` 全量构建与部署 |
+| **CI/CD (`.github/workflows/{api,worker,backend,frontend,release,rollback,db-backup,db-restore,worker-trigger}.yml`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` / `PUBLIC_API_BASE_URL` / `CF_PAGES_PROJECT` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | 仅推送 Tag 触发：`api-v*` 仅构 API、`worker-v*` 仅构 Worker、`backend-v*` 同时构 API+Worker、`frontend-v*` 单份前端产物复用部署 GHCR+VPS / Cloudflare Pages / GitHub Pages、`v*` 全量发布；正式部署、服务回滚（`rollback.yml`）、数据库备份/回滚（`db-backup.yml` / `db-restore.yml`）与定时任务触发（`worker-trigger.yml`）均挂 `prd-publish` 审批环境 |
 
-> 生产部署按组件完全拆分在 `deploy/` 下，各自维护独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像 + systemd）、`deploy/crawler/`（GHCR 定时使用率爬虫镜像 + systemd）、`deploy/web/`（GHCR Web 镜像 + `Caddyfile` + `nginx.conf`）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | crawler | web | all`、`--name`、`--env-file`、`--tag`、`--with-proxy`）。一次性存量迁移 `backend/cmd/migrate` 仅通过 `make migrate-pg` 手动执行，不打入线上 Docker 镜像。
+> 生产部署按组件完全拆分在 `deploy/` 下，各自维护独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像 + systemd）、`deploy/worker/`（GHCR 后台定时任务 worker 镜像 + systemd）、`deploy/web/`（GHCR Web 镜像 + `Caddyfile` + `nginx.conf`）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | worker | web | all`、`--name`、`--env-file`、`--tag`、`--with-proxy`）。一次性存量迁移 `backend/cmd/migrate` 仅通过 `make migrate-pg` 手动执行，不打入线上 Docker 镜像。

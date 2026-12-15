@@ -11,6 +11,7 @@ import {
 } from "./helpers.ts";
 import { calcChampionsStat, calcClassicStat, evToSp, getNatureMultiplier } from "./statCalcModel.ts";
 import { proxyImageUrl } from "./imageProxy.ts";
+import { getApiBaseUrl } from "./runtimeConfig.ts";
 
 test("normalizes Pokemon type names to the canonical Chinese name", () => {
   // 中文名原样返回
@@ -153,6 +154,7 @@ test("rewrites 52Poke image URLs through backend image proxy", () => {
     "/api/image-proxy?url=abc",
   );
   assert.equal(proxyImageUrl("/assets/type-icons/type-火@sm.png"), "/assets/type-icons/type-火@sm.png");
+  assert.equal(proxyImageUrl("./assets/type-icons/type-火@sm.png"), "./assets/type-icons/type-火@sm.png");
   assert.equal(proxyImageUrl("https://example.com/test.png"), "https://example.com/test.png");
   assert.equal(proxyImageUrl(""), "");
   assert.equal(proxyImageUrl(null), "");
@@ -161,6 +163,27 @@ test("rewrites 52Poke image URLs through backend image proxy", () => {
     proxyImageUrl("https://s1.52poke.com/wiki/1/10/HOME_001.png", "https://api.example.com/"),
     "https://api.example.com/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2F1%2F10%2FHOME_001.png",
   );
+});
+
+test("resolves API base URL from runtime config with trailing slash stripped", () => {
+  const prev = globalThis.__LOCALDEX_CONFIG__;
+  try {
+    delete globalThis.__LOCALDEX_CONFIG__;
+    assert.equal(getApiBaseUrl(), "");
+
+    globalThis.__LOCALDEX_CONFIG__ = { apiBaseUrl: " https://api.example.com/// " };
+    assert.equal(getApiBaseUrl(), "https://api.example.com");
+    assert.equal(
+      proxyImageUrl("https://s1.52poke.com/wiki/1/10/HOME_001.png"),
+      "https://api.example.com/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2F1%2F10%2FHOME_001.png",
+    );
+  } finally {
+    if (prev === undefined) {
+      delete globalThis.__LOCALDEX_CONFIG__;
+    } else {
+      globalThis.__LOCALDEX_CONFIG__ = prev;
+    }
+  }
 });
 
 test("formats generation 99 as Champions for generation and introduced labels", () => {

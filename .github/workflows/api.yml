@@ -1,0 +1,156 @@
+name: API (Go Backend)
+
+on:
+  push:
+    tags:
+      - "api-v*"
+  workflow_dispatch:
+    inputs:
+      push_images:
+        description: "Push built API image to GHCR"
+        required: false
+        default: true
+        type: boolean
+  workflow_call:
+    inputs:
+      push_images:
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # Stage 1: Test & compile Go API binary ONCE (shared with Docker packaging)
+  build-api:
+    name: Test & Build Go API Binary
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: backend/go.sum
+
+      - name: Run Go tests
+        working-directory: backend
+        run: go test -v ./...
+
+      - name: Build linux/amd64 Go API binary
+        working-directory: backend
+        run: |
+          mkdir -p bin
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/localdex-api ./cmd/api
+
+      - name: Upload compiled API binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-bin
+          path: backend/bin/localdex-api
+          retention-days: 1
+
+  # Stage 2: Package prebuilt Go API binary into lightweight Alpine GHCR image
+  build-docker:
+    name: Build & Push API Docker Image (GHCR)
+    needs: [build-api]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download compiled API binary
+        uses: actions/download-artifact@v4
+        with:
+          name: api-bin
+          path: prebuilt-ctx
+
+      - name: Ensure executable permission on binary
+        run: chmod +x prebuilt-ctx/localdex-api
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute GHCR API image tags
+        id: meta
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          SHOULD_PUSH="false"
+          if [[ "${GITHUB_REF}" == refs/tags/* || "${{ inputs.push_images }}" == "true" ]]; then
+            SHOULD_PUSH="true"
+          fi
+          echo "should_push=${SHOULD_PUSH}" >> "$GITHUB_OUTPUT"
+
+          API_TAGS="${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:sha-${SHORT_SHA}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            API_TAGS="${API_TAGS},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:${TAG_NAME},${REGISTRY}/${OWNER_LOWER}/pokemon-localdex-api:latest"
+          fi
+          echo "api_tags=${API_TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push API Docker image (from prebuilt binary)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./prebuilt-ctx
+          file: ./backend/Dockerfile.api.prebuilt
+          platforms: linux/amd64
+          push: ${{ steps.meta.outputs.should_push == 'true' }}
+          tags: ${{ steps.meta.outputs.api_tags }}
+          cache-from: type=gha,scope=api-prebuilt
+          cache-to: type=gha,mode=max,scope=api-prebuilt
+
+  # Stage 3: Deploy API Docker image to VPS (gated by prd-publish approval)
+  deploy-api:
+    name: Deploy API to VPS (Docker)
+    needs: [build-docker]
+    if: startsWith(github.ref, 'refs/tags/')
+    environment: prd-publish
+    concurrency:
+      group: vps-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check VPS deployment target
+        id: target
+        env:
+          SERVER_HOST: ${{ vars.SERVER_HOST }}
+        run: |
+          if [ -z "${SERVER_HOST}" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SERVER_HOST is not configured; skipping VPS deployment."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pull GHCR API image & restart API on VPS
+        if: steps.target.outputs.enabled == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ vars.SERVER_HOST }}
+          username: ${{ vars.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ vars.SERVER_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd "${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}"
+            if [ -n "${{ secrets.GHCR_PULL_TOKEN }}" ]; then
+              echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
+            fi
+            FULL_SHA="${{ github.sha }}"
+            ./deploy/deploy.sh api --tag "sha-${FULL_SHA:0:7}"

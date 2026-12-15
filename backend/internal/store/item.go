@@ -90,7 +90,7 @@ func (s *Store) FindItemsByIDs(ctx context.Context, itemIDs []int) ([]ItemModel,
 
 func (s *Store) ListAllItemsForResolve(ctx context.Context) ([]ItemModel, error) {
 	var rows []ItemModel
-	err := s.gdb.WithContext(ctx).Select("id", "name_zh", "name_en", "image_url").Find(&rows).Error
+	err := s.gdb.WithContext(ctx).Select("id", "name_zh", "name_ja", "name_en", "image_url").Find(&rows).Error
 	return rows, err
 }
 

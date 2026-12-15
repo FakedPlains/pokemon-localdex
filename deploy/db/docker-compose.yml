@@ -25,6 +25,8 @@ services:
       POSTGRES_USER: "${PG_USER:-localdex}"
       POSTGRES_PASSWORD: "${PG_PASSWORD:?PG_PASSWORD is required in the env file}"
       TZ: "${TZ:-Asia/Shanghai}"
+      PGTZ: "${TZ:-Asia/Shanghai}"
+    command: ["postgres", "-c", "timezone=Asia/Shanghai"]
     ports:
       - "${PG_BIND:-127.0.0.1}:${PG_PORT:-5432}:5432"
     volumes:

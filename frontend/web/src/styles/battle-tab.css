@@ -110,6 +110,101 @@
   color: var(--ink, #2D2D2D);
 }
 
+.btd-rank-delta {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.btd-rank-delta-up {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+}
+
+.btd-rank-delta-down {
+  background: rgba(220, 38, 38, 0.12);
+  color: #dc2626;
+}
+
+.btd-rank-delta-flat {
+  background: rgba(100, 116, 130, 0.12);
+  color: var(--muted, #6b7280);
+}
+
+.btd-trend-card {
+  background: var(--panel, rgba(255, 255, 255, 0.92));
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.10));
+  border-radius: 12px;
+  padding: 10px 14px 8px;
+  margin-bottom: 12px;
+}
+
+.btd-trend-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.btd-trend-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent-strong, #0e8a6e);
+}
+
+.btd-trend-sub {
+  margin-left: 4px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted, #8A8A8A);
+}
+
+.btd-trend-stats {
+  font-size: 0.72rem;
+  color: var(--muted, #8A8A8A);
+}
+
+.btd-trend-svg {
+  width: 100%;
+  height: 68px;
+  display: block;
+}
+
+.btd-trend-area {
+  fill: rgba(14, 138, 110, 0.10);
+}
+
+.btd-trend-line {
+  fill: none;
+  stroke: var(--accent-strong, #0e8a6e);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.btd-trend-dot {
+  fill: #ffffff;
+  stroke: var(--accent-strong, #0e8a6e);
+  stroke-width: 1.5;
+}
+
+.btd-trend-dot-latest {
+  fill: var(--accent-strong, #0e8a6e);
+}
+
+.btd-trend-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  color: var(--muted, #8A8A8A);
+  margin-top: 2px;
+}
+
 .btd-season-info {
   font-size: 0.8rem;
   color: var(--muted, #8A8A8A);

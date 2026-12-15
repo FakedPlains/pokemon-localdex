@@ -23,21 +23,15 @@ export interface ApiResponse<T = unknown> {
   hasMore?: boolean;
 }
 
-/**
- * 解析后端 API 基址。
- * - 默认为空字符串（同源部署，走 `/api/...`，由 Nginx/Caddy/Ingress 或 Vite dev proxy 转发）
- * - 独立域名部署时可在构建时设置 `VITE_API_BASE_URL=https://api.example.com`
- */
-const API_BASE = (
-  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || ""
-).replace(/\/+$/, "");
+import { getApiBaseUrl } from "./runtimeConfig.ts";
 
 /**
  * 底层 fetch 实现：拼接 /api 前缀、设置默认请求头、对非 2xx 抛错并解析 JSON。
  * 仅供 unifiedApi 内部使用，业务代码请勿直接调用。
  */
 async function rawApi<T>(path: string, options?: RequestInit): Promise<ApiResponse<T>> {
-  const response = await fetch(`${API_BASE}/api${path}`, {
+  const apiBase = getApiBaseUrl();
+  const response = await fetch(`${apiBase}/api${path}`, {
     headers: { "Content-Type": "application/json" },
     ...options,
   });

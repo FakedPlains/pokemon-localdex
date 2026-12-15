@@ -1,10 +1,9 @@
 # 数据库设计
 
 > **DDL 唯一真实来源（SSOT）**：
-> - PostgreSQL 16 主库：`backend/schema/schema.postgres.sql`
-> - SQLite 测试与回退库：`backend/schema/schema.sql`
+> - PostgreSQL 16 主库：`backend/schema/schema.postgres.sql`（增量升级见 `backend/schema/migrations/`）
 >
-> 两份 schema 语义严格对齐，共包含 **33 张表**。爬虫运行期仅执行增量 DML，严禁执行任何建表、删表或清表 DDL。
+> 共包含 **34 张表**，全链路锁定 `Asia/Shanghai` 时区（时间戳列采用 `TIMESTAMPTZ`，业务自然日采用 `DATE`）。爬虫运行期仅执行增量 DML，严禁执行任何建表、删表或清表 DDL。
 
 ---
 
@@ -74,7 +73,7 @@
 
 > 注：上述表合计：`move_flags` + `ability/item/move_battle_effects` (4) + `field_effects` + `field_effect_modifiers` + `field_effect_sources` (3) = 7 张；加上 2.3 中 4 张世代记录表、2.1 4 张、2.2 5 张、2.4 2 张、2.6 11 张 = **33 张表**。
 
-### 2.6 Pokémon Champions 赛制与使用率表（11 张）
+### 2.6 Pokémon Champions 赛制与使用率表（12 张）
 
 | 分组 | 表名 | 核心职责 |
 | --- | --- | --- |
@@ -82,7 +81,8 @@
 | | `champions_seasons` | 赛季主表（`season_code` UNIQUE、关联 `regulation_id`） |
 | | `champions_regulation_pokemon` | 赛制可用宝可梦/形态池（含 `pokemon_id`, `form_id`, `msp_code`, `form_code`） |
 | | `champions_regulation_items` | 赛制可用主系列道具池（关联 `items.id`） |
-| **排位使用率（7 张，来自 pokechamdb.com）** | `champions_usage_pokemon` | 使用率主表（`season_id`, `format` (`single`/`double`), `event_id`, `pokemon_id`, `form_id`, `pokemon_slug`, `rank`） |
+| **排位使用率（8 张，来自 pokechamdb.com）** | `champions_usage_pokemon` | 使用率主表（`season_id`, `format` (`single`/`double`), `event_id`, `pokemon_id`, `form_id`, `pokemon_slug`, `rank`, `fetched_at` `TIMESTAMPTZ`） |
+| | `champions_usage_rank_daily` | 每日排名变化窄表（`usage_pokemon_id` FK → `champions_usage_pokemon.id`, `snapshot_date` `DATE` [Asia/Shanghai], `rank` `SMALLINT`, `fetched_at` `TIMESTAMPTZ`；复合主键 `(usage_pokemon_id, snapshot_date)`，零字符串冗余） |
 | | `champions_usage_moves` | 常用招式及占比（`move_id`, `move_name_zh`, `rank`, `percentage`） |
 | | `champions_usage_items` | 常用道具及占比（`item_id`, `item_name_zh`, `rank`, `percentage`） |
 | | `champions_usage_abilities` | 常用特性及占比（`ability_id`, `ability_name_zh`, `rank`, `percentage`） |
@@ -132,5 +132,5 @@ erDiagram
    ```sql
    generation_start <= N AND (generation_end IS NULL OR generation_end >= N)
    ```
-3. **单表查询与服务层组装**：`backend/internal/store/` 按模型边界提供纯单表 GORM 模型与分批 `IN (...)` / `positionByID` 查询（`pokemon` / `evolution` / `learnset` / `move` / `ability` / `item` / `field_effect` / `champions` / `champions_usage` / `battle_effect`），严控 SQL 复杂度；跨表映射、过滤、排序与 DTO 组装统一由 `backend/internal/service/` 在 Go 内存中完成，确保 PostgreSQL 与 SQLite 下表现一致且无 N+1 查询。
+3. **单表查询与服务层组装**：`backend/internal/store/` 按模型边界提供纯单表 GORM 模型与分批 `IN (...)` / `positionByID` 查询（`pokemon` / `evolution` / `learnset` / `move` / `ability` / `item` / `field_effect` / `champions` / `champions_usage` / `battle_effect`），严控 SQL 复杂度；跨表映射、过滤、排序与 DTO 组装统一由 `backend/internal/service/` 在 Go 内存中完成，避免复杂 `JOIN` 与 N+1 查询。
 4. **已知数据/结构演进项**：关于形态级身高体重、进化链去重、可空列唯一约束与索引优化等待办，见 [`../backlog/INDEX.md`](../backlog/INDEX.md) 与 [`../backlog/review-db-and-logic.md`](../backlog/review-db-and-logic.md)。

@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { unifiedApi } from "../../utils/api.js";
 import ExternalImage from "../ExternalImage.tsx";
 import TypeChip from "../TypeChip.tsx";
-import type { PokemonUsageData, PokemonUsageSpread, ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
+import type {
+  PokemonUsageData,
+  PokemonUsageRankHistoryPoint,
+  PokemonUsageSpread,
+  ChampionsSeasonSummary,
+} from "@pokemon-localdex/store-types";
 import { STAT_KEYS, STAT_LABELS_SHORT } from "@pokemon-localdex/store-types/constants";
 import { buildMemberPatchFromUsage, saveDamageTransfer } from "../../utils/usagePreset.ts";
 import { saveBoxConfig } from "../../utils/teamStorage.js";
@@ -62,6 +67,60 @@ const PIE_COLORS = [
   "#F9A8D4", "#67E8F9", "#FDBA74", "#A5B4FC", "#5EEAD4",
   "#FCA5A5", "#BEF264",
 ];
+
+// ─── Rank Trend Sparkline (SVG) ───
+
+function RankTrendChart({ history }: { history: PokemonUsageRankHistoryPoint[] }) {
+  if (history.length < 2) return null;
+
+  const width = 460;
+  const height = 74;
+  const padX = 12;
+  const padY = 12;
+  const ranks = history.map((p) => p.rank);
+  const bestRank = Math.min(...ranks);
+  const worstRank = Math.max(...ranks);
+  const span = Math.max(worstRank - bestRank, 1);
+
+  const coords = history.map((point, idx) => {
+    const x = padX + (idx / (history.length - 1)) * (width - padX * 2);
+    // Inverted Y-axis: lower rank number (better rank, e.g. #1) is higher on the chart
+    const y =
+      worstRank === bestRank
+        ? height / 2
+        : padY + ((point.rank - bestRank) / span) * (height - padY * 2);
+    return { ...point, x, y };
+  });
+
+  const linePath = coords.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+  const areaPath = `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${(height - padY + 4).toFixed(1)} L${coords[0].x.toFixed(1)},${(height - padY + 4).toFixed(1)} Z`;
+
+  return (
+    <div className="btd-trend-card">
+      <div className="btd-trend-header">
+        <span className="btd-trend-title">
+          每日排名趋势 <span className="btd-trend-sub">近 {history.length} 日</span>
+        </span>
+        <span className="btd-trend-stats">
+          最高 #{bestRank} · 最低 #{worstRank}
+        </span>
+      </div>
+      <svg className="btd-trend-svg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
+        <path className="btd-trend-area" d={areaPath} />
+        <path className="btd-trend-line" d={linePath} />
+        {coords.map((pt, idx) => (
+          <circle key={pt.date} className={idx === coords.length - 1 ? "btd-trend-dot btd-trend-dot-latest" : "btd-trend-dot"} cx={pt.x} cy={pt.y} r={idx === coords.length - 1 ? 3.5 : 2.3}>
+            <title>{`${pt.date}  #${pt.rank}`}</title>
+          </circle>
+        ))}
+      </svg>
+      <div className="btd-trend-axis">
+        <span>{history[0].date}</span>
+        <span>{history[history.length - 1].date}</span>
+      </div>
+    </div>
+  );
+}
 
 // ─── Pie Chart (SVG) ───
 
@@ -289,6 +348,28 @@ export default function BattleTab({
       {/* 顶部信息栏 */}
       <div className="btd-header">
         <span className="btd-rank">使用率排名 #{usageData.rank}</span>
+        {usageData.rankChange != null && (
+          <span
+            className={`btd-rank-delta ${
+              usageData.rankChange > 0
+                ? "btd-rank-delta-up"
+                : usageData.rankChange < 0
+                  ? "btd-rank-delta-down"
+                  : "btd-rank-delta-flat"
+            }`}
+            title={
+              usageData.previousRank != null
+                ? `上一统计日排名 #${usageData.previousRank}`
+                : "较上一统计日变化"
+            }
+          >
+            {usageData.rankChange > 0
+              ? `↑${usageData.rankChange}`
+              : usageData.rankChange < 0
+                ? `↓${Math.abs(usageData.rankChange)}`
+                : "持平"}
+          </span>
+        )}
         <span className="btd-season-info">
           {usageData.seasonCode} · {usageData.regulationCode} · {usageData.format === "double" ? "双打" : "单打"}
         </span>
@@ -330,6 +411,11 @@ export default function BattleTab({
           </div>
         )}
       </div>
+
+      {/* 每日排名趋势曲线（至少 2 个快照日时展示） */}
+      {usageData.rankHistory && usageData.rankHistory.length >= 2 && (
+        <RankTrendChart history={usageData.rankHistory} />
+      )}
 
       {/* 卡片网格（4列） */}
       <div className="btd-cards">

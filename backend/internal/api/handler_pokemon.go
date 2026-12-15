@@ -128,6 +128,10 @@ func (s *Server) handlePokemonTailDispatch(c *gin.Context) {
 		s.handleGetLearnsetMeta(c)
 		return
 	}
+	if action == "usage" && tail == "history" {
+		s.handleGetPokemonUsageHistory(c)
+		return
+	}
 	respondError(c, http.StatusNotFound, "Not Found")
 }
 
@@ -317,6 +321,36 @@ func (s *Server) handleGetPokemonUsage(c *gin.Context) {
 	formID := queryInt(c, "formId")
 	format := c.DefaultQuery("format", "double")
 	data, err := s.svc.GetPokemonUsage(c.Request.Context(), ident.ID, *seasonID, format, formID)
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if data == nil {
+		respondError(c, http.StatusNotFound, "No usage data found")
+		return
+	}
+	respondReadJSON(c, gin.H{"data": data})
+}
+
+func (s *Server) handleGetPokemonUsageHistory(c *gin.Context) {
+	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if ident == nil {
+		respondError(c, http.StatusNotFound, "Pokemon not found")
+		return
+	}
+	seasonID := queryInt(c, "seasonId")
+	if seasonID == nil || *seasonID == 0 {
+		respondError(c, http.StatusBadRequest, "seasonId is required")
+		return
+	}
+	formID := queryInt(c, "formId")
+	format := c.DefaultQuery("format", "double")
+	days := queryIntDefault(c, "days", 30)
+	data, err := s.svc.GetPokemonUsageRankHistory(c.Request.Context(), ident.ID, *seasonID, format, formID, days)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, err.Error())
 		return
