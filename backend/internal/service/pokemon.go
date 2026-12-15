@@ -15,20 +15,21 @@ type PokemonIdentity struct {
 // PokemonListItem is the unified list DTO for GET /pokemon?view=card|table.
 // In "card" view (default), Abilities, HiddenAbility, and BaseStats are omitted to minimize queries and payload.
 type PokemonListItem struct {
-	ID            int         `json:"id"`
-	DexNumber     int         `json:"dexNumber"`
-	NameZh        string      `json:"nameZh"`
-	NameEn        string      `json:"nameEn,omitempty"`
-	PrimaryType   string      `json:"primaryType,omitempty"`
-	SecondaryType string      `json:"secondaryType,omitempty"`
-	Abilities     []string    `json:"abilities,omitempty"`
-	HiddenAbility string      `json:"hiddenAbility,omitempty"`
-	BaseStats     *StatBlock  `json:"baseStats,omitempty"`
-	Image         *ImageAsset `json:"image,omitempty"`
-	UsageRank     *int        `json:"usageRank,omitempty"`
-	FormID        *int        `json:"formId,omitempty"`
-	FormType      string      `json:"formType,omitempty"`
-	FormName      string      `json:"formName,omitempty"`
+	ID              int         `json:"id"`
+	DexNumber       int         `json:"dexNumber"`
+	NameZh          string      `json:"nameZh"`
+	NameEn          string      `json:"nameEn,omitempty"`
+	PrimaryType     string      `json:"primaryType,omitempty"`
+	SecondaryType   string      `json:"secondaryType,omitempty"`
+	Abilities       []string    `json:"abilities,omitempty"`
+	HiddenAbility   string      `json:"hiddenAbility,omitempty"`
+	BaseStats       *StatBlock  `json:"baseStats,omitempty"`
+	Image           *ImageAsset `json:"image,omitempty"`
+	UsageRank       *int        `json:"usageRank,omitempty"`
+	UsageRankChange *int        `json:"usageRankChange,omitempty"`
+	FormID          *int        `json:"formId,omitempty"`
+	FormType        string      `json:"formType,omitempty"`
+	FormName        string      `json:"formName,omitempty"`
 }
 
 type FormAbilityItem struct {

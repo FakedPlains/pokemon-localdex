@@ -8,6 +8,8 @@ services:
       POSTGRES_USER: "${POSTGRES_USER:-localdex}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-localdex}"
       TZ: "${TZ:-Asia/Shanghai}"
+      PGTZ: "${TZ:-Asia/Shanghai}"
+    command: ["postgres", "-c", "timezone=Asia/Shanghai"]
     ports:
       - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:

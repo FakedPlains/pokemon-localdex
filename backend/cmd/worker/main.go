@@ -13,6 +13,7 @@ import (
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
 	"github.com/fakedplains/pokemon-localdex/internal/service"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -186,6 +187,8 @@ host for future periodic background tasks (daily digests, snapshot rollups, main
 }
 
 func main() {
+	utils.InitShanghaiLocal()
+
 	if err := newRootCmd().Execute(); err != nil {
 		os.Exit(1)
 	}

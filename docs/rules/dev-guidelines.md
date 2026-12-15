@@ -23,7 +23,7 @@
 
 | 模块 | 职责 | 严禁事项 |
 | --- | --- | --- |
-| `backend/schema/` | PostgreSQL 与 SQLite 的 DDL 唯一真实来源 | 不得把建表 DDL 复制到业务代码或爬虫 |
+| `backend/schema/` | PostgreSQL 16 的 DDL 唯一真实来源（`schema.postgres.sql` + `migrations/`） | 不得把建表 DDL 复制到业务代码或爬虫 |
 | `backend/internal/store/` | 纯单表 GORM 表模型与原子查询（含分批 `IN`、`positionByID`） | 不得跨模型调用、不含业务 DTO 或依赖 `internal/battle`；避免复杂 `JOIN` / `EXISTS` 子查询与 N+1 |
 | `backend/internal/service/` | 业务逻辑、跨表内存组装、DTO 映射、`NameLookup` 适配与伤害计算编排 | 不得依赖 `internal/api` 或直接操作 GORM DB |
 | `backend/internal/battle/` | 纯 Go 伤害计算引擎（`goja` + 嵌入式 `smogon_bundle.js`） | 不得依赖 SQL、HTTP 或磁盘 I/O |
@@ -56,7 +56,7 @@
 - **localStorage 迁移**：`frontend/web/src/main.jsx` 启动时异步执行迁移（当前版本 **v4**，标记 `localdex_migration_v4`），通过 `resolveFormId()` 多级匹配将旧中文 `formKey` 迁移到 `formId`，完成后派发 `localdex-migration-done` 事件。
 
 ### 3.3 Schema 或 API 可见字段变更 5 步链路
-1. 同步修改 `backend/schema/schema.sql` 与 `backend/schema/schema.postgres.sql`。
+1. 修改 `backend/schema/schema.postgres.sql`（若涉及存量表变更，同步补充 `backend/schema/migrations/` 幂等增量 SQL）。
 2. 修改 `backend/internal/store/`（表模型与单表查询）及 `backend/internal/service/`（业务 DTO 与组装逻辑）对应领域文件。
 3. 若前端需消费新字段，同步修改 `frontend/shared-types/src/`。
 4. 若字段由爬虫写入，同步修改 `backend/internal/crawler/upsert_*.go`。

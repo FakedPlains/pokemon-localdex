@@ -41,7 +41,8 @@ cd backend && go run ./cmd/api --help
 | | `GET /pokemon/:id/evolution` | 宝可梦进化链与形态变化链 |
 | | `GET /pokemon/:id/learnset/meta` | 招式表元信息（可用世代、形态列表 `LearnsetFormMeta[]`、版本） |
 | | `GET /pokemon/:id/learnset` | 招式学习表（按 `generation`、`formId`、`version`、`method`、`search` 筛选） |
-| | `GET /pokemon/:id/usage` | Champions 对战使用率详情（招式/道具/特性/性格/SP分布/队友） |
+| | `GET /pokemon/:id/usage` | Champions 对战使用率详情（招式/道具/特性/性格/SP分布/队友/近 30 日排名变化与趋势） |
+| | `GET /pokemon/:id/usage/history` | Champions 每日使用率排名历史（`?seasonId=&format=&formId=&days=30`） |
 | **Champions** | `GET /champions/seasons` | Champions 赛季列表 |
 | | `GET /champions/seasons/:id/rules` | 指定赛季对应赛制的合规可用池（`pokemonIds`、`formIds`、`itemIds`） |
 | **招式** | `GET /moves` / `GET /moves/:id` | 招式列表与详情 |
@@ -67,7 +68,7 @@ cd backend && go run ./cmd/api --help
 ```json
 { "ok": true, "service": "pokemon-localdex-api", "dataSource": "postgres", "runtime": "go" }
 ```
-数据库不可用时返回 HTTP `503` 与 `"ok": false`、`error` 字段；`dataSource` 为 `postgres` 或 `sqlite`。
+数据库不可用时返回 HTTP `503` 与 `"ok": false`、`error` 字段；`dataSource` 为 `postgres`。
 
 ### 3.2 宝可梦列表：`GET /api/pokemon`（兼容 `/pokemon/cards` · `/pokemon/table`）
 
@@ -83,7 +84,7 @@ cd backend && go run ./cmd/api --help
 | `order` | string | `asc` 或 `desc`（`sort=speed` 时默认 `desc`） |
 | `limit` / `offset` | number | 分页参数（无跨表过滤/排序时直接下推数据库 `LIMIT/OFFSET`） |
 
-- 当 `sort=usage` 且存在 `seasonId` 时，列表切换为**形态级使用率排行模式**，额外返回 `formId`、`formType`、`formName`、`usageRank`。
+- 当 `sort=usage` 且存在 `seasonId` 时，列表切换为**形态级使用率排行模式**，额外返回 `formId`、`formType`、`formName`、`usageRank` 与 `usageRankChange`（较上一快照日变化，正数表示上升）。
 - `/pokemon/cards` 与 `/pokemon/table` 保留为兼容别名，分别等价于 `GET /pokemon?view=card` 与 `GET /pokemon?view=table`。
 - 位置查询 `GET /api/pokemon/cards/:id/position` 支持同名筛选与排序参数（含 `sort=usage`/`speed`）及可选 `formId`，返回 `{ "data": { "position": 12 } }`。
 

@@ -670,7 +670,7 @@ func TestIncrementalUpsert(t *testing.T) {
 }
 
 func TestCrawlerHasNoDDLOrWholeTableClear(t *testing.T) {
-	// Architectural guard: schema/schema.sql is the sole DDL source of truth.
+	// Architectural guard: schema/schema.postgres.sql is the sole DDL source of truth.
 	// Production crawler Go files must NOT create/drop/alter tables or clear whole tables.
 	forbidden := []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\bCREATE\s+(TABLE|UNIQUE\s+INDEX|INDEX)\b`),

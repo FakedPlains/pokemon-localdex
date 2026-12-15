@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 // ── Upstream Usage Source Contract (Dependency Inversion) ──
@@ -83,6 +84,7 @@ type UsageSyncRepo interface {
 	ListAllAbilitiesForResolve(ctx context.Context) ([]store.AbilityModel, error)
 
 	UpsertChampionsUsagePokemon(ctx context.Context, row *store.ChampionsUsagePokemonModel) (int, error)
+	UpsertChampionsUsageRankDaily(ctx context.Context, rows []store.ChampionsUsageRankDailyModel) (int, error)
 	UpsertAndPruneUsageMoves(ctx context.Context, parentID int, rows []store.ChampionsUsageMoveModel) (int, error)
 	UpsertAndPruneUsageItems(ctx context.Context, parentID int, rows []store.ChampionsUsageItemModel) (int, error)
 	UpsertAndPruneUsageAbilities(ctx context.Context, parentID int, rows []store.ChampionsUsageAbilityModel) (int, error)
@@ -204,7 +206,7 @@ func NewUsageSyncWithRepo(repo UsageSyncRepo, src UsageSource) *UsageSyncService
 	return &UsageSyncService{
 		repo:   repo,
 		source: src,
-		nowFn:  time.Now,
+		nowFn:  utils.NowShanghai,
 		logf:   log.Printf,
 	}
 }
@@ -212,7 +214,7 @@ func NewUsageSyncWithRepo(repo UsageSyncRepo, src UsageSource) *UsageSyncService
 func (s *UsageSyncService) resolveSeason(ctx context.Context, season string) (int, string, error) {
 	trimmed := strings.TrimSpace(season)
 	if trimmed == "" || strings.EqualFold(trimmed, "latest") {
-		today := s.nowFn().Format("2006-01-02")
+		today := utils.FormatShanghaiDate(s.nowFn())
 		row, err := s.repo.FindLatestActiveChampionsSeason(ctx, today)
 		if err != nil {
 			return 0, "", err
@@ -317,15 +319,18 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 				s.logf("  [dry-run] #%d %s (slug=%s)", e.Rank, e.NameZh, e.Slug)
 			}
 		} else {
-			fetchedAt := listSnap.FetchedAt
-			if fetchedAt == "" {
-				fetchedAt = s.nowFn().UTC().Format(time.RFC3339)
+			fetchedAt := s.nowFn().In(utils.ShanghaiLocation)
+			if strings.TrimSpace(listSnap.FetchedAt) != "" {
+				if parsed, parseErr := utils.ParseTimestampShanghai(listSnap.FetchedAt); parseErr == nil {
+					fetchedAt = parsed
+				}
 			}
 			slugToID, err = s.upsertPokemonRankings(ctx, resolver, seasonID, fmtName, req.EventID, entries, fetchedAt)
 			if err != nil {
 				return summary, err
 			}
-			s.logf("[USAGE-SYNC] Wrote %d usage_pokemon records.", len(slugToID))
+			s.logf("[USAGE-SYNC] Wrote %d usage_pokemon + daily rank records (snapshot_date=%s).",
+				len(slugToID), utils.FormatShanghaiDate(utils.ShanghaiPrevDate(fetchedAt)))
 		}
 
 		detailOK, detailErr := 0, 0
@@ -390,10 +395,14 @@ func (s *UsageSyncService) upsertPokemonRankings(
 	seasonID int,
 	format, eventID string,
 	entries []UsagePokemonEntry,
-	fetchedAt string,
+	fetchedAt time.Time,
 ) (map[string]int, error) {
+	fetchedAt = fetchedAt.In(utils.ShanghaiLocation)
+	// Data fetched during today's run represents yesterday's (T-1) ranked usage snapshot.
+	snapshotDate := utils.ShanghaiPrevDate(fetchedAt)
 	slugToID := make(map[string]int, len(entries))
 	err := s.repo.WithTx(ctx, func(tx UsageSyncRepo) error {
+		dailyRows := make([]store.ChampionsUsageRankDailyModel, 0, len(entries))
 		for _, entry := range entries {
 			pid, fid := resolver.LookupBySlug(entry.Slug)
 			if pid == nil && entry.NameZh != "" {
@@ -417,6 +426,15 @@ func (s *UsageSyncService) upsertPokemonRankings(
 				return err
 			}
 			slugToID[entry.Slug] = id
+			dailyRows = append(dailyRows, store.ChampionsUsageRankDailyModel{
+				UsagePokemonID: id,
+				SnapshotDate:   snapshotDate,
+				Rank:           entry.Rank,
+				FetchedAt:      fetchedAt,
+			})
+		}
+		if _, err := tx.UpsertChampionsUsageRankDaily(ctx, dailyRows); err != nil {
+			return err
 		}
 		return nil
 	})

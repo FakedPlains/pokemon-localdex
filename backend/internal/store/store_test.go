@@ -155,6 +155,7 @@ func TestLogicalForeignKeyIntegrity(t *testing.T) {
 		{"champions_usage_pokemon", "season_id", "champions_seasons", ""},
 		{"champions_usage_pokemon", "pokemon_id", "pokemon", ""},
 		{"champions_usage_pokemon", "form_id", "pokemon_forms", ""},
+		{"champions_usage_rank_daily", "usage_pokemon_id", "champions_usage_pokemon", ""},
 		{"champions_usage_moves", "usage_pokemon_id", "champions_usage_pokemon", ""},
 		{"champions_usage_moves", "move_id", "moves", ""},
 		{"champions_usage_items", "usage_pokemon_id", "champions_usage_pokemon", ""},

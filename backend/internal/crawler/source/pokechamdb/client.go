@@ -17,6 +17,7 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/fakedplains/pokemon-localdex/internal/crawler"
 	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 const defaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
@@ -186,7 +187,7 @@ func (c *Client) loadOrFetch(ctx context.Context, cacheKey, targetURL string) (*
 	page := &crawler.RawPage{
 		URL:       targetURL,
 		Title:     cacheKey,
-		FetchedAt: time.Now().UTC().Format(time.RFC3339),
+		FetchedAt: utils.NowShanghai().Format(time.RFC3339),
 		HTML:      body,
 	}
 	if encoded, err := json.Marshal(page); err == nil {

@@ -106,7 +106,7 @@ pokemon-localdex/
 │   ├── Dockerfile                    Go API 独立生产镜像（CGO_ENABLED=0）
 │   ├── Dockerfile.worker             后台定时任务服务独立生产镜像（CGO_ENABLED=0）
 │   ├── .env.example                  本地开发数据库与自动 SSH 隧道配置模板
-│   ├── schema/                       DDL 唯一真实来源（schema.postgres.sql / schema.sql，33 张表）
+│   ├── schema/                       DDL 唯一真实来源（schema.postgres.sql + migrations/，34 张表）
 │   ├── cmd/
 │   │   ├── api/                      Go HTTP API 入口（Cobra）
 │   │   ├── worker/                   后台定时任务服务入口（Cobra + internal/scheduler）

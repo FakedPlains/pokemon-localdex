@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -26,11 +27,7 @@ type Store struct {
 
 // IsPostgresDSN reports whether target looks like a PostgreSQL connection URL or keyword/value DSN.
 func IsPostgresDSN(target string) bool {
-	t := strings.TrimSpace(target)
-	lower := strings.ToLower(t)
-	return strings.HasPrefix(lower, "postgres://") ||
-		strings.HasPrefix(lower, "postgresql://") ||
-		(strings.Contains(lower, "host=") && (strings.Contains(lower, "dbname=") || strings.Contains(lower, "user=")))
+	return utils.IsPostgresDSN(target)
 }
 
 // Open connects to a PostgreSQL database using the provided DSN/URL (DATABASE_URL).
@@ -47,9 +44,11 @@ func Open(target string) (*Store, error) {
 		Logger:                 logger.Default.LogMode(logger.Silent),
 		SkipDefaultTransaction: true,
 		PrepareStmt:            true,
+		NowFunc:                utils.NowShanghai,
 	}
 
-	gdb, err := gorm.Open(postgres.Open(target), gormCfg)
+	dsn := utils.EnsurePostgresTimezoneDSN(target)
+	gdb, err := gorm.Open(postgres.Open(dsn), gormCfg)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}

@@ -11,7 +11,7 @@ Pokemon LocalDex 是一个面向宝可梦玩家与对战研究者的资料库及
 
 1. **数据源权威可控**：基础资料全部来源于 [52Poké Wiki](https://wiki.52poke.com/)，Champions 排位使用率数据来源于 [pokechamdb.com](https://pokechamdb.com/)。
 2. **前后端完全解耦**：`backend/` 为独立 Go 1.25+ 模块（纯 API + 爬虫 + 迁移工具，零 Node.js 运行时依赖）；`frontend/` 为独立 Node.js 22+ npm workspace（Web SPA + 微信小程序 + 共享类型包）。
-3. **独立服务器自主部署**：支持 Docker Compose（`db` PostgreSQL 16 + `api` Go Gin + `web` Nginx + 可选 `caddy` 自动 HTTPS）与裸机单二进制 + systemd 部署；同时保留纯 Go SQLite 驱动供本地测试与离线回退。
+3. **独立服务器自主部署**：支持 Docker Compose（`db` PostgreSQL 16 + `api` Go Gin + `worker` 定时任务 + `web` Nginx + 可选 `caddy` 自动 HTTPS）与裸机单二进制 + systemd 部署。
 4. **多端共享统一后端**：Web SPA 与微信小程序均通过同一套 RESTful Go API 获取数据并执行伤害计算。
 
 ### 运行模式对比
@@ -30,9 +30,9 @@ Pokemon LocalDex 是一个面向宝可梦玩家与对战研究者的资料库及
 pokemon-localdex/
 ├── backend/                             Go 后端独立模块（go.mod / go.sum, Go 1.25+）
 │   ├── Dockerfile                       纯 Go 两阶段构建（产出 api / crawler / migrate）
-│   ├── schema/                          数据库 DDL 唯一真实来源（33 张表）
+│   ├── schema/                          数据库 DDL 唯一真实来源（34 张表）
 │   │   ├── schema.postgres.sql          PostgreSQL 16 Schema
-│   │   └── schema.sql                   SQLite Schema（单元测试与回退）
+│   │   └── migrations/                  PostgreSQL 增量迁移脚本
 │   ├── cmd/
 │   │   ├── api/main.go                  纯 Go HTTP API 入口（Cobra）
 │   │   ├── crawler/main.go              Go 爬虫 CLI 入口（Cobra + Colly, 12 个子命令）

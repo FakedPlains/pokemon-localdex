@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 // ── Champions Usage DTOs ──
@@ -62,18 +64,39 @@ type PokemonUsageTeammate struct {
 	IconURL   string `json:"iconUrl,omitempty"`
 }
 
+type PokemonUsageRankHistoryPoint struct {
+	Date string `json:"date"`
+	Rank int    `json:"rank"`
+}
+
+type PokemonUsageRankHistoryData struct {
+	CurrentRank    int                            `json:"currentRank"`
+	PreviousRank   *int                           `json:"previousRank,omitempty"`
+	RankChange     *int                           `json:"rankChange,omitempty"`
+	SeasonID       int                            `json:"seasonId"`
+	SeasonCode     string                         `json:"seasonCode"`
+	RegulationCode string                         `json:"regulationCode"`
+	Format         string                         `json:"format"`
+	UpdatedAt      string                         `json:"updatedAt,omitempty"`
+	History        []PokemonUsageRankHistoryPoint `json:"history"`
+}
+
 type PokemonUsageData struct {
-	Rank           int                    `json:"rank"`
-	SeasonID       int                    `json:"seasonId"`
-	SeasonCode     string                 `json:"seasonCode"`
-	RegulationCode string                 `json:"regulationCode"`
-	Format         string                 `json:"format"`
-	Abilities      []PokemonUsageAbility  `json:"abilities"`
-	Items          []PokemonUsageItem     `json:"items"`
-	Natures        []PokemonUsageNature   `json:"natures"`
-	Moves          []PokemonUsageMove     `json:"moves"`
-	Spreads        []PokemonUsageSpread   `json:"spreads"`
-	Teammates      []PokemonUsageTeammate `json:"teammates"`
+	Rank           int                            `json:"rank"`
+	PreviousRank   *int                           `json:"previousRank,omitempty"`
+	RankChange     *int                           `json:"rankChange,omitempty"`
+	RankHistory    []PokemonUsageRankHistoryPoint `json:"rankHistory,omitempty"`
+	UpdatedAt      string                         `json:"updatedAt,omitempty"`
+	SeasonID       int                            `json:"seasonId"`
+	SeasonCode     string                         `json:"seasonCode"`
+	RegulationCode string                         `json:"regulationCode"`
+	Format         string                         `json:"format"`
+	Abilities      []PokemonUsageAbility          `json:"abilities"`
+	Items          []PokemonUsageItem             `json:"items"`
+	Natures        []PokemonUsageNature           `json:"natures"`
+	Moves          []PokemonUsageMove             `json:"moves"`
+	Spreads        []PokemonUsageSpread           `json:"spreads"`
+	Teammates      []PokemonUsageTeammate         `json:"teammates"`
 }
 
 type natureDef struct {
@@ -366,8 +389,24 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 		})
 	}
 
+	// Daily rank history (latest 30 days)
+	dailyRows, err := s.store.ListChampionsUsageRankDailyByUsageID(ctx, usage.ID, 30)
+	if err != nil {
+		return nil, err
+	}
+	rankHistory, prevRank, rankChange := buildUsageRankHistory(dailyRows)
+
+	var updatedAt string
+	if !usage.FetchedAt.IsZero() {
+		updatedAt = usage.FetchedAt.In(utils.ShanghaiLocation).Format(time.RFC3339)
+	}
+
 	return &PokemonUsageData{
 		Rank:           usage.Rank,
+		PreviousRank:   prevRank,
+		RankChange:     rankChange,
+		RankHistory:    rankHistory,
+		UpdatedAt:      updatedAt,
 		SeasonID:       seasonID,
 		SeasonCode:     seasonCode,
 		RegulationCode: regCode,
@@ -379,4 +418,80 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 		Spreads:        spreads,
 		Teammates:      teammates,
 	}, nil
+}
+
+// GetPokemonUsageRankHistory returns chronological daily usage rank snapshots for one Pokemon/form.
+func (s *Service) GetPokemonUsageRankHistory(ctx context.Context, pokemonID, seasonID int, format string, formID *int, days int) (*PokemonUsageRankHistoryData, error) {
+	if days <= 0 {
+		days = 30
+	}
+	if days > 365 {
+		days = 365
+	}
+	usage, err := s.store.FindChampionsUsagePokemon(ctx, seasonID, format, pokemonID, formID)
+	if err != nil || usage == nil {
+		return nil, err
+	}
+
+	season, err := s.store.FindChampionsSeasonByID(ctx, seasonID)
+	if err != nil {
+		return nil, err
+	}
+	seasonCode := ""
+	regCode := ""
+	if season != nil {
+		seasonCode = season.SeasonCode
+		regCode = season.RegulationCode
+	}
+
+	dailyRows, err := s.store.ListChampionsUsageRankDailyByUsageID(ctx, usage.ID, days)
+	if err != nil {
+		return nil, err
+	}
+	history, prevRank, rankChange := buildUsageRankHistory(dailyRows)
+	if history == nil {
+		history = make([]PokemonUsageRankHistoryPoint, 0)
+	}
+
+	var updatedAt string
+	if !usage.FetchedAt.IsZero() {
+		updatedAt = usage.FetchedAt.In(utils.ShanghaiLocation).Format(time.RFC3339)
+	}
+
+	return &PokemonUsageRankHistoryData{
+		CurrentRank:    usage.Rank,
+		PreviousRank:   prevRank,
+		RankChange:     rankChange,
+		SeasonID:       seasonID,
+		SeasonCode:     seasonCode,
+		RegulationCode: regCode,
+		Format:         usage.Format,
+		UpdatedAt:      updatedAt,
+		History:        history,
+	}, nil
+}
+
+// buildUsageRankHistory converts DESC-ordered daily rows into ASC chronological history
+// and derives previousRank and rankChange (prevRank - latestRank; >0 means rose in rank).
+func buildUsageRankHistory(descRows []store.ChampionsUsageRankDailyModel) ([]PokemonUsageRankHistoryPoint, *int, *int) {
+	if len(descRows) == 0 {
+		return nil, nil, nil
+	}
+	history := make([]PokemonUsageRankHistoryPoint, len(descRows))
+	for i := range descRows {
+		r := descRows[len(descRows)-1-i]
+		history[i] = PokemonUsageRankHistoryPoint{
+			Date: utils.FormatShanghaiDate(r.SnapshotDate),
+			Rank: r.Rank,
+		}
+	}
+	var prevRank, rankChange *int
+	if len(history) >= 2 {
+		prev := history[len(history)-2].Rank
+		curr := history[len(history)-1].Rank
+		delta := prev - curr
+		prevRank = &prev
+		rankChange = &delta
+	}
+	return history, prevRank, rankChange
 }

@@ -1,7 +1,7 @@
 # Go 爬虫架构与采集规范
 
 > **实现位置**：`backend/cmd/crawler/main.go`（Cobra CLI 调度）与 `backend/internal/crawler/`（Colly + goquery 四层爬虫）。
-> **DDL 与写库原则**：`backend/schema/schema.postgres.sql` 与 `backend/schema/schema.sql` 是唯一 DDL 来源；爬虫运行期**仅执行增量 DML（`INSERT` / `UPDATE`）与只读表校验**，严禁执行建表、删表或清表。
+> **DDL 与写库原则**：`backend/schema/schema.postgres.sql` 是唯一 DDL 来源；爬虫运行期**仅执行增量 DML（`INSERT` / `UPDATE`）与只读表校验**，严禁执行建表、删表或清表。
 
 ---
 

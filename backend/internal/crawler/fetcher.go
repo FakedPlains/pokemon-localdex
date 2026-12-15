@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"github.com/gocolly/colly/v2"
 )
 
@@ -60,12 +61,12 @@ type PageFetcher struct {
 	Timeout         time.Duration
 	UserAgent       string
 
-	mu         sync.Mutex
-	collector  *colly.Collector
-	curBody    string
-	curTitle   string
-	curStatus  int
-	curErr     error
+	mu        sync.Mutex
+	collector *colly.Collector
+	curBody   string
+	curTitle  string
+	curStatus int
+	curErr    error
 }
 
 // NewPageFetcher creates a cache-first Colly-backed 52Poké Wiki fetcher.
@@ -169,7 +170,7 @@ func (f *PageFetcher) LoadOrFetch(cacheKey, rawURL string) (*RawPage, error) {
 	page := &RawPage{
 		URL:       rawURL,
 		Title:     title,
-		FetchedAt: time.Now().UTC().Format(time.RFC3339),
+		FetchedAt: utils.NowShanghai().Format(time.RFC3339),
 		HTML:      body,
 	}
 
@@ -395,7 +396,7 @@ func (f *PokechamdbFetcher) loadOrFetch(cacheKey, targetURL string) (*RawPage, e
 	page := &RawPage{
 		URL:       targetURL,
 		Title:     cacheKey,
-		FetchedAt: time.Now().UTC().Format(time.RFC3339),
+		FetchedAt: utils.NowShanghai().Format(time.RFC3339),
 		HTML:      body,
 	}
 	if encoded, err := json.Marshal(page); err == nil {

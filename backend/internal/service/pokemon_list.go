@@ -6,16 +6,18 @@ import (
 	"strconv"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 type pokemonListRow struct {
-	poke      pokemonBasicRow
-	formID    int
-	formType  string
-	formName  string
-	isDefault bool
-	usageRank *int
-	stats     *StatBlock
+	poke            pokemonBasicRow
+	formID          int
+	formType        string
+	formName        string
+	isDefault       bool
+	usageRank       *int
+	usageRankChange *int
+	stats           *StatBlock
 }
 
 // queryFilteredPokemon executes single-table store queries and performs cross-table filtering/sorting in Go.
@@ -173,14 +175,22 @@ func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters Pokemon
 		return nil, nil
 	}
 
-	var pids, fids []int
+	var pids, fids, usageIDs []int
 	for _, r := range usageRows {
+		if r.ID > 0 {
+			usageIDs = append(usageIDs, r.ID)
+		}
 		if r.PokemonID != nil {
 			pids = append(pids, *r.PokemonID)
 		}
 		if r.FormID != nil {
 			fids = append(fids, *r.FormID)
 		}
+	}
+
+	rankChangeMap, err := s.usageRankChangeMap(ctx, usageIDs)
+	if err != nil {
+		return nil, err
 	}
 
 	pokeMap, err := s.pokemonMapByID(ctx, pids)
@@ -232,13 +242,19 @@ func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters Pokemon
 			}
 		}
 		rank := r.Rank
+		var rankChange *int
+		if delta, ok := rankChangeMap[r.ID]; ok {
+			d := delta
+			rankChange = &d
+		}
 		matched = append(matched, pokemonListRow{
-			poke:      p,
-			formID:    f.ID,
-			formType:  f.FormType,
-			formName:  f.NameZh,
-			isDefault: f.IsDefault,
-			usageRank: &rank,
+			poke:            p,
+			formID:          f.ID,
+			formType:        f.FormType,
+			formName:        f.NameZh,
+			isDefault:       f.IsDefault,
+			usageRank:       &rank,
+			usageRankChange: rankChange,
 		})
 	}
 
@@ -249,6 +265,45 @@ func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters Pokemon
 		return matched[i].poke.DexNumber < matched[j].poke.DexNumber
 	})
 	return matched, nil
+}
+
+// usageRankChangeMap computes daily rank delta (prevDateRank - latestDateRank; >0 means moved up)
+// across the two most recent snapshot dates for the given usage_pokemon IDs.
+func (s *Service) usageRankChangeMap(ctx context.Context, usageIDs []int) (map[int]int, error) {
+	if len(usageIDs) == 0 {
+		return nil, nil
+	}
+	dates, err := s.store.FindLatestUsageRankDates(ctx, usageIDs, 2)
+	if err != nil || len(dates) < 2 {
+		return nil, err
+	}
+	latestKey := utils.FormatShanghaiDate(dates[0])
+	prevKey := utils.FormatShanghaiDate(dates[1])
+
+	rows, err := s.store.ListChampionsUsageRankDailyByUsageIDsAndDates(ctx, usageIDs, dates[:2])
+	if err != nil {
+		return nil, err
+	}
+
+	latestRank := make(map[int]int, len(usageIDs))
+	prevRank := make(map[int]int, len(usageIDs))
+	for _, r := range rows {
+		dk := utils.FormatShanghaiDate(r.SnapshotDate)
+		switch dk {
+		case latestKey:
+			latestRank[r.UsagePokemonID] = r.Rank
+		case prevKey:
+			prevRank[r.UsagePokemonID] = r.Rank
+		}
+	}
+
+	out := make(map[int]int, len(latestRank))
+	for uid, cur := range latestRank {
+		if prev, ok := prevRank[uid]; ok {
+			out[uid] = prev - cur
+		}
+	}
+	return out, nil
 }
 
 // ListPokemon serves GET /pokemon?view=card|table (and legacy /pokemon/cards, /pokemon/table).
@@ -340,6 +395,10 @@ func (s *Service) assemblePokemonListItems(ctx context.Context, rows []pokemonLi
 			rank := *r.usageRank
 			fid := r.formID
 			item.UsageRank = &rank
+			if r.usageRankChange != nil {
+				delta := *r.usageRankChange
+				item.UsageRankChange = &delta
+			}
 			item.FormID = &fid
 			if !r.isDefault {
 				item.FormType = r.formType

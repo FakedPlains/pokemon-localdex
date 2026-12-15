@@ -4,15 +4,13 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 // IsPostgresTarget reports whether target is a PostgreSQL DSN/URL.
 func IsPostgresTarget(target string) bool {
-	t := strings.TrimSpace(target)
-	lower := strings.ToLower(t)
-	return strings.HasPrefix(lower, "postgres://") ||
-		strings.HasPrefix(lower, "postgresql://") ||
-		(strings.Contains(lower, "host=") && (strings.Contains(lower, "dbname=") || strings.Contains(lower, "user=")))
+	return utils.IsPostgresDSN(target)
 }
 
 // OpenDB opens a PostgreSQL database (via DSN/URL) for crawler read/write (DML-only) operations.
@@ -25,7 +23,7 @@ func OpenDB(target string) (*sql.DB, error) {
 		return nil, fmt.Errorf("unsupported database target %q: only PostgreSQL DSN/URL is supported", target)
 	}
 
-	db, err := sql.Open(pgRebindDriverName, target)
+	db, err := sql.Open(pgRebindDriverName, utils.EnsurePostgresTimezoneDSN(target))
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}

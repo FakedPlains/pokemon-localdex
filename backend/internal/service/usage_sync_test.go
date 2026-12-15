@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 func strPtr(s string) *string { return &s }
@@ -133,15 +135,16 @@ func TestUsageResolverRules(t *testing.T) {
 // ── In-Memory Mock Repo & Source for UsageSyncService Tests ──
 
 type mockUsageRepo struct {
-	season   *store.ChampionsSeasonModel
-	pokes    []store.PokemonModel
-	forms    []store.PokemonFormModel
-	moves    []store.MoveModel
-	items    []store.ItemModel
+	season    *store.ChampionsSeasonModel
+	pokes     []store.PokemonModel
+	forms     []store.PokemonFormModel
+	moves     []store.MoveModel
+	items     []store.ItemModel
 	abilities []store.AbilityModel
 
 	nextID         int
 	usagePokemon   []store.ChampionsUsagePokemonModel
+	usageRankDaily []store.ChampionsUsageRankDailyModel
 	usageMoves     []store.ChampionsUsageMoveModel
 	usageItems     []store.ChampionsUsageItemModel
 	usageAbilities []store.ChampionsUsageAbilityModel
@@ -178,11 +181,47 @@ func (m *mockUsageRepo) ListAllAbilitiesForResolve(_ context.Context) ([]store.A
 	return m.abilities, nil
 }
 func (m *mockUsageRepo) UpsertChampionsUsagePokemon(_ context.Context, row *store.ChampionsUsagePokemonModel) (int, error) {
+	for i := range m.usagePokemon {
+		existing := &m.usagePokemon[i]
+		if existing.SeasonID == row.SeasonID &&
+			existing.Format == row.Format &&
+			existing.EventID == row.EventID &&
+			existing.PokemonSlug == row.PokemonSlug {
+			existing.Rank = row.Rank
+			existing.FetchedAt = row.FetchedAt
+			if row.PokemonID != nil {
+				existing.PokemonID = row.PokemonID
+			}
+			if row.FormID != nil {
+				existing.FormID = row.FormID
+			}
+			return existing.ID, nil
+		}
+	}
 	m.nextID++
 	cp := *row
 	cp.ID = m.nextID
 	m.usagePokemon = append(m.usagePokemon, cp)
 	return cp.ID, nil
+}
+func (m *mockUsageRepo) UpsertChampionsUsageRankDaily(_ context.Context, rows []store.ChampionsUsageRankDailyModel) (int, error) {
+	for _, r := range rows {
+		dateKey := utils.FormatShanghaiDate(r.SnapshotDate)
+		updated := false
+		for i := range m.usageRankDaily {
+			if m.usageRankDaily[i].UsagePokemonID == r.UsagePokemonID &&
+				utils.FormatShanghaiDate(m.usageRankDaily[i].SnapshotDate) == dateKey {
+				m.usageRankDaily[i].Rank = r.Rank
+				m.usageRankDaily[i].FetchedAt = r.FetchedAt
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			m.usageRankDaily = append(m.usageRankDaily, r)
+		}
+	}
+	return len(rows), nil
 }
 func (m *mockUsageRepo) UpsertAndPruneUsageMoves(_ context.Context, parentID int, rows []store.ChampionsUsageMoveModel) (int, error) {
 	for _, r := range rows {
@@ -418,6 +457,85 @@ func TestUsageSyncServiceSyncAndDegrade(t *testing.T) {
 	if len(repo.usageNatures) != 2 || repo.usageNatures[0].NatureID != 3 {
 		t.Fatalf("expected Adamant nature_id=3, got: %+v", repo.usageNatures)
 	}
+	// Daily rank snapshots: 2 formats x 2 entries = 4 rows, normalized to Asia/Shanghai
+	if len(repo.usageRankDaily) != 4 {
+		t.Fatalf("expected 4 daily rank rows, got %d: %+v", len(repo.usageRankDaily), repo.usageRankDaily)
+	}
+	for _, dr := range repo.usageRankDaily {
+		// Fetched at 2026-12-10 12:00+08:00 -> data belongs to T-1 (2026-12-09)
+		if got := utils.FormatShanghaiDate(dr.SnapshotDate); got != "2026-12-09" {
+			t.Errorf("expected Shanghai T-1 snapshot_date 2026-12-09, got %s", got)
+		}
+		if _, offset := dr.FetchedAt.Zone(); offset != 8*3600 {
+			t.Errorf("expected Asia/Shanghai (+08:00) fetched_at, got offset=%d (%v)", offset, dr.FetchedAt)
+		}
+	}
+}
+
+func TestUsageSyncServiceDailyRankIdempotentAndMultiDay(t *testing.T) {
+	repo := &mockUsageRepo{
+		season: &store.ChampionsSeasonModel{ID: 7, SeasonCode: "M-7"},
+		pokes:  []store.PokemonModel{{ID: 25, NameZh: "皮卡丘"}},
+		forms:  []store.PokemonFormModel{{ID: 250, PokemonID: 25, FormType: "default", NameZh: "皮卡丘", NameEn: strPtr("Pikachu"), IsDefault: 1}},
+	}
+
+	var curRank int
+	var curFetchedAt string
+	src := &mockUsageSource{
+		listFn: func(_ context.Context, _, _, _ string) (*UsageListSnapshot, error) {
+			return &UsageListSnapshot{
+				FetchedAt: curFetchedAt,
+				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: curRank, NameZh: "皮卡丘"}},
+			}, nil
+		},
+		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+			return &UsagePokemonDetail{Slug: slug}, nil
+		},
+	}
+
+	svc := NewUsageSyncWithRepo(repo, src)
+	svc.logf = func(string, ...any) {}
+
+	// Day 1 run at UTC 2026-12-13T20:00:00Z -> Asia/Shanghai 2026-12-14 04:00+08:00 -> snapshot_date T-1 = 2026-12-13
+	curRank = 10
+	curFetchedAt = "2026-12-13T20:00:00Z"
+	if _, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-7", Formats: "double"}); err != nil {
+		t.Fatalf("day 1 sync: %v", err)
+	}
+	// Same-day re-run at 2026-12-14 10:30+08:00 overwrites 2026-12-13 rank idempotently
+	curRank = 9
+	curFetchedAt = "2026-12-14T10:30:00+08:00"
+	if _, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-7", Formats: "double"}); err != nil {
+		t.Fatalf("day 1 rerun: %v", err)
+	}
+	if len(repo.usageRankDaily) != 1 || repo.usageRankDaily[0].Rank != 9 {
+		t.Fatalf("expected 1 idempotent row with rank=9, got %+v", repo.usageRankDaily)
+	}
+
+	// Day 2 run at 2026-12-15 04:00+08:00 -> snapshot_date T-1 = 2026-12-14
+	curRank = 6
+	curFetchedAt = "2026-12-15T04:00:00+08:00"
+	if _, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-7", Formats: "double"}); err != nil {
+		t.Fatalf("day 2 sync: %v", err)
+	}
+	if len(repo.usageRankDaily) != 2 {
+		t.Fatalf("expected 2 daily rows across 2 Shanghai dates, got %+v", repo.usageRankDaily)
+	}
+
+	// Verify buildUsageRankHistory computes positive delta (+3) when moving #9 -> #6
+	descRows := []store.ChampionsUsageRankDailyModel{repo.usageRankDaily[1], repo.usageRankDaily[0]}
+	hist, prev, delta := buildUsageRankHistory(descRows)
+	if len(hist) != 2 || hist[0].Date != "2026-12-13" || hist[1].Date != "2026-12-14" {
+		t.Fatalf("unexpected history ordering: %+v", hist)
+	}
+	if prev == nil || *prev != 9 || delta == nil || *delta != 3 {
+		t.Fatalf("expected prev=9 delta=+3, got prev=%v delta=%v", prev, delta)
+	}
+	// Check zero-input returns nil gracefully
+	if h0, p0, d0 := buildUsageRankHistory(nil); h0 != nil || p0 != nil || d0 != nil {
+		t.Fatalf("expected nil for empty input, got (%v, %v, %v)", h0, p0, d0)
+	}
+	_ = time.Second
 }
 
 func TestUsageSyncServiceDryRunAndCancel(t *testing.T) {

@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"time"
 
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -12,18 +15,27 @@ import (
 // ── GORM Table Models: Champions Ranked Usage ──
 
 type ChampionsUsagePokemonModel struct {
-	ID          int    `gorm:"column:id;primaryKey"`
-	SeasonID    int    `gorm:"column:season_id"`
-	Format      string `gorm:"column:format"`
-	EventID     string `gorm:"column:event_id"`
-	PokemonID   *int   `gorm:"column:pokemon_id"`
-	FormID      *int   `gorm:"column:form_id"`
-	PokemonSlug string `gorm:"column:pokemon_slug"`
-	Rank        int    `gorm:"column:rank"`
-	FetchedAt   string `gorm:"column:fetched_at"`
+	ID          int       `gorm:"column:id;primaryKey"`
+	SeasonID    int       `gorm:"column:season_id"`
+	Format      string    `gorm:"column:format"`
+	EventID     string    `gorm:"column:event_id"`
+	PokemonID   *int      `gorm:"column:pokemon_id"`
+	FormID      *int      `gorm:"column:form_id"`
+	PokemonSlug string    `gorm:"column:pokemon_slug"`
+	Rank        int       `gorm:"column:rank"`
+	FetchedAt   time.Time `gorm:"column:fetched_at;type:timestamptz"`
 }
 
 func (ChampionsUsagePokemonModel) TableName() string { return "champions_usage_pokemon" }
+
+type ChampionsUsageRankDailyModel struct {
+	UsagePokemonID int       `gorm:"column:usage_pokemon_id;primaryKey"`
+	SnapshotDate   time.Time `gorm:"column:snapshot_date;type:date;primaryKey"`
+	Rank           int       `gorm:"column:rank"`
+	FetchedAt      time.Time `gorm:"column:fetched_at;type:timestamptz"`
+}
+
+func (ChampionsUsageRankDailyModel) TableName() string { return "champions_usage_rank_daily" }
 
 type ChampionsUsageAbilityModel struct {
 	ID             int     `gorm:"column:id;primaryKey"`
@@ -99,7 +111,7 @@ func (ChampionsUsagePartnerModel) TableName() string { return "champions_usage_p
 func (s *Store) ListChampionsUsagePokemon(ctx context.Context, seasonID int, format string) ([]ChampionsUsagePokemonModel, error) {
 	var rows []ChampionsUsagePokemonModel
 	err := s.gdb.WithContext(ctx).
-		Select("pokemon_id", "form_id", "rank").
+		Select("id", "pokemon_id", "form_id", "rank").
 		Where("season_id = ? AND format = ? AND event_id = ?", seasonID, format, "").
 		Order("rank ASC").
 		Find(&rows).Error
@@ -160,9 +172,85 @@ func (s *Store) ListChampionsUsagePartners(ctx context.Context, usagePokemonID i
 	return rows, err
 }
 
+func (s *Store) ListChampionsUsageRankDailyByUsageID(ctx context.Context, usagePokemonID int, limitDays int) ([]ChampionsUsageRankDailyModel, error) {
+	var rows []ChampionsUsageRankDailyModel
+	tx := s.gdb.WithContext(ctx).
+		Where("usage_pokemon_id = ?", usagePokemonID).
+		Order("snapshot_date DESC")
+	if limitDays > 0 {
+		tx = tx.Limit(limitDays)
+	}
+	err := tx.Find(&rows).Error
+	return rows, err
+}
+
+func (s *Store) FindLatestUsageRankDates(ctx context.Context, usagePokemonIDs []int, limit int) ([]time.Time, error) {
+	ids := uniqueInts(usagePokemonIDs)
+	if len(ids) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	seen := make(map[string]time.Time)
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		var dates []time.Time
+		err := s.gdb.WithContext(ctx).
+			Model(&ChampionsUsageRankDailyModel{}).
+			Distinct("snapshot_date").
+			Where("usage_pokemon_id IN ?", chunk).
+			Order("snapshot_date DESC").
+			Limit(limit).
+			Pluck("snapshot_date", &dates).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range dates {
+			norm := utils.ShanghaiDate(d)
+			seen[utils.FormatShanghaiDate(norm)] = norm
+		}
+	}
+	out := make([]time.Time, 0, len(seen))
+	for _, d := range seen {
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].After(out[j])
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *Store) ListChampionsUsageRankDailyByUsageIDsAndDates(ctx context.Context, usagePokemonIDs []int, dates []time.Time) ([]ChampionsUsageRankDailyModel, error) {
+	ids := uniqueInts(usagePokemonIDs)
+	if len(ids) == 0 || len(dates) == 0 {
+		return nil, nil
+	}
+	normDates := make([]time.Time, 0, len(dates))
+	for _, d := range dates {
+		normDates = append(normDates, utils.ShanghaiDate(d))
+	}
+	var out []ChampionsUsageRankDailyModel
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		var part []ChampionsUsageRankDailyModel
+		err := s.gdb.WithContext(ctx).
+			Where("usage_pokemon_id IN ? AND snapshot_date IN ?", chunk, normDates).
+			Find(&part).Error
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, part...)
+	}
+	return out, nil
+}
+
 // ── Single-Table Writes & Sync/Relink Operations ──
 
 func (s *Store) UpsertChampionsUsagePokemon(ctx context.Context, row *ChampionsUsagePokemonModel) (int, error) {
+	if row.FetchedAt.IsZero() {
+		row.FetchedAt = utils.NowShanghai()
+	} else {
+		row.FetchedAt = row.FetchedAt.In(utils.ShanghaiLocation)
+	}
 	err := s.gdb.WithContext(ctx).
 		Clauses(
 			clause.OnConflict{
@@ -186,6 +274,53 @@ func (s *Store) UpsertChampionsUsagePokemon(ctx context.Context, row *ChampionsU
 		return 0, err
 	}
 	return row.ID, nil
+}
+
+func (s *Store) UpsertChampionsUsageRankDaily(ctx context.Context, rows []ChampionsUsageRankDailyModel) (int, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	normalized := make([]ChampionsUsageRankDailyModel, len(rows))
+	for i, r := range rows {
+		fetched := r.FetchedAt
+		if fetched.IsZero() {
+			fetched = utils.NowShanghai()
+		} else {
+			fetched = fetched.In(utils.ShanghaiLocation)
+		}
+		snap := r.SnapshotDate
+		if snap.IsZero() {
+			snap = utils.ShanghaiPrevDate(fetched)
+		} else {
+			snap = utils.ShanghaiDate(snap)
+		}
+		normalized[i] = ChampionsUsageRankDailyModel{
+			UsagePokemonID: r.UsagePokemonID,
+			SnapshotDate:   snap,
+			Rank:           r.Rank,
+			FetchedAt:      fetched,
+		}
+	}
+	for start := 0; start < len(normalized); start += inChunkSize {
+		end := start + inChunkSize
+		if end > len(normalized) {
+			end = len(normalized)
+		}
+		batch := normalized[start:end]
+		err := s.gdb.WithContext(ctx).
+			Clauses(clause.OnConflict{
+				Columns: []clause.Column{
+					{Name: "usage_pokemon_id"},
+					{Name: "snapshot_date"},
+				},
+				DoUpdates: clause.AssignmentColumns([]string{"rank", "fetched_at"}),
+			}).
+			Create(&batch).Error
+		if err != nil {
+			return 0, err
+		}
+	}
+	return len(normalized), nil
 }
 
 func (s *Store) UpsertAndPruneUsageMoves(ctx context.Context, parentID int, rows []ChampionsUsageMoveModel) (int, error) {

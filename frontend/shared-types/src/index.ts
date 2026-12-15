@@ -134,6 +134,8 @@ export type PokemonCardSummary = {
   image?: ImageAsset;
   /** 赛季使用率排名（仅在按赛季筛选时返回） */
   usageRank?: number;
+  /** 较上一快照日排名变化（正数表示上升，负数表示下降） */
+  usageRankChange?: number;
   /** 形态 ID（仅在按使用率排序时返回，用于区分同物种不同形态） */
   formId?: number;
   /** 形态类型标识（如 "wash"、"paldea-aqua"），仅非默认形态时有值 */
@@ -517,9 +519,26 @@ export type PokemonUsageNature = { natureId: number; nameZh: string; rank: numbe
 export type PokemonUsageMove = { id: number | null; nameZh: string; type?: string; category?: string; rank: number; usage: number };
 export type PokemonUsageSpread = { rank: number; usage: number; hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
 export type PokemonUsageTeammate = { pokemonId: number | null; formId: number | null; nameZh: string; rank: number; iconUrl?: string };
+export type PokemonUsageRankHistoryPoint = { date: string; rank: number };
+
+export type PokemonUsageRankHistoryData = {
+  currentRank: number;
+  previousRank?: number;
+  rankChange?: number;
+  seasonId: number;
+  seasonCode: string;
+  regulationCode: string;
+  format: string;
+  updatedAt?: string;
+  history: PokemonUsageRankHistoryPoint[];
+};
 
 export type PokemonUsageData = {
   rank: number;
+  previousRank?: number;
+  rankChange?: number;
+  rankHistory?: PokemonUsageRankHistoryPoint[];
+  updatedAt?: string;
   seasonId: number;
   seasonCode: string;
   regulationCode: string;

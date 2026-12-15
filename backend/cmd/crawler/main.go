@@ -15,6 +15,7 @@ import (
 	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/pokechamdb"
 	"github.com/fakedplains/pokemon-localdex/internal/service"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -90,6 +91,8 @@ func envOr(key, fallback string) string {
 }
 
 func main() {
+	utils.InitShanghaiLocal()
+
 	if err := newRootCmd().Execute(); err != nil {
 		os.Exit(1)
 	}
