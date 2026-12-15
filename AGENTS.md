@@ -81,8 +81,7 @@
 
 ### 6. 文件与密钥安全红线
 - 严禁提交私密环境变量：`frontend/web/.env.local`、`frontend/miniprogram/.env`、`deploy/*/.env` 及含密钥的未跟踪 `.env` 文件。
-- 非明确要求，不得手改生成物与缓存：`frontend/dist/`、`frontend/miniprogram/dist/`、`frontend/node_modules/`、`backend/bin/`、`data/raw/`、SQLite WAL/SHM。
-- `data/sqlite/localdex.sqlite` 由 Git LFS 管理（首次 clone 后先 `git lfs pull`），非数据任务不得改写。
+- 非明确要求，不得手改生成物与缓存：`frontend/dist/`、`frontend/miniprogram/dist/`、`frontend/node_modules/`、`backend/bin/`、`backend/data/raw/`、`data/cache/`。
 
 ---
 

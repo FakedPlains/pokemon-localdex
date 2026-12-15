@@ -62,10 +62,6 @@ pokemon-localdex/
 │
 ├── deploy/                              生产部署脚本与配置（deploy.sh / Caddyfile / nginx.conf / systemd）
 ├── scripts/                             辅助工具脚本（build-smogon-bundle.mjs / fill-form-names.mjs / 历史 seed SQL）
-├── data/
-│   ├── sqlite/localdex.sqlite           本地基础数据库快照 [Git LFS]
-│   ├── raw/                             爬虫原始页面缓存 [gitignored]
-│   └── cache/images/                    图片代理磁盘缓存 [gitignored]
 ├── docs/                                结构化项目文档（见 docs/README.md）
 ├── Makefile                             根目录开发/构建/测试/迁移/Docker 快捷入口
 ├── docker-compose.yml                   独立服务器编排（db + api + web + 可选 caddy profile）
@@ -143,9 +139,9 @@ pokemon-localdex/
        │  Colly / curl (缓存优先 → data/raw/)
        ▼
 Go Crawler (localdex-crawler, DML-only Upsert)
-       │  pgx-rebind / SQLite
+       │  pgx-rebind
        ▼
-PostgreSQL 16 (主库)  ◄── localdex-migrate ──  data/sqlite/localdex.sqlite (LFS 初始快照/测试)
+PostgreSQL 16 (唯一主库，配合 db-backup / db-restore 备份回滚)
        │  GORM 单表分批查询
        ▼
 Go API Server (Gin, :3030, 内嵌 goja 伤害引擎 + 图片代理)
@@ -173,7 +169,7 @@ Edge Reverse Proxy: Caddy (docker-compose --profile proxy) 或 宿主机 Nginx (
 | | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*` |
 | | `IMAGE_CACHE_DIR` | 图片代理磁盘缓存目录，默认 `data/cache/images` |
 | **Go Crawler (`backend/cmd/crawler`)** | `DATABASE_URL` | 目标 PostgreSQL 数据库连接串（必填） |
-| | `RAW_DIR` | 原始页面缓存目录，默认 `data/raw` |
+| | `RAW_DIR` | 原始页面缓存目录，默认 `../../backend/data/raw` |
 | **Web 构建 & 容器 (`frontend/`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（留空走同源 `/api`） |
 | | `API_UPSTREAM` | 前端 Nginx 反代 `/api/*` 的上游地址（默认 `api:3030`） |
 | **小程序 (`frontend/miniprogram`)** | `API_BASE_URL` | 编译时注入的后端 API 基址 |

@@ -94,7 +94,7 @@ localdex-api (Gin :3030)
 - **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/scheduler`)**：通用多任务 Cron 调度器（`robfig/cron/v3`，按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，默认注册每日最新赛季使用率同步任务（`usage-sync`），并作为后续各类非爬虫定时任务（日报、快照归档等）的统一宿主。
 - **一次性 Go 爬虫 CLI (`backend/cmd/crawler`)**：基于 **Cobra + Colly + goquery**，遵守缓存优先、简体优先（`variant=zh-hans` + OpenCC 兜底）与 DML-only 增量 upsert 规范，按需运行全量或单实体采集。
 - **防盗链图片代理 (`GET /api/image-proxy`)**：解决 52Poké 图片外链限制并提供本地磁盘缓存。
-- **高速数据迁移 (`backend/cmd/migrate`)**：通过 `pgx.CopyFrom` 将历史 SQLite 备份（`data/sqlite/localdex.sqlite`，Git LFS 管理）一次性批量导入 PostgreSQL 16 并校验全表行数。
+- **高速数据迁移 (`backend/cmd/migrate`)**：按需支持通过 `pgx.CopyFrom` 将外部 SQLite 备份一次性批量导入 PostgreSQL 16 并校验全表行数。
 
 ---
 
@@ -137,7 +137,6 @@ pokemon-localdex/
 │   └── worker-ops.sh                 Worker 定时任务状态查询与手动触发脚本（VPS 直跑与 CI 复用）
 │
 ├── scripts/                          辅助工具（ensure-db-tunnel.sh / build-smogon-bundle.mjs / fill-form-names.mjs）
-├── data/                             本地 SQLite 快照 [Git LFS] 与本地缓存（gitignored）
 ├── docs/                             结构化项目文档（architecture / rules / backlog / archive）
 ├── Makefile                          本地开发、构建、测试、隧道与 GHCR 推送快捷入口
 ├── docker-compose.yml                本地全套多服务 Docker 联调编排
@@ -153,7 +152,6 @@ pokemon-localdex/
 - **Go >= 1.25**（后端 API、伤害计算引擎与爬虫）
 - **Node.js >= 22**（Web SPA、小程序构建与辅助脚本）
 - **Docker & Docker Compose**（本地 PostgreSQL 或容器化部署）
-- **Git LFS**（仅当需要拉取 `data/sqlite/localdex.sqlite` 执行存量迁移时，先运行 `git lfs pull`）
 
 ### 2. 安装依赖
 
@@ -184,8 +182,8 @@ make db-tunnel-stop    # 停止隧道
 ```bash
 make db-up             # 启动本地 postgres:16-alpine (127.0.0.1:5432)
 
-# 如需导入存量 SQLite 数据（先 git lfs pull 获取 data/sqlite/localdex.sqlite）
-DATABASE_URL="postgres://localdex:localdex@127.0.0.1:5432/localdex?sslmode=disable" make migrate-pg
+# 如需从外部 SQLite 备份导入数据，可通过 SQLITE_FROM 指定文件路径
+DATABASE_URL="postgres://localdex:localdex@127.0.0.1:5432/localdex?sslmode=disable" SQLITE_FROM=/path/to/localdex.sqlite make migrate-pg
 ```
 
 ### 4. 启动开发服务

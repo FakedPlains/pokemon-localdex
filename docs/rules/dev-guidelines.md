@@ -124,7 +124,7 @@
 
 - 详细采集规范见 [`../architecture/crawler.md`](../architecture/crawler.md)。
 - 核心底线：仅限 52Poké Wiki 与 pokechamdb.com；缓存优先、保留限速与自定义 UA；简体 `variant=zh-hans` + OpenCC 兜底；NFKC 标准化；增量 upsert 且保护非空 `name_en`；严禁 DDL 或清表；开发先用 `--dry-run` / `--limit` / `--pokemon` 小范围验证。
-- 严禁提交任何私密 `.env` 文件（`frontend/web/.env.local`、`frontend/miniprogram/.env`、`deploy/*/.env` 等）及生成物/缓存目录（`frontend/dist/`、`backend/bin/`、`data/raw/`、`data/cache/`、SQLite WAL/SHM）。
+- 严禁提交任何私密 `.env` 文件（`frontend/web/.env.local`、`frontend/miniprogram/.env`、`deploy/*/.env` 等）及生成物/缓存目录（`frontend/dist/`、`backend/bin/`、`../../backend/data/raw/`、`data/cache/`）。
 
 ---
 
@@ -135,5 +135,5 @@
 - [ ] **Go 后端 / Store / Battle / Crawler**：`make test-go`（或按子包 `cd backend && go test -v ./internal/<pkg>/...`）全部通过
 - [ ] **Web 前端**：`make build-web && make test-web` 无报错；涉及视觉或交互改动已在浏览器实测核验
 - [ ] **微信小程序**：`cd frontend && npm run build:weapp` 无报错（涉及 Taro/页面结构改动在微信开发者工具核验）
-- [ ] **爬虫解析改动**：先小范围 `--dry-run` 验证输出，再按需小范围写库，确认未意外改动 `data/sqlite/localdex.sqlite`（非数据任务）
+- [ ] **爬虫解析改动**：先小范围 `--dry-run` 验证输出，再按需小范围写库，确认目标 `DATABASE_URL` 为测试库而非生产库
 - [ ] **安全与文档**：未提交私密 `.env` 或临时产物；若架构/API/Schema/待办状态有变，已同步更新对应文档与 [`../backlog/INDEX.md`](../backlog/INDEX.md)

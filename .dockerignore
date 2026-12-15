@@ -8,9 +8,8 @@ dist
 frontend/dist
 frontend/miniprogram/dist
 backend/bin
-data/raw
-data/sqlite/*.sqlite-wal
-data/sqlite/*.sqlite-shm
+backend/data/raw
+data/cache
 *.log
 .env
 .env.local

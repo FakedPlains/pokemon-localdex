@@ -106,7 +106,7 @@ Pikalytics 数据大约每月更新一次（标注 `Data Date: YYYY-MM`）。采
 
 - 定期采集：每周执行一次，检查数据是否有更新
 - 赛制切换时手动触发全量采集
-- 缓存中间 Markdown 结果到 `data/raw/meta/`（不提交到 Git）
+- 缓存中间 Markdown 结果到 `../../backend/data/raw/meta/`（不提交到 Git）
 
 ---
 
@@ -266,7 +266,7 @@ npm run crawl:meta -- --dry-run
 
 - 使用 `fetcher.py` 的缓存优先流程
 - 请求间隔：每次请求间隔 2 秒（尊重 Pikalytics 服务）
-- 缓存路径：`data/raw/meta/{format_code}/{pokemon_name}.md`
+- 缓存路径：`../../backend/data/raw/meta/{format_code}/{pokemon_name}.md`
 - User-Agent：保持项目统一的自定义 UA
 
 ### 4.6 英文名映射

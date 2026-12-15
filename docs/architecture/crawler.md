@@ -11,8 +11,8 @@
 
 | 数据源 | 采集内容 | Fetcher 实现 | 默认间隔与缓存 |
 | --- | --- | --- | --- |
-| **[52Poké Wiki](https://wiki.52poke.com/)**（主数据源） | 宝可梦图鉴、形态、种族值、特性、图片、进化链、招式、道具、招式学习表、场地效果、Champions 赛制/赛季/可用池 | `PageFetcher`（Colly + curl 降级） | ≥ 1s，`data/raw/{cache_key}.json` |
-| **[pokechamdb.com](https://pokechamdb.com/)**（使用率源） | Champions 排位对战排名及招式/道具/特性/性格/队友/EV 分布（Next.js RSC payload） | `PokechamdbFetcher`（优先 curl 支持 brotli） | 默认 4s，`data/raw/pokechamdb/{cache_key}.json` |
+| **[52Poké Wiki](https://wiki.52poke.com/)**（主数据源） | 宝可梦图鉴、形态、种族值、特性、图片、进化链、招式、道具、招式学习表、场地效果、Champions 赛制/赛季/可用池 | `PageFetcher`（Colly + curl 降级） | ≥ 1s，`../../backend/data/raw/{cache_key}.json` |
+| **[pokechamdb.com](https://pokechamdb.com/)**（使用率源） | Champions 排位对战排名及招式/道具/特性/性格/队友/EV 分布（Next.js RSC payload） | `PokechamdbFetcher`（优先 curl 支持 brotli） | 默认 4s，`../../backend/data/raw/pokechamdb/{cache_key}.json` |
 
 **数据库写入**：通过 `backend/internal/crawler/pg_driver.go`（`pgx-rebind` 驱动自动适配占位符），爬虫统一写入 PostgreSQL 16（`DATABASE_URL` / `--database-url`）。
 
@@ -56,7 +56,7 @@ backend/
 | 参数 | 环境变量 | 说明 |
 | --- | --- | --- |
 | `--database-url URL` | `DATABASE_URL` | PostgreSQL 连接串（必填） |
-| `--raw-dir PATH` | `RAW_DIR` | 页面缓存目录（默认 `data/raw`） |
+| `--raw-dir PATH` | `RAW_DIR` | 页面缓存目录（默认 `../../backend/data/raw`） |
 | `--refresh-raw` | — | 忽略本地缓存强制重新抓取 |
 | `--dry-run` | — | 仅解析并输出摘要，不写数据库 |
 
@@ -85,10 +85,10 @@ cd backend
 # 查看帮助
 go run ./cmd/crawler --help
 
-# 小范围干跑（不写库）
-go run ./cmd/crawler --db-path ../data/sqlite/localdex.sqlite --dry-run pokemon --pokemon 皮卡丘
-go run ./cmd/crawler --db-path ../data/sqlite/localdex.sqlite --dry-run learnsets --pokemon 喷火龙 --generations 9
-go run ./cmd/crawler --db-path ../data/sqlite/localdex.sqlite --dry-run usage --season M-2 --format double --limit 5
+# 小范围干跑（不写库，需通过 DATABASE_URL 连接 PostgreSQL）
+go run ./cmd/crawler --dry-run pokemon --pokemon 皮卡丘
+go run ./cmd/crawler --dry-run learnsets --pokemon 喷火龙 --generations 9
+go run ./cmd/crawler --dry-run usage --season M-2 --format double --limit 5
 
 # 生产容器内定时采集使用率直写 PostgreSQL
 docker compose exec api localdex-crawler usage --season M-2 --format double
