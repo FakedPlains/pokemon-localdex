@@ -69,7 +69,7 @@ pokemon-localdex/
 ├── docs/                                结构化项目文档（见 docs/README.md）
 ├── Makefile                             根目录开发/构建/测试/迁移/Docker 快捷入口
 ├── docker-compose.yml                   独立服务器编排（db + api + web + 可选 caddy profile）
-└── .github/workflows/                   按 Tag 前缀拆分 CI/CD（api-v* / worker-v* / backend-v* / frontend-v* / v* + rollback）
+└── .github/workflows/                   按 Tag 前缀拆分 CI/CD（api/worker/backend/frontend/release + rollback + db-backup/restore）
 ```
 
 ---
@@ -177,6 +177,6 @@ Edge Reverse Proxy: Caddy (docker-compose --profile proxy) 或 宿主机 Nginx (
 | **Web 构建 & 容器 (`frontend/`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（留空走同源 `/api`） |
 | | `API_UPSTREAM` | 前端 Nginx 反代 `/api/*` 的上游地址（默认 `api:3030`） |
 | **小程序 (`frontend/miniprogram`)** | `API_BASE_URL` | 编译时注入的后端 API 基址 |
-| **CI/CD (`.github/workflows/{api,worker,backend,frontend,release,rollback}.yml`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` / `PUBLIC_API_BASE_URL` / `CF_PAGES_PROJECT` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | 仅推送 Tag 触发：`api-v*` 仅构 API、`worker-v*` 仅构 Worker、`backend-v*` 同时构 API+Worker、`frontend-v*` 单份前端产物复用部署 GHCR+VPS / Cloudflare Pages / GitHub Pages、`v*` 全量发布；正式部署与 `rollback.yml` 回滚均挂 `prd-publish` 审批环境 |
+| **CI/CD (`.github/workflows/{api,worker,backend,frontend,release,rollback,db-backup,db-restore,worker-trigger}.yml`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` / `PUBLIC_API_BASE_URL` / `CF_PAGES_PROJECT` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | 仅推送 Tag 触发：`api-v*` 仅构 API、`worker-v*` 仅构 Worker、`backend-v*` 同时构 API+Worker、`frontend-v*` 单份前端产物复用部署 GHCR+VPS / Cloudflare Pages / GitHub Pages、`v*` 全量发布；正式部署、服务回滚（`rollback.yml`）、数据库备份/回滚（`db-backup.yml` / `db-restore.yml`）与定时任务触发（`worker-trigger.yml`）均挂 `prd-publish` 审批环境 |
 
 > 生产部署按组件完全拆分在 `deploy/` 下，各自维护独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像 + systemd）、`deploy/worker/`（GHCR 后台定时任务 worker 镜像 + systemd）、`deploy/web/`（GHCR Web 镜像 + `Caddyfile` + `nginx.conf`）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | worker | web | all`、`--name`、`--env-file`、`--tag`、`--with-proxy`）。一次性存量迁移 `backend/cmd/migrate` 仅通过 `make migrate-pg` 手动执行，不打入线上 Docker 镜像。
