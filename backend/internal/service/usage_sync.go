@@ -124,12 +124,13 @@ func (r *storeUsageRepo) WithTx(ctx context.Context, fn func(tx UsageSyncRepo) e
 // ── Sync Request & Result DTOs ──
 
 type UsageSyncRequest struct {
-	Season  string
-	Formats string // "single", "double", "all", "single,double", or "tournament"
-	EventID string
-	Limit   int
-	Pokemon []string
-	DryRun  bool
+	Season       string
+	Formats      string // "single", "double", "all", "single,double", or "tournament"
+	EventID      string
+	Limit        int
+	Pokemon      []string
+	DryRun       bool
+	SnapshotDate string // optional "YYYY-MM-DD" (Asia/Shanghai); empty defaults to T-1 of fetchedAt
 }
 
 type UsageFormatStat struct {
@@ -140,10 +141,11 @@ type UsageFormatStat struct {
 }
 
 type UsageRunSummary struct {
-	SeasonID   int               `json:"seasonId"`
-	SeasonCode string            `json:"seasonCode"`
-	Formats    []string          `json:"formats"`
-	Results    []UsageFormatStat `json:"results"`
+	SeasonID     int               `json:"seasonId"`
+	SeasonCode   string            `json:"seasonCode"`
+	SnapshotDate string            `json:"snapshotDate,omitempty"`
+	Formats      []string          `json:"formats"`
+	Results      []UsageFormatStat `json:"results"`
 }
 
 type UsageRelinkStats struct {
@@ -157,14 +159,24 @@ type UsageRelinkStats struct {
 
 // ParseUsageFormats normalizes a comma-separated format string into deduplicated canonical formats.
 func ParseUsageFormats(raw string) []string {
+	formats, _ := ValidateUsageFormats(raw)
+	return formats
+}
+
+// ValidateUsageFormats parses and strictly validates a comma-separated format list.
+// Unlike ParseUsageFormats, any unknown token returns an error.
+func ValidateUsageFormats(raw string) ([]string, error) {
 	raw = strings.TrimSpace(strings.ToLower(raw))
 	if raw == "" || raw == "all" {
-		return []string{"single", "double"}
+		return []string{"single", "double"}, nil
 	}
 	seen := make(map[string]bool)
 	var out []string
 	for _, part := range strings.Split(raw, ",") {
 		f := strings.TrimSpace(part)
+		if f == "" {
+			continue
+		}
 		switch f {
 		case "all":
 			for _, x := range []string{"single", "double"} {
@@ -178,9 +190,28 @@ func ParseUsageFormats(raw string) []string {
 				seen[f] = true
 				out = append(out, f)
 			}
+		default:
+			return nil, fmt.Errorf("invalid battle format %q (expected single, double, all, or tournament)", f)
 		}
 	}
-	return out
+	if len(out) == 0 {
+		return nil, fmt.Errorf("invalid battle format %q (expected single, double, all, or tournament)", raw)
+	}
+	return out, nil
+}
+
+// ParseUsageSnapshotDate parses an optional YYYY-MM-DD snapshot date in Asia/Shanghai.
+// Returns (zero, false, nil) when raw is empty.
+func ParseUsageSnapshotDate(raw string) (time.Time, bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false, nil
+	}
+	t, err := time.ParseInLocation("2006-01-02", trimmed, utils.ShanghaiLocation)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("invalid snapshotDate %q (expected YYYY-MM-DD)", trimmed)
+	}
+	return utils.ShanghaiDate(t), true, nil
 }
 
 // ── UsageSyncService ──
@@ -244,14 +275,19 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 		return nil, fmt.Errorf("usage source is not configured")
 	}
 
-	seasonID, seasonCode, err := s.resolveSeason(ctx, req.Season)
+	formats, err := ValidateUsageFormats(req.Formats)
 	if err != nil {
 		return nil, err
 	}
 
-	formats := ParseUsageFormats(req.Formats)
-	if len(formats) == 0 {
-		return nil, fmt.Errorf("invalid battle format %q (expected single, double, all, or tournament)", req.Formats)
+	snapshotDateOverride, hasSnapshotDateOverride, err := ParseUsageSnapshotDate(req.SnapshotDate)
+	if err != nil {
+		return nil, err
+	}
+
+	seasonID, seasonCode, err := s.resolveSeason(ctx, req.Season)
+	if err != nil {
+		return nil, err
 	}
 
 	var resolver *usageResolver
@@ -274,6 +310,9 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 		SeasonCode: seasonCode,
 		Formats:    formats,
 		Results:    make([]UsageFormatStat, 0, len(formats)),
+	}
+	if hasSnapshotDateOverride {
+		summary.SnapshotDate = utils.FormatShanghaiDate(snapshotDateOverride)
 	}
 
 	for _, fmtName := range formats {
@@ -325,12 +364,19 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 					fetchedAt = parsed
 				}
 			}
-			slugToID, err = s.upsertPokemonRankings(ctx, resolver, seasonID, fmtName, req.EventID, entries, fetchedAt)
+			snapshotDate := utils.ShanghaiPrevDate(fetchedAt)
+			if hasSnapshotDateOverride {
+				snapshotDate = snapshotDateOverride
+			}
+			if summary.SnapshotDate == "" {
+				summary.SnapshotDate = utils.FormatShanghaiDate(snapshotDate)
+			}
+			slugToID, err = s.upsertPokemonRankings(ctx, resolver, seasonID, fmtName, req.EventID, entries, fetchedAt, snapshotDate)
 			if err != nil {
 				return summary, err
 			}
 			s.logf("[USAGE-SYNC] Wrote %d usage_pokemon + daily rank records (snapshot_date=%s).",
-				len(slugToID), utils.FormatShanghaiDate(utils.ShanghaiPrevDate(fetchedAt)))
+				len(slugToID), utils.FormatShanghaiDate(snapshotDate))
 		}
 
 		detailOK, detailErr := 0, 0
@@ -396,10 +442,15 @@ func (s *UsageSyncService) upsertPokemonRankings(
 	format, eventID string,
 	entries []UsagePokemonEntry,
 	fetchedAt time.Time,
+	snapshotDate time.Time,
 ) (map[string]int, error) {
 	fetchedAt = fetchedAt.In(utils.ShanghaiLocation)
-	// Data fetched during today's run represents yesterday's (T-1) ranked usage snapshot.
-	snapshotDate := utils.ShanghaiPrevDate(fetchedAt)
+	if snapshotDate.IsZero() {
+		// Data fetched during today's run represents yesterday's (T-1) ranked usage snapshot.
+		snapshotDate = utils.ShanghaiPrevDate(fetchedAt)
+	} else {
+		snapshotDate = utils.ShanghaiDate(snapshotDate)
+	}
 	slugToID := make(map[string]int, len(entries))
 	err := s.repo.WithTx(ctx, func(tx UsageSyncRepo) error {
 		dailyRows := make([]store.ChampionsUsageRankDailyModel, 0, len(entries))

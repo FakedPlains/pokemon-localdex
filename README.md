@@ -325,7 +325,14 @@ cp deploy/web/.env.example     deploy/web/.env      # API_UPSTREAM / DOMAIN
 
 - `GET /healthz`：数据库连通性与调度器健康检查
 - `GET /status`：所有已注册任务的下次调度时间、当前运行状态与最近执行统计
-- `POST /trigger` / `POST /trigger/{job}`：手动立即触发指定任务（支持 `WORKER_TRIGGER_TOKEN` Bearer Token 鉴权与单任务防重入；仅注册单任务时可直接 `POST /trigger`）
+- `POST /trigger` / `POST /trigger/{job}`：手动立即触发指定任务（支持 `WORKER_TRIGGER_TOKEN` Bearer Token 鉴权、单任务防重入以及通过 JSON Body 或 `?params=<json>` 传入单次覆盖参数，未传使用默认配置，反序列化或校验失败返回 `400` 终止触发；仅注册单任务时可直接 `POST /trigger`）。例如：
+  ```bash
+  curl -X POST http://127.0.0.1:3031/trigger/usage-sync \
+    -H "Content-Type: application/json" \
+    -d '{"season":"M-9","formats":"double","limit":10,"dryRun":true,"snapshotDate":"2026-12-14"}'
+  # 或通过运维脚本：
+  ./deploy/worker-ops.sh trigger --job usage-sync --params '{"season":"M-9","formats":"double","dryRun":true}' --wait
+  ```
 
 ### 方式二：裸机单二进制 + systemd
 

@@ -7,10 +7,11 @@ set -euo pipefail
 # Usage:
 #   ./deploy/worker-ops.sh status  [--env-file <path>]
 #   ./deploy/worker-ops.sh health  [--env-file <path>]
-#   ./deploy/worker-ops.sh trigger [--job <name>] [--wait] [--timeout <sec>] [--env-file <path>]
+#   ./deploy/worker-ops.sh trigger [--job <name>] [--params '<json>'] [--wait] [--timeout <sec>] [--env-file <path>]
 #
 # Options:
 #   --job <name>        Registered job name to trigger (default: usage-sync; omit only if single job)
+#   --params <json>     Optional JSON object of per-run job parameters (e.g. '{"season":"M-9","formats":"double","limit":10,"dryRun":true}')
 #   --wait              Poll GET /status until the triggered run completes and fail if lastRun.success=false
 #   --timeout <sec>     Max seconds to wait when --wait is set (default: 900)
 #   --env-file <path>   Worker env file path (default: deploy/worker/.env)
@@ -20,7 +21,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPLOY_DIR="$ROOT_DIR/deploy"
 
 usage() {
-  sed -n '4,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '4,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 if [ "$#" -eq 0 ]; then
@@ -46,6 +47,7 @@ case "$CMD" in
 esac
 
 JOB_NAME="usage-sync"
+PARAMS_JSON=""
 WAIT_FOR_COMPLETION=false
 WAIT_TIMEOUT="900"
 ENV_FILE="$DEPLOY_DIR/worker/.env"
@@ -56,6 +58,11 @@ while [ "$#" -gt 0 ]; do
       shift
       [ "$#" -gt 0 ] || { echo "[worker-ops] Error: --job requires a value" >&2; exit 1; }
       JOB_NAME="$1"
+      ;;
+    --params|-p)
+      shift
+      [ "$#" -gt 0 ] || { echo "[worker-ops] Error: --params requires a JSON object value" >&2; exit 1; }
+      PARAMS_JSON="$1"
       ;;
     --wait|-w)
       WAIT_FOR_COMPLETION=true
@@ -252,9 +259,18 @@ cmd_trigger() {
     fi
   fi
 
-  local auth_args=()
+  local curl_args=()
   if [ -n "$WORKER_TRIGGER_TOKEN" ]; then
-    auth_args=(-H "Authorization: Bearer ${WORKER_TRIGGER_TOKEN}")
+    curl_args+=(-H "Authorization: Bearer ${WORKER_TRIGGER_TOKEN}")
+  fi
+  if [ -n "$PARAMS_JSON" ]; then
+    local trimmed_params
+    trimmed_params="$(printf '%s' "$PARAMS_JSON" | awk '{buf = buf $0} END {gsub(/^[[:space:]]+|[[:space:]]+$/, "", buf); printf "%s", buf}')"
+    if [[ "$trimmed_params" != \{*\} ]]; then
+      echo "[worker-ops] Error: --params must be a JSON object (e.g. '{\"season\":\"M-9\",\"dryRun\":true}')." >&2
+      exit 1
+    fi
+    curl_args+=(-H "Content-Type: application/json" --data "$PARAMS_JSON")
   fi
 
   local resp_file http_code
@@ -263,7 +279,7 @@ cmd_trigger() {
 
   http_code="$(curl -sS -o "$resp_file" -w "%{http_code}" \
     -X POST "${WORKER_BASE_URL}/trigger/${JOB_NAME}" \
-    "${auth_args[@]}")"
+    "${curl_args[@]}")"
 
   echo "[worker-ops] POST /trigger/${JOB_NAME} -> HTTP ${http_code}"
   print_json < "$resp_file"

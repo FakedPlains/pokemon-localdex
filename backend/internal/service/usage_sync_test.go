@@ -601,3 +601,56 @@ func TestUsageSyncServiceRelinkDeduplicatesSynonyms(t *testing.T) {
 		t.Fatalf("expected duplicate move row deleted, remaining: %+v", repo.usageMoves)
 	}
 }
+
+func TestUsageSyncSnapshotDateOverrideAndValidation(t *testing.T) {
+	repo := &mockUsageRepo{
+		season: &store.ChampionsSeasonModel{ID: 9, SeasonCode: "M-9"},
+	}
+	src := &mockUsageSource{
+		listFn: func(_ context.Context, _, _, _ string) (*UsageListSnapshot, error) {
+			return &UsageListSnapshot{
+				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: 4, NameZh: "皮卡丘"}},
+				FetchedAt: "2026-12-15T04:00:00+08:00",
+			}, nil
+		},
+		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+			return &UsagePokemonDetail{Slug: slug}, nil
+		},
+	}
+
+	svc := NewUsageSyncWithRepo(repo, src)
+	svc.logf = func(string, ...any) {}
+
+	// Invalid snapshotDate fails before calling upstream source
+	if _, err := svc.Sync(context.Background(), UsageSyncRequest{
+		Season:       "M-9",
+		Formats:      "double",
+		SnapshotDate: "12-10-2026",
+	}); err == nil {
+		t.Fatal("expected error for invalid SnapshotDate")
+	}
+
+	// Mixed invalid format token fails strictly
+	if _, err := svc.Sync(context.Background(), UsageSyncRequest{
+		Season:  "M-9",
+		Formats: "single,bogus",
+	}); err == nil {
+		t.Fatal("expected error for unknown format token")
+	}
+
+	// Explicit SnapshotDate overrides T-1 (2026-12-14 -> 2026-12-10)
+	summary, err := svc.Sync(context.Background(), UsageSyncRequest{
+		Season:       "M-9",
+		Formats:      "double",
+		SnapshotDate: "2026-12-10",
+	})
+	if err != nil {
+		t.Fatalf("Sync with explicit SnapshotDate failed: %v", err)
+	}
+	if summary.SnapshotDate != "2026-12-10" {
+		t.Fatalf("summary.SnapshotDate = %q, want 2026-12-10", summary.SnapshotDate)
+	}
+	if len(repo.usageRankDaily) != 1 || utils.FormatShanghaiDate(repo.usageRankDaily[0].SnapshotDate) != "2026-12-10" {
+		t.Fatalf("expected daily snapshot_date=2026-12-10, got %+v", repo.usageRankDaily)
+	}
+}

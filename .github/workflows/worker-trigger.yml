@@ -18,6 +18,11 @@ on:
         type: choice
         options:
           - usage-sync
+      params:
+        description: 'Optional JSON object of per-run job params (e.g. {"season":"M-9","formats":"double","limit":10,"dryRun":true,"snapshotDate":"2026-12-14"})'
+        required: false
+        default: ""
+        type: string
       wait:
         description: "Wait for the triggered job to finish and report final result"
         required: false
@@ -42,6 +47,7 @@ jobs:
         env:
           ACTION: ${{ inputs.action }}
           JOB: ${{ inputs.job }}
+          PARAMS_JSON: ${{ inputs.params }}
           TIMEOUT: ${{ inputs.timeout }}
           SERVER_HOST: ${{ vars.SERVER_HOST }}
         run: |
@@ -59,15 +65,24 @@ jobs:
               echo "Error: timeout must be an integer >= 5, got '${TIMEOUT}'." >&2
               exit 1
             fi
+            if [ -n "${PARAMS_JSON}" ]; then
+              if ! printf '%s' "${PARAMS_JSON}" | jq -e 'type == "object"' >/dev/null 2>&1; then
+                echo "Error: params must be a valid JSON object (e.g. {\"season\":\"M-9\",\"dryRun\":true})." >&2
+                exit 1
+              fi
+            fi
           fi
 
       - name: Run deploy/worker-ops.sh on VPS
         uses: appleboy/ssh-action@v1.2.0
+        env:
+          PARAMS_JSON: ${{ inputs.params }}
         with:
           host: ${{ vars.SERVER_HOST }}
           username: ${{ vars.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ vars.SERVER_PORT || 22 }}
+          envs: PARAMS_JSON
           script: |
             set -euo pipefail
             cd "${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}"
@@ -75,6 +90,9 @@ jobs:
               ./deploy/worker-ops.sh status
             else
               ARGS=(trigger --job "${{ inputs.job }}" --timeout "${{ inputs.timeout }}")
+              if [ -n "${PARAMS_JSON:-}" ]; then
+                ARGS+=(--params "${PARAMS_JSON}")
+              fi
               if [ "${{ inputs.wait }}" = "true" ]; then
                 ARGS+=(--wait)
               fi

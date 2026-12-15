@@ -1,17 +1,12 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/pokechamdb"
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
-	"github.com/fakedplains/pokemon-localdex/internal/service"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"github.com/spf13/cobra"
@@ -90,6 +85,14 @@ func defaultWorkerConfig() workerConfig {
 	}
 }
 
+// jobRegistrar registers one periodic job onto the shared Scheduler.
+// Add new jobs in their own job_<name>.go file and append their registrar here.
+type jobRegistrar func(sched *scheduler.Scheduler, cfg workerConfig, st *store.Store) error
+
+var registeredJobs = []jobRegistrar{
+	registerUsageSyncJob,
+}
+
 func buildScheduler(cfg workerConfig, st *store.Store) (*scheduler.Scheduler, error) {
 	sched, err := scheduler.New(scheduler.Config{
 		ServiceName:  "pokemon-localdex-worker",
@@ -101,34 +104,8 @@ func buildScheduler(cfg workerConfig, st *store.Store) (*scheduler.Scheduler, er
 		return nil, err
 	}
 
-	if cfg.UsageSync.Enabled {
-		if len(service.ParseUsageFormats(cfg.UsageSync.Formats)) == 0 {
-			return nil, fmt.Errorf("no valid usage formats specified in %q", cfg.UsageSync.Formats)
-		}
-		usageCfg := cfg.UsageSync
-		rawDir := filepath.Join(cfg.RawDir, "pokechamdb")
-		dryRun := cfg.DryRun
-
-		if err := sched.Register(scheduler.JobConfig{
-			Name:        "usage-sync",
-			Description: "Sync daily Champions ranked usage rankings and builds from pokechamdb.com",
-			Schedule:    usageCfg.Schedule,
-			RunOnStart:  usageCfg.RunOnStart,
-			Fn: func(ctx context.Context) (any, error) {
-				// Instantiate a fresh pokechamdb client per cycle so per-run snapshot
-				// deduplication covers single+double without skipping the next day's refresh.
-				src := pokechamdb.NewClient(
-					rawDir,
-					usageCfg.RefreshRaw,
-					time.Duration(usageCfg.Interval*float64(time.Second)),
-				)
-				return service.NewUsageSync(st, src).Sync(ctx, service.UsageSyncRequest{
-					Season:  usageCfg.Season,
-					Formats: usageCfg.Formats,
-					DryRun:  dryRun,
-				})
-			},
-		}); err != nil {
+	for _, register := range registeredJobs {
+		if err := register(sched, cfg, st); err != nil {
 			return nil, err
 		}
 	}

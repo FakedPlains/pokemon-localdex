@@ -6,6 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,22 +30,23 @@ func TestNewAndRegisterValidation(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	if err := s.Register(JobConfig{Name: "", Schedule: "0 4 * * *", Fn: func(context.Context) (any, error) { return nil, nil }}); err == nil {
+	noop := func(context.Context, NoParams) (any, error) { return nil, nil }
+	if err := Register(s, JobConfig[NoParams]{Name: "", Schedule: "0 4 * * *", Fn: noop}); err == nil {
 		t.Fatal("expected error for empty job name")
 	}
-	if err := s.Register(JobConfig{Name: "bad/name", Schedule: "0 4 * * *", Fn: func(context.Context) (any, error) { return nil, nil }}); err == nil {
+	if err := Register(s, JobConfig[NoParams]{Name: "bad/name", Schedule: "0 4 * * *", Fn: noop}); err == nil {
 		t.Fatal("expected error for job name with slash")
 	}
-	if err := s.Register(JobConfig{Name: "no-fn", Schedule: "0 4 * * *"}); err == nil {
+	if err := Register(s, JobConfig[NoParams]{Name: "no-fn", Schedule: "0 4 * * *"}); err == nil {
 		t.Fatal("expected error for nil handler")
 	}
-	if err := s.Register(JobConfig{Name: "bad-cron", Schedule: "not a cron", Fn: func(context.Context) (any, error) { return nil, nil }}); err == nil {
+	if err := Register(s, JobConfig[NoParams]{Name: "bad-cron", Schedule: "not a cron", Fn: noop}); err == nil {
 		t.Fatal("expected error for invalid cron expression")
 	}
-	if err := s.Register(JobConfig{Name: "usage-sync", Schedule: "0 4 * * *", Fn: func(context.Context) (any, error) { return nil, nil }}); err != nil {
+	if err := Register(s, JobConfig[NoParams]{Name: "usage-sync", Schedule: "0 4 * * *", Fn: noop}); err != nil {
 		t.Fatalf("Register valid job: %v", err)
 	}
-	if err := s.Register(JobConfig{Name: "usage-sync", Schedule: "0 5 * * *", Fn: func(context.Context) (any, error) { return nil, nil }}); err == nil {
+	if err := Register(s, JobConfig[NoParams]{Name: "usage-sync", Schedule: "0 5 * * *", Fn: noop}); err == nil {
 		t.Fatal("expected error for duplicate job name")
 	}
 }
@@ -57,11 +61,11 @@ func TestEndpointsSingleJobHealthStatusAndTrigger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := s.Register(JobConfig{
+	if err := Register(s, JobConfig[NoParams]{
 		Name:        "usage-sync",
 		Description: "Sync daily ranked usage",
 		Schedule:    "0 4 * * *",
-		Fn: func(ctx context.Context) (any, error) {
+		Fn: func(ctx context.Context, _ NoParams) (any, error) {
 			runs.Add(1)
 			return map[string]any{"season": "M-9"}, nil
 		},
@@ -92,6 +96,15 @@ func TestEndpointsSingleJobHealthStatusAndTrigger(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("POST /trigger without token = %d, want 401", rec.Code)
+	}
+
+	// POST /trigger on NoParams job with unexpected param -> 400
+	badReq := httptest.NewRequest(http.MethodPost, "/trigger", strings.NewReader(`{"unexpected":1}`))
+	badReq.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, badReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /trigger NoParams with unexpected field = %d, want 400", rec.Code)
 	}
 
 	// POST /trigger with Bearer token -> 202 (defaults to sole job)
@@ -141,10 +154,10 @@ func TestMultiJobIndependentConcurrencyAndTriggerRouting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := s.Register(JobConfig{
+	if err := Register(s, JobConfig[NoParams]{
 		Name:     "job-a",
 		Schedule: "0 4 * * *",
-		Fn: func(ctx context.Context) (any, error) {
+		Fn: func(ctx context.Context, _ NoParams) (any, error) {
 			close(startedA)
 			<-releaseA
 			return "done-a", nil
@@ -152,10 +165,10 @@ func TestMultiJobIndependentConcurrencyAndTriggerRouting(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Register job-a: %v", err)
 	}
-	if err := s.Register(JobConfig{
+	if err := Register(s, JobConfig[NoParams]{
 		Name:     "job-b",
 		Schedule: "30 7 * * *",
-		Fn: func(ctx context.Context) (any, error) {
+		Fn: func(ctx context.Context, _ NoParams) (any, error) {
 			runsB.Add(1)
 			return "done-b", nil
 		},
@@ -233,11 +246,11 @@ func TestServeGracefulShutdownCancelsActiveJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if err := s.Register(JobConfig{
+	if err := Register(s, JobConfig[NoParams]{
 		Name:       "slow-job",
 		Schedule:   "0 4 * * *",
 		RunOnStart: true,
-		Fn: func(ctx context.Context) (any, error) {
+		Fn: func(ctx context.Context, _ NoParams) (any, error) {
 			close(started)
 			<-ctx.Done()
 			close(cancelled)
@@ -270,4 +283,142 @@ func TestServeGracefulShutdownCancelsActiveJob(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Serve did not exit promptly after shutdown")
 	}
+}
+
+func TestRegisterTriggerParamsDefaultsAndErrors(t *testing.T) {
+	type syncParams struct {
+		Season  string `json:"season"`
+		Formats string `json:"formats"`
+		Limit   int    `json:"limit"`
+		DryRun  bool   `json:"dryRun"`
+	}
+
+	var mu sync.Mutex
+	var got syncParams
+	var runs atomic.Int32
+
+	s, err := New(Config{Timezone: "Asia/Shanghai"}, stubPinger{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := Register(s, JobConfig[syncParams]{
+		Name:     "sync-job",
+		Schedule: "0 4 * * *",
+		Defaults: func() syncParams {
+			return syncParams{Season: "latest", Formats: "single,double", Limit: 0, DryRun: false}
+		},
+		Validate: func(p syncParams) error {
+			if p.Limit < 0 {
+				return errors.New("limit must be >= 0")
+			}
+			return nil
+		},
+		Fn: func(ctx context.Context, p syncParams) (any, error) {
+			mu.Lock()
+			got = p
+			mu.Unlock()
+			runs.Add(1)
+			return "ok", nil
+		},
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	h := s.Handler()
+
+	// All invalid cases must fail synchronously with 400 and never run the job
+	badPayloads := []string{
+		"{bad json",
+		`["array"]`,
+		`{"unknownField":123}`,
+		`{"limit":"not-an-int"}`,
+		`{"limit":-5}`,
+	}
+	for _, payload := range badPayloads {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger/sync-job", strings.NewReader(payload)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("payload %q: got HTTP %d, want 400 (body=%s)", payload, rec.Code, rec.Body.String())
+		}
+	}
+	if runs.Load() != 0 {
+		t.Fatalf("job should not have executed on invalid params, runs=%d", runs.Load())
+	}
+
+	// Empty body -> uses Defaults cleanly
+	if started, err := s.RunJob("sync-job", "cron"); err != nil || !started {
+		t.Fatalf("RunJob defaults = (%v, %v)", started, err)
+	}
+	mu.Lock()
+	if got.Season != "latest" || got.Formats != "single,double" || got.Limit != 0 || got.DryRun {
+		t.Fatalf("expected defaults on empty params, got %+v", got)
+	}
+	mu.Unlock()
+
+	// Partial JSON body -> overrides only specified fields, keeps remaining defaults
+	req := httptest.NewRequest(http.MethodPost, "/trigger/sync-job", strings.NewReader(`{"season":"M-9","limit":5,"dryRun":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("trigger with JSON body = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	var accepted struct {
+		Accepted bool       `json:"accepted"`
+		Job      string     `json:"job"`
+		Params   syncParams `json:"params"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil {
+		t.Fatalf("decode 202 response: %v", err)
+	}
+	if !accepted.Accepted || accepted.Job != "sync-job" || accepted.Params.Season != "M-9" || accepted.Params.Limit != 5 {
+		t.Fatalf("unexpected 202 response: %+v", accepted)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if runs.Load() >= 2 && !s.Statuses()[0].Running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	if got.Season != "M-9" || got.Formats != "single,double" || got.Limit != 5 || !got.DryRun {
+		t.Fatalf("expected partial override onto defaults, got %+v", got)
+	}
+	mu.Unlock()
+
+	// GET /status records lastRun.params as valid JSON
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/status", nil))
+	var status struct {
+		Jobs []JobStatus `json:"jobs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatalf("decode /status: %v", err)
+	}
+	if status.Jobs[0].LastRun == nil || len(status.Jobs[0].LastRun.Params) == 0 {
+		t.Fatalf("expected lastRun.params recorded, got %+v", status.Jobs[0].LastRun)
+	}
+
+	// Query form ?params=<json> also works
+	q := url.QueryEscape(`{"formats":"double"}`)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger/sync-job?params="+q, nil))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("trigger with ?params= = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if runs.Load() >= 3 && !s.Statuses()[0].Running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	if got.Season != "latest" || got.Formats != "double" {
+		t.Fatalf("expected ?params= override onto defaults, got %+v", got)
+	}
+	mu.Unlock()
 }

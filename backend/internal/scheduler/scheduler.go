@@ -21,23 +21,41 @@ import (
 // ErrJobNotFound is returned when triggering an unregistered job name.
 var ErrJobNotFound = errors.New("scheduler: job not found")
 
+// ErrInvalidParams is returned when trigger parameters fail a job's ValidateParams check.
+var ErrInvalidParams = errors.New("scheduler: invalid job params")
+
 // Pinger checks downstream dependency health (e.g. PostgreSQL) for /healthz.
 // *store.Store implements this interface directly.
 type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// JobFunc executes one scheduled or manually triggered task run.
-// The optional result value is serialized into /status lastRun.result.
-type JobFunc func(ctx context.Context) (result any, err error)
+// NoParams is a marker parameter type for jobs that accept no manual trigger parameters.
+// Passing unknown JSON fields to a NoParams job is automatically rejected with 400.
+type NoParams struct{}
 
 // JobConfig describes one periodic job registered with the Scheduler.
-type JobConfig struct {
+// P is the strongly-typed JSON parameter struct for manual triggers (use NoParams if none).
+// Defaults returns a fresh P populated with default values; manual triggers unmarshal
+// their JSON object string onto that default struct, overriding only provided fields.
+type JobConfig[P any] struct {
 	Name        string
 	Description string
 	Schedule    string
 	RunOnStart  bool
-	Fn          JobFunc
+	Defaults    func() P
+	Validate    func(P) error
+	Fn          func(ctx context.Context, params P) (any, error)
+}
+
+// jobSpec is the internal type-erased job definition stored inside Scheduler.
+type jobSpec struct {
+	name           string
+	description    string
+	schedule       string
+	runOnStart     bool
+	validateParams func(rawParams string) error
+	fn             func(ctx context.Context, rawParams string) (any, error)
 }
 
 // Config configures the Scheduler runtime and optional HTTP admin probe server.
@@ -50,14 +68,15 @@ type Config struct {
 
 // RunRecord captures telemetry for the most recent execution of a job.
 type RunRecord struct {
-	Job        string    `json:"job"`
-	Trigger    string    `json:"trigger"`
-	StartedAt  time.Time `json:"startedAt"`
-	FinishedAt time.Time `json:"finishedAt"`
-	Duration   string    `json:"duration"`
-	Success    bool      `json:"success"`
-	Result     any       `json:"result,omitempty"`
-	Error      string    `json:"error,omitempty"`
+	Job        string          `json:"job"`
+	Trigger    string          `json:"trigger"`
+	Params     json.RawMessage `json:"params,omitempty"`
+	StartedAt  time.Time       `json:"startedAt"`
+	FinishedAt time.Time       `json:"finishedAt"`
+	Duration   string          `json:"duration"`
+	Success    bool            `json:"success"`
+	Result     any             `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }
 
 // JobStatus is the public status view of one registered job returned by /status.
@@ -72,7 +91,7 @@ type JobStatus struct {
 }
 
 type registeredJob struct {
-	cfg     JobConfig
+	spec    jobSpec
 	entryID cron.EntryID
 
 	mu        sync.Mutex
@@ -131,23 +150,56 @@ func New(cfg Config, pinger Pinger) (*Scheduler, error) {
 
 // Register adds a periodic job to the scheduler.
 // Job names must be non-empty and unique; schedules use standard 5-field cron syntax.
-func (s *Scheduler) Register(job JobConfig) error {
-	name := strings.TrimSpace(job.Name)
+// Raw JSON trigger params are strictly decoded onto Defaults() and validated before execution.
+func Register[P any](s *Scheduler, cfg JobConfig[P]) error {
+	name := strings.TrimSpace(cfg.Name)
 	if name == "" {
 		return fmt.Errorf("job name is required")
 	}
 	if strings.Contains(name, "/") {
 		return fmt.Errorf("job name %q must not contain '/'", name)
 	}
-	if job.Fn == nil {
+	if cfg.Fn == nil {
 		return fmt.Errorf("job %q handler function is required", name)
 	}
-	schedule := strings.TrimSpace(job.Schedule)
+	schedule := strings.TrimSpace(cfg.Schedule)
 	if schedule == "" {
 		return fmt.Errorf("job %q cron schedule is required", name)
 	}
-	job.Name = name
-	job.Schedule = schedule
+
+	decodeAndValidate := func(raw string) (P, error) {
+		var p P
+		if cfg.Defaults != nil {
+			p = cfg.Defaults()
+		}
+		if err := DecodeParams(raw, &p); err != nil {
+			return p, err
+		}
+		if cfg.Validate != nil {
+			if err := cfg.Validate(p); err != nil {
+				return p, err
+			}
+		}
+		return p, nil
+	}
+
+	spec := jobSpec{
+		name:        name,
+		description: cfg.Description,
+		schedule:    schedule,
+		runOnStart:  cfg.RunOnStart,
+		validateParams: func(raw string) error {
+			_, err := decodeAndValidate(raw)
+			return err
+		},
+		fn: func(ctx context.Context, raw string) (any, error) {
+			p, err := decodeAndValidate(raw)
+			if err != nil {
+				return nil, err
+			}
+			return cfg.Fn(ctx, p)
+		},
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -156,7 +208,7 @@ func (s *Scheduler) Register(job JobConfig) error {
 		return fmt.Errorf("job %q is already registered", name)
 	}
 
-	rj := &registeredJob{cfg: job}
+	rj := &registeredJob{spec: spec}
 	entryID, err := s.cron.AddFunc(schedule, func() {
 		_, _ = s.RunJob(name, "cron")
 	})
@@ -180,25 +232,53 @@ func (s *Scheduler) Stop() {
 	<-stopCtx.Done()
 }
 
-// RunJob executes one single-flight run of the named job synchronously.
+// RunJob executes one single-flight run of the named job synchronously with default parameters.
 // Returns (false, nil) if the job is already running, or (false, ErrJobNotFound) if unknown.
 func (s *Scheduler) RunJob(name, trigger string) (bool, error) {
+	return s.RunJobWithParams(name, trigger, "")
+}
+
+// RunJobWithParams validates rawParams (a JSON object string, or empty for defaults)
+// and executes one single-flight run of the named job synchronously.
+func (s *Scheduler) RunJobWithParams(name, trigger, rawParams string) (bool, error) {
+	if err := s.validateJobParams(name, rawParams); err != nil {
+		return false, err
+	}
 	rj, ctx, ok, err := s.acquireJob(name)
 	if err != nil || !ok {
 		return false, err
 	}
-	s.executeAcquired(rj, ctx, trigger)
+	s.executeAcquired(rj, ctx, trigger, rawParams)
 	return true, nil
 }
 
-// triggerJobAsync atomically acquires single-flight ownership and launches the job in a goroutine.
-func (s *Scheduler) triggerJobAsync(name, trigger string) (bool, error) {
+// triggerJobAsync validates rawParams, atomically acquires single-flight ownership,
+// and launches the job in a goroutine.
+func (s *Scheduler) triggerJobAsync(name, trigger, rawParams string) (bool, error) {
+	if err := s.validateJobParams(name, rawParams); err != nil {
+		return false, err
+	}
 	rj, ctx, ok, err := s.acquireJob(name)
 	if err != nil || !ok {
 		return false, err
 	}
-	go s.executeAcquired(rj, ctx, trigger)
+	go s.executeAcquired(rj, ctx, trigger, rawParams)
 	return true, nil
+}
+
+func (s *Scheduler) validateJobParams(name, rawParams string) error {
+	s.mu.RLock()
+	rj, exists := s.jobs[name]
+	s.mu.RUnlock()
+	if !exists {
+		return fmt.Errorf("%w: %s", ErrJobNotFound, name)
+	}
+	if rj.spec.validateParams != nil {
+		if err := rj.spec.validateParams(rawParams); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidParams, err)
+		}
+	}
+	return nil
 }
 
 func (s *Scheduler) acquireJob(name string) (*registeredJob, context.Context, bool, error) {
@@ -225,18 +305,28 @@ func (s *Scheduler) acquireJob(name string) (*registeredJob, context.Context, bo
 	return rj, ctx, true, nil
 }
 
-func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trigger string) {
+func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trigger, rawParams string) {
 	defer s.wg.Done()
 
 	started := time.Now().In(s.loc)
-	log.Printf("[WORKER] Starting job %q (trigger=%s)", rj.cfg.Name, trigger)
+	if rawParams != "" {
+		log.Printf("[WORKER] Starting job %q (trigger=%s, params=%s)", rj.spec.name, trigger, rawParams)
+	} else {
+		log.Printf("[WORKER] Starting job %q (trigger=%s)", rj.spec.name, trigger)
+	}
 
-	res, err := rj.cfg.Fn(ctx)
+	res, err := rj.spec.fn(ctx, rawParams)
 	finished := time.Now().In(s.loc)
 
+	var recordedParams json.RawMessage
+	if rawParams != "" {
+		recordedParams = json.RawMessage(rawParams)
+	}
+
 	rec := &RunRecord{
-		Job:        rj.cfg.Name,
+		Job:        rj.spec.name,
 		Trigger:    trigger,
+		Params:     recordedParams,
 		StartedAt:  started,
 		FinishedAt: finished,
 		Duration:   finished.Sub(started).Round(time.Millisecond).String(),
@@ -245,9 +335,9 @@ func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trig
 	}
 	if err != nil {
 		rec.Error = err.Error()
-		log.Printf("[WORKER] Job %q FAILED in %s: %v", rj.cfg.Name, rec.Duration, err)
+		log.Printf("[WORKER] Job %q FAILED in %s: %v", rj.spec.name, rec.Duration, err)
 	} else {
-		log.Printf("[WORKER] Job %q SUCCEEDED in %s", rj.cfg.Name, rec.Duration)
+		log.Printf("[WORKER] Job %q SUCCEEDED in %s", rj.spec.name, rec.Duration)
 	}
 
 	rj.mu.Lock()
@@ -289,14 +379,17 @@ func (s *Scheduler) Statuses() []JobStatus {
 		var lastCopy *RunRecord
 		if rj.lastRun != nil {
 			cp := *rj.lastRun
+			if len(rj.lastRun.Params) > 0 {
+				cp.Params = append(json.RawMessage(nil), rj.lastRun.Params...)
+			}
 			lastCopy = &cp
 		}
 		rj.mu.Unlock()
 
 		out = append(out, JobStatus{
-			Name:        rj.cfg.Name,
-			Description: rj.cfg.Description,
-			Schedule:    rj.cfg.Schedule,
+			Name:        rj.spec.name,
+			Description: rj.spec.description,
+			Schedule:    rj.spec.schedule,
 			Running:     running,
 			TotalRuns:   totalRuns,
 			NextRun:     s.nextRunTime(rj.entryID),
@@ -407,10 +500,23 @@ func (s *Scheduler) Handler() http.Handler {
 			}
 		}
 
-		started, err := s.triggerJobAsync(targetJob, "manual")
+		rawParams, err := extractRawTriggerParams(r)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+
+		started, err := s.triggerJobAsync(targetJob, "manual", rawParams)
 		if errors.Is(err, ErrJobNotFound) {
 			writeJSON(w, http.StatusNotFound, map[string]any{
 				"error": fmt.Sprintf("unknown job %q", targetJob),
+			})
+			return
+		}
+		if errors.Is(err, ErrInvalidParams) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error": err.Error(),
+				"job":   targetJob,
 			})
 			return
 		}
@@ -426,11 +532,15 @@ func (s *Scheduler) Handler() http.Handler {
 			return
 		}
 
-		writeJSON(w, http.StatusAccepted, map[string]any{
+		resp := map[string]any{
 			"accepted": true,
 			"job":      targetJob,
 			"message":  fmt.Sprintf("job %q started", targetJob),
-		})
+		}
+		if rawParams != "" {
+			resp["params"] = json.RawMessage(rawParams)
+		}
+		writeJSON(w, http.StatusAccepted, resp)
 	}
 
 	mux.HandleFunc("/trigger", triggerHandler)
@@ -447,7 +557,7 @@ func (s *Scheduler) Serve(ctx context.Context) error {
 	s.runCtx = runCtx
 	startupJobs := make([]string, 0, len(s.jobOrder))
 	for _, name := range s.jobOrder {
-		if rj, ok := s.jobs[name]; ok && rj.cfg.RunOnStart {
+		if rj, ok := s.jobs[name]; ok && rj.spec.runOnStart {
 			startupJobs = append(startupJobs, name)
 		}
 	}
@@ -490,7 +600,7 @@ func (s *Scheduler) Serve(ctx context.Context) error {
 	}
 
 	for _, name := range startupJobs {
-		_, _ = s.triggerJobAsync(name, "startup")
+		_, _ = s.triggerJobAsync(name, "startup", "")
 	}
 
 	sigCh := make(chan os.Signal, 1)
