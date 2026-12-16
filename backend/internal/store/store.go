@@ -47,8 +47,7 @@ func Open(target string) (*Store, error) {
 		NowFunc:                utils.NowShanghai,
 	}
 
-	dsn := utils.EnsurePostgresTimezoneDSN(target)
-	gdb, err := gorm.Open(postgres.Open(dsn), gormCfg)
+	gdb, err := gorm.Open(postgres.Open(target), gormCfg)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}

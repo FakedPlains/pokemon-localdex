@@ -27,7 +27,7 @@ WORKDIR /app
 
 COPY --from=go-builder /out/localdex-worker /usr/local/bin/localdex-worker
 
-ENV DATABASE_URL=postgres://localdex:localdex@db:5432/localdex?sslmode=disable \
+ENV DATABASE_URL=postgres://localdex:localdex@db:5432/localdex?sslmode=disable&TimeZone=Asia/Shanghai \
     WORKER_TZ=Asia/Shanghai \
     WORKER_HTTP_ADDR=:3031 \
     WORKER_RAW_DIR=/app/data/raw \

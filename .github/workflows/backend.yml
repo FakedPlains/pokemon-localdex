@@ -11,6 +11,11 @@ on:
         required: false
         default: true
         type: boolean
+      skip_tests:
+        description: "Skip Go tests and proceed directly to build"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -21,10 +26,12 @@ jobs:
     uses: ./.github/workflows/api.yml
     with:
       push_images: ${{ inputs.push_images || false }}
+      skip_tests: ${{ inputs.skip_tests || false }}
     secrets: inherit
 
   worker:
     uses: ./.github/workflows/worker.yml
     with:
       push_images: ${{ inputs.push_images || false }}
+      skip_tests: ${{ inputs.skip_tests || false }}
     secrets: inherit

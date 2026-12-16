@@ -113,7 +113,7 @@ func runMigrate(ctx context.Context, sqlitePath, pgURL, schemaPath string, initS
 		return fmt.Errorf("ping source sqlite %s: %w", sqlitePath, err)
 	}
 
-	pgConn, err := pgx.Connect(ctx, utils.EnsurePostgresTimezoneDSN(pgURL))
+	pgConn, err := pgx.Connect(ctx, pgURL)
 	if err != nil {
 		return fmt.Errorf("connect target postgres: %w", err)
 	}

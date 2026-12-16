@@ -37,7 +37,7 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "3030"
-      DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-localdex}:${POSTGRES_PASSWORD:-localdex}@db:5432/${POSTGRES_DB:-localdex}?sslmode=disable}"
+      DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-localdex}:${POSTGRES_PASSWORD:-localdex}@db:5432/${POSTGRES_DB:-localdex}?sslmode=disable&TimeZone=Asia/Shanghai}"
       IMAGE_CACHE_DIR: "/app/data/cache/images"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-*}"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -63,7 +63,7 @@ services:
     ports:
       - "${WORKER_BIND:-127.0.0.1}:${WORKER_PORT:-3031}:3031"
     environment:
-      DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-localdex}:${POSTGRES_PASSWORD:-localdex}@db:5432/${POSTGRES_DB:-localdex}?sslmode=disable}"
+      DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-localdex}:${POSTGRES_PASSWORD:-localdex}@db:5432/${POSTGRES_DB:-localdex}?sslmode=disable&TimeZone=Asia/Shanghai}"
       WORKER_TZ: "${WORKER_TZ:-${TZ:-Asia/Shanghai}}"
       WORKER_HTTP_ADDR: ":3031"
       WORKER_TRIGGER_TOKEN: "${WORKER_TRIGGER_TOKEN:-}"

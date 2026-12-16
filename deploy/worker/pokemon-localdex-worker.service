@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/pokemon-localdex
-Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable
+Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable&TimeZone=Asia/Shanghai
 Environment=WORKER_TZ=Asia/Shanghai
 Environment=WORKER_HTTP_ADDR=127.0.0.1:3031
 Environment=WORKER_RAW_DIR=/opt/pokemon-localdex/data/raw

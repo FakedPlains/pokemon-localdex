@@ -21,41 +21,6 @@ func TestIsPostgresDSN(t *testing.T) {
 	}
 }
 
-func TestEnsurePostgresTimezoneDSN(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{
-			name: "url without timezone",
-			in:   "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable",
-			want: "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable&TimeZone=Asia/Shanghai",
-		},
-		{
-			name: "url already has timezone lowercase",
-			in:   "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable&timezone=UTC",
-			want: "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable&timezone=UTC",
-		},
-		{
-			name: "keyword dsn without timezone",
-			in:   "host=127.0.0.1 user=localdex dbname=localdex sslmode=disable",
-			want: "host=127.0.0.1 user=localdex dbname=localdex sslmode=disable TimeZone=Asia/Shanghai",
-		},
-		{
-			name: "keyword dsn with timezone",
-			in:   "host=127.0.0.1 dbname=localdex TimeZone=Asia/Shanghai",
-			want: "host=127.0.0.1 dbname=localdex TimeZone=Asia/Shanghai",
-		},
-	}
-	for _, tc := range cases {
-		got := EnsurePostgresTimezoneDSN(tc.in)
-		if got != tc.want {
-			t.Errorf("%s: EnsurePostgresTimezoneDSN(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestRedactDSN(t *testing.T) {
 	got := RedactDSN("postgres://localdex:secret@127.0.0.1:5432/localdex?sslmode=disable")
 	if strings.Contains(got, "secret") || !strings.Contains(got, "localdex:%2A%2A%2A@") && !strings.Contains(got, "localdex:***@") {

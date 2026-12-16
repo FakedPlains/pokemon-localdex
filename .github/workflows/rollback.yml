@@ -26,7 +26,7 @@ jobs:
     name: Rollback ${{ inputs.service }} -> ${{ inputs.image_tag }}
     environment: prd-publish
     concurrency:
-      group: vps-deploy
+      group: vps-deploy-${{ inputs.service }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:

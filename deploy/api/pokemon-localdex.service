@@ -8,7 +8,7 @@ Type=simple
 WorkingDirectory=/opt/pokemon-localdex
 Environment=HOST=127.0.0.1
 Environment=PORT=3030
-Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable
+Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable&TimeZone=Asia/Shanghai
 Environment=IMAGE_CACHE_DIR=/opt/pokemon-localdex/data/cache/images
 Environment=ALLOWED_ORIGINS=*
 ExecStart=/opt/pokemon-localdex/backend/bin/localdex-api

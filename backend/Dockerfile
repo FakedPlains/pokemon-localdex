@@ -28,7 +28,7 @@ COPY --from=go-builder /out/localdex-api /usr/local/bin/localdex-api
 
 ENV HOST=0.0.0.0 \
     PORT=3030 \
-    DATABASE_URL=postgres://localdex:localdex@db:5432/localdex?sslmode=disable \
+    DATABASE_URL=postgres://localdex:localdex@db:5432/localdex?sslmode=disable&TimeZone=Asia/Shanghai \
     IMAGE_CACHE_DIR=/app/data/cache/images \
     ALLOWED_ORIGINS=* \
     TZ=Asia/Shanghai
