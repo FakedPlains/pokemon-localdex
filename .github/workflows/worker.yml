@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - "worker-v*"
+      - "backend-v*"
+      - "release-v*"
   workflow_dispatch:
     inputs:
       push_images:
@@ -13,16 +15,6 @@ on:
         type: boolean
       skip_tests:
         description: "Skip Go tests and proceed directly to build"
-        required: false
-        default: false
-        type: boolean
-  workflow_call:
-    inputs:
-      push_images:
-        required: false
-        default: false
-        type: boolean
-      skip_tests:
         required: false
         default: false
         type: boolean
@@ -174,6 +166,24 @@ jobs:
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Checkout deploy scripts & configs
+        if: steps.target.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            deploy
+            .github/scripts
+
+      - name: Sync deploy scripts & Worker configs to VPS (preserving .env)
+        if: steps.target.outputs.enabled == 'true'
+        env:
+          SSH_HOST: ${{ vars.SERVER_HOST }}
+          SSH_USER: ${{ vars.SERVER_USER }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SSH_PORT: ${{ vars.SERVER_PORT || 22 }}
+          APP_DIR: ${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}
+        run: bash .github/scripts/sync-vps-deploy.sh --scope worker --scripts deploy.sh
 
       - name: Pull GHCR Worker image & restart Worker on VPS
         if: steps.target.outputs.enabled == 'true'

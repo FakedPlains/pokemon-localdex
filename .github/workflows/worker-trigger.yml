@@ -74,6 +74,22 @@ jobs:
             fi
           fi
 
+      - name: Checkout deploy scripts & configs
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            deploy
+            .github/scripts
+
+      - name: Sync deploy scripts & Worker configs to VPS (preserving .env)
+        env:
+          SSH_HOST: ${{ vars.SERVER_HOST }}
+          SSH_USER: ${{ vars.SERVER_USER }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SSH_PORT: ${{ vars.SERVER_PORT || 22 }}
+          APP_DIR: ${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}
+        run: bash .github/scripts/sync-vps-deploy.sh --scope worker --scripts worker-ops.sh
+
       - name: Run deploy/worker-ops.sh on VPS
         uses: appleboy/ssh-action@v1.2.0
         env:

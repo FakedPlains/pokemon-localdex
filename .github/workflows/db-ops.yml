@@ -1,0 +1,101 @@
+name: Database Ops (Backup / Restore / SQL Exec)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Database operation to run on VPS PostgreSQL"
+        required: true
+        default: "backup"
+        type: choice
+        options:
+          - list
+          - backup
+          - restore
+          - exec-sql
+          - exec-file
+      db_env:
+        description: "Target PostgreSQL environment on VPS (reads deploy/db/.env.<db_env>)"
+        required: true
+        default: "test"
+        type: choice
+        options:
+          - test
+          - prd
+      note:
+        description: "[backup] Optional backup label (A-Z, a-z, 0-9, ., _, -; e.g. before-migration)"
+        required: false
+        default: ""
+        type: string
+      keep_count:
+        description: "[backup] Number of newest backups to retain for this env (0 = keep all)"
+        required: false
+        default: "10"
+        type: string
+      backup_file:
+        description: "[restore] Backup filename under backups/<db_env>/ or 'latest'"
+        required: false
+        default: "latest"
+        type: string
+      pre_backup:
+        description: "[restore / exec-*] Create a safety backup snapshot before modifying the database"
+        required: false
+        default: true
+        type: boolean
+      sql_target:
+        description: "[exec-sql] SQL statement | [exec-file] Repo-relative .sql path (e.g. backend/schema/schema.postgres.sql)"
+        required: false
+        default: ""
+        type: string
+      no_tx:
+        description: "[exec-*] Disable --single-transaction wrapper (needed for VACUUM / CREATE INDEX CONCURRENTLY)"
+        required: false
+        default: false
+        type: boolean
+      confirm:
+        description: "Safety confirmation: leave blank for list/backup; type RESTORE for restore; type EXEC for exec-*"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  db-ops:
+    name: DB ${{ inputs.action }} (${{ inputs.db_env }})
+    environment: prd-publish
+    concurrency:
+      group: vps-db-ops-${{ inputs.db_env }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sync deploy/db-ops.sh & deploy/db configs to VPS (preserving .env*)
+        env:
+          SSH_HOST: ${{ vars.SERVER_HOST }}
+          SSH_USER: ${{ vars.SERVER_USER }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SSH_PORT: ${{ vars.SERVER_PORT || 22 }}
+          APP_DIR: ${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}
+        run: bash .github/scripts/sync-vps-deploy.sh --scope db --scripts db-ops.sh
+
+      - name: Execute DB operation on VPS
+        env:
+          ACTION: ${{ inputs.action }}
+          DB_ENV: ${{ inputs.db_env }}
+          NOTE: ${{ inputs.note }}
+          KEEP_COUNT: ${{ inputs.keep_count }}
+          BACKUP_FILE: ${{ inputs.backup_file }}
+          PRE_BACKUP: ${{ inputs.pre_backup }}
+          SQL_TARGET: ${{ inputs.sql_target }}
+          NO_TX: ${{ inputs.no_tx }}
+          CONFIRM: ${{ inputs.confirm }}
+          SSH_HOST: ${{ vars.SERVER_HOST }}
+          SSH_USER: ${{ vars.SERVER_USER }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SSH_PORT: ${{ vars.SERVER_PORT || 22 }}
+          APP_DIR: ${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}
+        run: bash .github/scripts/run-vps-db-ops.sh

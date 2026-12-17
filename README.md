@@ -256,15 +256,12 @@ API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（�
 
 | 工作流 | 触发条件（Git Tag） | 产出与部署目标 |
 | --- | --- | --- |
-| `.github/workflows/api.yml` | 推送 `api-v*`（如 `api-v1.0.0`） | GHCR 后端 API 镜像（`api`）+ `prd-publish` 审批后自动部署 VPS |
-| `.github/workflows/worker.yml` | 推送 `worker-v*`（如 `worker-v1.0.0`） | GHCR 后台调度镜像（`worker`）+ `prd-publish` 审批后自动部署 VPS |
-| `.github/workflows/backend.yml` | 推送 `backend-v*`（如 `backend-v1.0.0`） | 编排并行调用 `api.yml` + `worker.yml`，同时构建并发布后端全部服务 |
-| `.github/workflows/frontend.yml` | 推送 `frontend-v*`（如 `frontend-v1.0.0`） | 一次静态构建复用三路部署（`prd-publish` 审批门禁）：<br>1. GHCR 前端镜像（`web`）+ VPS 自动部署<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
-| `.github/workflows/release.yml` | 推送 `v*`（如 `v1.0.0`）或手动 `workflow_dispatch` | 全量构建并发布 API、Worker 与前端全部目标 |
-| `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 将 VPS 指定服务（`api` / `worker` / `web` / `all`）回滚至指定 GHCR 标签 |
-| `.github/workflows/db-backup.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 对 VPS PostgreSQL（`test` / `prd`）执行 `pg_dump -Fc` 热备份、校验完整性并按保留数清理旧包 |
-| `.github/workflows/db-restore.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批 + 输入 `RESTORE`） | 将 VPS PostgreSQL（`test` / `prd`）原子回滚至指定或最新备份（默认先留一份 `pre-restore` 保险快照） |
-| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 查看 VPS Worker 任务状态或手动触发指定定时任务（如 `usage-sync`，支持异步触发或等待结果） |
+| `.github/workflows/api.yml` | 推送 `api-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR API 镜像 + `prd-publish` 审批后自动同步 `deploy/deploy.sh` 与 `deploy/api/`（不覆盖 `.env`）并部署 VPS |
+| `.github/workflows/worker.yml` | 推送 `worker-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR Worker 镜像 + `prd-publish` 审批后自动同步 `deploy/deploy.sh` 与 `deploy/worker/`（含 `jobs.json`，不覆盖 `.env`）并部署 VPS |
+| `.github/workflows/frontend.yml` | 推送 `frontend-v*` / `release-v*` 或手动触发 | 一次静态构建复用三路部署（`prd-publish` 审批门禁）：<br>1. GHCR 前端镜像（`web`）+ 自动同步 `deploy/deploy.sh` 与 `deploy/web/`（不覆盖 `.env`）并部署 VPS<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
+| `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/deploy.sh` 与对应服务配置（不覆盖 `.env`）并将 VPS 指定服务（`api` / `worker` / `web` / `all`）回滚至指定 GHCR 标签 |
+| `.github/workflows/db-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 统一数据库运维：自动同步 `deploy/db-ops.sh` 与 `deploy/db/` 后，支持 `list` / `backup` / `restore`（输 `RESTORE` 确认）/ `exec-sql` / `exec-file`（仓库 `.sql` 文件，输 `EXEC` 确认，默认单事务并自动留安全快照） |
+| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/worker-ops.sh` 与 `deploy/worker/` 后查看 VPS Worker 任务状态或手动触发指定定时任务（`usage-sync` / `champions-sync`，支持传入 JSON 参数、异步触发或等待结果） |
 
 > **多站点共享单份静态产物**：前端构建使用相对路径 `base: "./"`，通过部署时覆写 `runtime-config.js` 注入 `window.__LOCALDEX_CONFIG__.apiBaseUrl`：
 > - **VPS Docker**：保持空串，走同源 Nginx `/api/*` 反代；
