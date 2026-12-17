@@ -153,7 +153,7 @@ func (f *PageFetcher) LoadOrFetch(cacheKey, rawURL string) (*RawPage, error) {
 			return nil, fmt.Errorf("fetch %s failed: %w (curl: %v)", targetURL, err, curlErr)
 		}
 		body = curlBody
-		title = extractHTMLTitle(body)
+		title = ExtractHTMLTitle(body)
 		status = http.StatusOK
 	}
 
@@ -164,7 +164,7 @@ func (f *PageFetcher) LoadOrFetch(cacheKey, rawURL string) (*RawPage, error) {
 		return nil, fmt.Errorf("HTTP %d fetching %s", status, targetURL)
 	}
 	if title == "" {
-		title = extractHTMLTitle(body)
+		title = ExtractHTMLTitle(body)
 	}
 
 	page := &RawPage{
@@ -223,14 +223,6 @@ func (f *PageFetcher) collyGet(targetURL string) (string, string, int, error) {
 		return body, title, status, nil
 	}
 	return "", "", lastStatus, lastErr
-}
-
-func extractHTMLTitle(html string) string {
-	m := reHTMLTitle.FindStringSubmatch(html)
-	if len(m) < 2 {
-		return ""
-	}
-	return ToSimplified(CleanInlineText(m[1]))
 }
 
 func fetchViaCurl(targetURL, userAgent string, timeout time.Duration) (string, error) {

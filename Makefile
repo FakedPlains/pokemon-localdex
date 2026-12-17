@@ -1,4 +1,4 @@
-.PHONY: dev-api dev-worker crawl-usage-latest dev-web build build-api build-worker build-crawler build-migrate build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down migrate-pg docker-build docker-build-api docker-build-worker docker-build-web docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker ghcr-push-web
+.PHONY: dev-api dev-worker crawl-usage-latest dev-web build build-api build-worker build-crawler build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down docker-build docker-build-api docker-build-worker docker-build-web docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker ghcr-push-web
 
 -include backend/.env
 ifdef DATABASE_URL
@@ -34,13 +34,6 @@ db-up:
 db-down:
 	docker compose stop db
 
-# 一次性数据迁移工具：将外部 SQLite 备份导入指定 PostgreSQL 服务（自动建表 + 校验行数）
-# 示例：
-#   DATABASE_URL="postgres://localdex_test:<pwd>@127.0.0.1:5433/localdex_test?sslmode=disable" SQLITE_FROM=~/backups/pokemon-localdex/localdex.sqlite make migrate-pg
-SQLITE_FROM ?= ../data/sqlite/localdex.sqlite
-migrate-pg:
-	@./scripts/ensure-db-tunnel.sh run -- sh -c 'cd backend && DATABASE_URL="$(EFFECTIVE_DATABASE_URL)" go run ./cmd/migrate --from "$(SQLITE_FROM)" --schema schema/schema.postgres.sql'
-
 # 本地开发（自动启动断线重连 SSH 隧道并连接远程测试 PostgreSQL；退出服务时自动关闭隧道）
 dev-api:
 	@./scripts/ensure-db-tunnel.sh run -- sh -c 'cd backend && go build -o /tmp/localdex-api-dev ./cmd/api && DATABASE_URL="$(EFFECTIVE_DATABASE_URL)" exec /tmp/localdex-api-dev'
@@ -57,7 +50,7 @@ dev-web:
 	cd frontend && npm run dev:web
 
 # 编译构建
-build: build-api build-worker build-crawler build-migrate build-web
+build: build-api build-worker build-crawler build-web
 
 build-api:
 	cd backend && go build -o bin/localdex-api ./cmd/api
@@ -67,9 +60,6 @@ build-worker:
 
 build-crawler:
 	cd backend && go build -o bin/localdex-crawler ./cmd/crawler
-
-build-migrate:
-	cd backend && go build -o bin/localdex-migrate ./cmd/migrate
 
 build-web:
 	cd frontend && npm run build:web

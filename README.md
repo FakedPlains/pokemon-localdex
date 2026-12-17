@@ -91,10 +91,9 @@ localdex-api (Gin :3030)
 
 - **清晰的单向分层后端 (`backend/`)**：严格遵守 `cmd/api → internal/api → internal/service → internal/store & internal/battle` 依赖边界；`internal/store` 只做纯单表 GORM 原子查询，跨表内存组装与业务编排收敛在 `internal/service`。
 - **纯 Go 内嵌伤害计算引擎 (`backend/internal/battle`)**：通过 `goja` JS 引擎执行预打包的 `@fakedplains/smogon-calc`（`//go:embed smogon_bundle.js`），单二进制即可完成 Gen 0–9 精确计算。
-- **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/scheduler`)**：通用多任务 Cron 调度器（`robfig/cron/v3`，按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，默认注册每日最新赛季使用率同步任务（`usage-sync`），并作为后续各类非爬虫定时任务（日报、快照归档等）的统一宿主。
+- **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/worker` + `backend/internal/scheduler`)**：插件式多任务 Cron 调度器（`robfig/cron/v3`，支持 `jobs.json` 声明式配置、按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，内置 `champions-sync` 与 `usage-sync` 定时任务。
 - **一次性 Go 爬虫 CLI (`backend/cmd/crawler`)**：基于 **Cobra + Colly + goquery**，遵守缓存优先、简体优先（`variant=zh-hans` + OpenCC 兜底）与 DML-only 增量 upsert 规范，按需运行全量或单实体采集。
 - **防盗链图片代理 (`GET /api/image-proxy`)**：解决 52Poké 图片外链限制并提供本地磁盘缓存。
-- **高速数据迁移 (`backend/cmd/migrate`)**：按需支持通过 `pgx.CopyFrom` 将外部 SQLite 备份一次性批量导入 PostgreSQL 16 并校验全表行数。
 
 ---
 
@@ -109,11 +108,11 @@ pokemon-localdex/
 │   ├── schema/                       DDL 唯一真实来源（schema.postgres.sql + migrations/，34 张表）
 │   ├── cmd/
 │   │   ├── api/                      Go HTTP API 入口（Cobra）
-│   │   ├── worker/                   后台定时任务服务入口（Cobra + internal/scheduler）
-│   │   ├── crawler/                  一次性 Go 爬虫 CLI（Cobra + Colly）
-│   │   └── migrate/                  SQLite → PostgreSQL 批量迁移 CLI（pgx.CopyFrom）
+│   │   ├── worker/                   后台定时任务服务薄入口（Cobra）
+│   │   └── crawler/                  一次性 Go 爬虫 CLI（Cobra + Colly）
 │   └── internal/
 │       ├── api/                      Gin 路由、按领域拆分的 handler_*.go、CORS/Gzip/图片代理
+│       ├── worker/                   定时任务插件注册中心、jobs.json 声明式配置与 job_*.go
 │       ├── scheduler/                通用多任务 Cron 调度器与运维探针（/healthz /status /trigger）
 │       ├── service/                  业务编排、跨表内存组装、DTO 映射、使用率同步、battle 适配层
 │       ├── store/                    纯单表 GORM 模型与原子查询（PostgreSQL 16）
@@ -180,10 +179,7 @@ make db-tunnel-stop    # 停止隧道
 #### 方式 B：使用本地 Docker PostgreSQL
 
 ```bash
-make db-up             # 启动本地 postgres:16-alpine (127.0.0.1:5432)
-
-# 如需从外部 SQLite 备份导入数据，可通过 SQLITE_FROM 指定文件路径
-DATABASE_URL="postgres://localdex:localdex@127.0.0.1:5432/localdex?sslmode=disable" SQLITE_FROM=/path/to/localdex.sqlite make migrate-pg
+make db-up             # 启动本地 postgres:16-alpine (127.0.0.1:5432，首次自动执行 schema.postgres.sql)
 ```
 
 ### 4. 启动开发服务
@@ -210,11 +206,10 @@ make test-go           # cd backend && go test -v ./...
 make test-web          # cd frontend && npm run check:web:type && npm run check:web:unit
 
 # 编译独立二进制与 Web 产物
-make build             # 构建 localdex-api / localdex-worker / localdex-crawler / localdex-migrate + frontend/dist/
+make build             # 构建 localdex-api / localdex-worker / localdex-crawler + frontend/dist/
 make build-api
 make build-worker
 make build-crawler
-make build-migrate
 make build-web
 
 # 重新打包 smogon-calc bundle（仅在升级 @fakedplains/smogon-calc 时执行）
@@ -295,19 +290,12 @@ cp deploy/db/.env.example deploy/db/.env.test  # 测试库（可选）：127.0.0
 ./deploy/deploy.sh db --name localdex-db-test --env-file deploy/db/.env.test
 ```
 
-在本地通过 SSH 隧道将历史 SQLite 备份一次性导入目标库（`localdex-migrate` 不打入线上容器镜像）：
-
-```bash
-ssh -N -L 15432:127.0.0.1:5432 user@your-vps
-DATABASE_URL="postgres://localdex:<password>@127.0.0.1:15432/localdex?sslmode=disable" make migrate-pg
-```
-
 #### 2. 配置并部署应用服务
 
 ```bash
-cp deploy/api/.env.example     deploy/api/.env      # DATABASE_URL / ALLOWED_ORIGINS
-cp deploy/worker/.env.example  deploy/worker/.env   # DATABASE_URL / USAGE_SYNC_SCHEDULE / WORKER_TRIGGER_TOKEN
-cp deploy/web/.env.example     deploy/web/.env      # API_UPSTREAM / DOMAIN
+cp deploy/api/.env.example     deploy/api/.env          # DATABASE_URL / ALLOWED_ORIGINS
+cp deploy/worker/.env.example  deploy/worker/.env       # DATABASE_URL / WORKER_TRIGGER_TOKEN（任务调度已在 deploy/worker/jobs.json 纳管）
+cp deploy/web/.env.example     deploy/web/.env          # API_UPSTREAM / DOMAIN
 
 # 全量部署（含 Caddy 自动 HTTPS）
 ./deploy/deploy.sh --with-proxy
@@ -350,7 +338,7 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 
 ## 常用 API 端点
 
-所有接口同时挂载在根路径 `/*` 与 `/api/*` 下，成功返回 `{ "data": ... }`，错误返回 `{ "error": "..." }`（列表接口传入 `limit` 时附带分页元数据）：
+所有接口同时挂载在根路径 `/*` 与 `/api/*` 下，成功返回 `{ "data": ... }`，错误返回 `{ "error": "..." }`（列表接口传入 `limit` 时附带分页元数据）。每个端点的请求参数与响应字段见 [`docs/architecture/api.md`](docs/architecture/api.md)；Worker 探针与定时任务参数见 [`docs/architecture/worker.md`](docs/architecture/worker.md)。
 
 | 模块 | 端点 | 说明 |
 | --- | --- | --- |
@@ -359,12 +347,12 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 | | `GET /api/pokemon/cards/:id/position` | 定位指定宝可梦/形态在当前列表中的索引 |
 | | `GET /api/pokemon/:id` · `/:id/summary` · `/:id/evolution` | 宝可梦完整详情、轻量摘要与进化链 |
 | | `GET /api/pokemon/:id/learnset/meta` · `/:id/learnset` | 招式学习表元信息与按 `formId`/世代/版本分页明细 |
-| | `GET /api/pokemon/:id/usage` | Champions 赛季形态级对战使用率与配置统计 |
+| | `GET /api/pokemon/:id/usage` · `/:id/usage/history` | Champions 赛季形态级对战使用率、配置统计与每日排名历史 |
 | **Champions** | `GET /api/champions/seasons` · `/champions/seasons/:id/rules` | 赛季列表与对应赛制合规宝可梦/道具可用池 |
 | **百科词条** | `GET /api/moves` · `/moves/:id` · `/moves/:id/pokemon` · `/:id/position` | 招式列表、详情、反查与列表定位 |
 | | `GET /api/abilities` · `/abilities/:id` · `/abilities/:id/pokemon` · `/:id/position` | 特性列表、详情、反查与列表定位 |
 | | `GET /api/items` · `/items/:id` · `/items/:id/position` | 道具列表、详情与列表定位 |
-| | `GET /api/field-effects` · `/field-effects/:id` | 天气/场地/异常状态/场侧/全场效果列表与详情 |
+| | `GET /api/field-effects` · `/field-effects/:id` | 天气/场地/空间/障碍/壁障/阵营状态列表与详情 |
 | **对战与工具** | `POST /api/battle/damage` | Gen 0–9 伤害计算（含 16 乱数与修正拆解） |
 | | `GET /api/search?q=...` | 全局跨表搜索 |
 | | `POST /api/resolve-names` | 批量中英文名称 / ID 解析（Showdown 导入导出） |
@@ -377,6 +365,6 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 完整文档地图与阅读路由见 [`docs/README.md`](docs/README.md)：
 
 - **AI Agent 总入口**：[`AGENTS.md`](AGENTS.md)
-- **系统架构参考**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`crawler.md`](docs/architecture/crawler.md)
+- **系统架构参考**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`worker.md`](docs/architecture/worker.md) · [`crawler.md`](docs/architecture/crawler.md)
 - **工程开发规则**：[`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) · [`.claude/mvp/design-guide.md`](.claude/mvp/design-guide.md)
 - **待办与路线图**：[`docs/backlog/INDEX.md`](docs/backlog/INDEX.md) · [`feature-roadmap.md`](docs/backlog/feature-roadmap.md) · [`review-db-and-logic.md`](docs/backlog/review-db-and-logic.md) · [`effects-extraction-plan.md`](docs/backlog/effects-extraction-plan.md)

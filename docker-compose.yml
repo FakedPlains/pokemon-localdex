@@ -67,16 +67,12 @@ services:
       WORKER_TZ: "${WORKER_TZ:-${TZ:-Asia/Shanghai}}"
       WORKER_HTTP_ADDR: ":3031"
       WORKER_TRIGGER_TOKEN: "${WORKER_TRIGGER_TOKEN:-}"
-      USAGE_SYNC_ENABLED: "${USAGE_SYNC_ENABLED:-true}"
-      USAGE_SYNC_SCHEDULE: "${USAGE_SYNC_SCHEDULE:-0 4 * * *}"
-      USAGE_SYNC_SEASON: "${USAGE_SYNC_SEASON:-latest}"
-      USAGE_SYNC_FORMATS: "${USAGE_SYNC_FORMATS:-single,double}"
-      USAGE_SYNC_INTERVAL: "${USAGE_SYNC_INTERVAL:-4.0}"
-      USAGE_SYNC_REFRESH_RAW: "${USAGE_SYNC_REFRESH_RAW:-true}"
-      USAGE_SYNC_RUN_ON_START: "${USAGE_SYNC_RUN_ON_START:-false}"
+      WORKER_JOBS_CONFIG: "${WORKER_JOBS_CONFIG:-/app/jobs.json}"
+      WORKER_JOBS_JSON: "${WORKER_JOBS_JSON:-}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - worker_raw:/app/data/raw
+      - "${WORKER_JOBS_FILE:-./deploy/worker/jobs.json}:/app/jobs.json:ro"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3031/healthz"]
       interval: 30s

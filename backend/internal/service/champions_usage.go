@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
@@ -396,10 +395,7 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	}
 	rankHistory, prevRank, rankChange := buildUsageRankHistory(dailyRows)
 
-	var updatedAt string
-	if !usage.FetchedAt.IsZero() {
-		updatedAt = usage.FetchedAt.In(utils.ShanghaiLocation).Format(time.RFC3339)
-	}
+	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
 
 	return &PokemonUsageData{
 		Rank:           usage.Rank,
@@ -453,10 +449,7 @@ func (s *Service) GetPokemonUsageRankHistory(ctx context.Context, pokemonID, sea
 		history = make([]PokemonUsageRankHistoryPoint, 0)
 	}
 
-	var updatedAt string
-	if !usage.FetchedAt.IsZero() {
-		updatedAt = usage.FetchedAt.In(utils.ShanghaiLocation).Format(time.RFC3339)
-	}
+	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
 
 	return &PokemonUsageRankHistoryData{
 		CurrentRank:    usage.Rank,

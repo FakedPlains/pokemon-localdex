@@ -24,6 +24,20 @@ var ErrJobNotFound = errors.New("scheduler: job not found")
 // ErrInvalidParams is returned when trigger parameters fail a job's ValidateParams check.
 var ErrInvalidParams = errors.New("scheduler: invalid job params")
 
+type triggerContextKey struct{}
+
+// TriggerFromContext returns the trigger source ("cron", "manual", "startup", or "")
+// associated with the current job execution context.
+func TriggerFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if v, ok := ctx.Value(triggerContextKey{}).(string); ok {
+		return v
+	}
+	return ""
+}
+
 // Pinger checks downstream dependency health (e.g. PostgreSQL) for /healthz.
 // *store.Store implements this interface directly.
 type Pinger interface {
@@ -315,7 +329,8 @@ func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trig
 		log.Printf("[WORKER] Starting job %q (trigger=%s)", rj.spec.name, trigger)
 	}
 
-	res, err := rj.spec.fn(ctx, rawParams)
+	jobCtx := context.WithValue(ctx, triggerContextKey{}, trigger)
+	res, err := rj.spec.fn(jobCtx, rawParams)
 	finished := time.Now().In(s.loc)
 
 	var recordedParams json.RawMessage

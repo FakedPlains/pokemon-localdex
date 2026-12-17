@@ -13,6 +13,7 @@
 | **首次了解项目 / 架构调整 / 部署改动** | [`architecture/overview.md`](./architecture/overview.md) | `Makefile`, `docker-compose.yml`, `deploy/` |
 | **修改数据库 Schema / Store 查询** | [`architecture/database.md`](./architecture/database.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/schema/`, `backend/internal/store/` |
 | **新增 / 修改 HTTP API 或图片代理** | [`architecture/api.md`](./architecture/api.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/internal/api/` |
+| **新增 / 修改 Worker 定时任务或探针** | [`architecture/worker.md`](./architecture/worker.md) | `backend/cmd/worker/`、`backend/internal/worker/`、`backend/internal/scheduler/` |
 | **修改伤害计算引擎 / Smogon Bundle** | [`architecture/overview.md`](./architecture/overview.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/internal/battle/`, `scripts/build-smogon-bundle.mjs` |
 | **爬虫解析 / 写库 / 形态规则** | [`architecture/crawler.md`](./architecture/crawler.md), [`architecture/database.md`](./architecture/database.md) | `backend/cmd/crawler/`, `backend/internal/crawler/` |
 | **Web 前端页面 / 公共组件 / 样式** | [`rules/dev-guidelines.md`](./rules/dev-guidelines.md), [`architecture/api.md`](./architecture/api.md) | `frontend/web/`, `frontend/shared-types/` |
@@ -31,7 +32,8 @@
 | --- | --- |
 | [`architecture/overview.md`](./architecture/overview.md) | 项目定位、目录结构、七层架构、数据流、环境变量与独立服务器部署拓扑（PostgreSQL 16 + Go API + Nginx Web + Docker Compose） |
 | [`architecture/database.md`](./architecture/database.md) | 全部 33 张表结构分组、ER 关系、形态优先 & 世代范围模型、SQLite → PostgreSQL 迁移机制 |
-| [`architecture/api.md`](./architecture/api.md) | 纯 Go Gin HTTP API 通用约定、中间件策略及全量端点（图鉴/招式/特性/道具/场地/Champions/伤害计算/搜索/名称解析/图片代理） |
+| [`architecture/api.md`](./architecture/api.md) | HTTP API 接口约定：通用信封、每个端点的请求参数与响应字段（图鉴/招式/特性/道具/场地/Champions/伤害计算/搜索/名称解析/图片代理） |
+| [`architecture/worker.md`](./architecture/worker.md) | Worker 接口约定：`/healthz` `/status` `POST /trigger`、`jobs.json` 与 `champions-sync` / `usage-sync` 的参数和执行结果 |
 | [`architecture/crawler.md`](./architecture/crawler.md) | Go 爬虫（Cobra + Colly）四层架构、12 个子命令与参数、52Poké & pokechamdb 采集规范、形态映射规则与 DML-only 写库约束 |
 
 ### 2. 开发规则与工程约束（`docs/rules/`）

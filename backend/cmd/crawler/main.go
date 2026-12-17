@@ -13,6 +13,7 @@ import (
 
 	"github.com/fakedplains/pokemon-localdex/internal/crawler"
 	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/pokechamdb"
+	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/wiki52poke"
 	"github.com/fakedplains/pokemon-localdex/internal/service"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
@@ -116,7 +117,7 @@ func newRootCmd() *cobra.Command {
 			switch cmd.Name() {
 			case "help", "completion":
 				return nil
-			case "usage", "usage-relink":
+			case "champions", "usage", "usage-relink":
 				return app.openStore()
 			default:
 				return app.openDB()
@@ -315,14 +316,55 @@ func newLearnsetsCmd(app *appContext) *cobra.Command {
 }
 
 func newChampionsCmd(app *appContext) *cobra.Command {
-	return &cobra.Command{
+	var (
+		scopes      string
+		intervalSec float64
+		force       bool
+		allowShrink bool
+	)
+	cmd := &cobra.Command{
 		Use:   "champions",
 		Short: "Crawl Pokemon Champions seasons, regulations, Pokemon, and items",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fetcher := crawler.NewPageFetcher(app.opts.rawDir, app.opts.refreshRaw)
-			return execChampions(app.db, fetcher, app.opts)
+			src := wiki52poke.NewChampionsClient(
+				filepath.Join(app.opts.rawDir, "wiki52poke"),
+				app.opts.refreshRaw,
+				time.Duration(intervalSec*float64(time.Second)),
+			)
+			svc := service.NewChampionsSync(app.store, src)
+			summary, err := svc.Sync(cmd.Context(), service.ChampionsSyncRequest{
+				Scopes:       scopes,
+				IgnoreWindow: true,
+				Force:        force,
+				AllowShrink:  allowShrink,
+				DryRun:       app.opts.dryRun,
+			})
+			if err != nil {
+				return err
+			}
+			fmt.Printf("[champions] scopes=%v changed=%v skippedUnchanged=%v dryRun=%v\n",
+				summary.ExecutedScopes, summary.Changed, summary.SkippedUnchanged, summary.DryRun)
+			if summary.Seasons != nil {
+				fmt.Printf("  seasons: fetched=%d added=%v updated=%v unresolvedRegs=%v\n",
+					summary.Seasons.Fetched, summary.Seasons.Added, summary.Seasons.Updated, summary.Seasons.UnresolvedRegulations)
+			}
+			if summary.Regulations != nil {
+				fmt.Printf("  regulations: fetched=%d added=%v updated=%v pokemonDiff=%v\n",
+					summary.Regulations.Fetched, summary.Regulations.Added, summary.Regulations.Updated, summary.Regulations.PokemonDiff)
+			}
+			if summary.Items != nil {
+				fmt.Printf("  items: fetched=%d linked=%d unmatched=%d\n",
+					summary.Items.Fetched, summary.Items.Linked, len(summary.Items.Unmatched))
+			}
+			return nil
 		},
 	}
+	f := cmd.Flags()
+	f.StringVar(&scopes, "scopes", "seasons,regulations,items", "Comma-separated scopes: seasons, regulations, items, or all")
+	f.Float64Var(&intervalSec, "interval", 1.5, "Request interval in seconds for 52Poké Wiki")
+	f.BoolVar(&force, "force", false, "Force write even when upstream data matches database")
+	f.BoolVar(&allowShrink, "allow-shrink", false, "Allow >50% shrink in regulation Pokemon/item pools")
+	return cmd
 }
 
 func newFieldEffectsCmd(app *appContext) *cobra.Command {
@@ -348,13 +390,14 @@ func newUsageCmd(app *appContext) *cobra.Command {
 		season       string
 		battleFormat string
 		eventID      string
+		snapshotDate string
 		limit        int
 		intervalSec  float64
 		pokemon      []string
 	)
 	cmd := &cobra.Command{
 		Use:   "usage",
-		Short: "Crawl Pokemon usage stats from pokechamdb.com (supports --season latest and --format all / single,double)",
+		Short: "Crawl Pokemon usage stats from pokechamdb.com (supports --season latest or M-8,M-9 and --format all / single,double)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			src := pokechamdb.NewClient(
 				filepath.Join(app.opts.rawDir, "pokechamdb"),
@@ -363,20 +406,22 @@ func newUsageCmd(app *appContext) *cobra.Command {
 			)
 			svc := service.NewUsageSync(app.store, src)
 			_, err := svc.Sync(cmd.Context(), service.UsageSyncRequest{
-				Season:  season,
-				Formats: battleFormat,
-				EventID: eventID,
-				Limit:   limit,
-				Pokemon: pokemon,
-				DryRun:  app.opts.dryRun,
+				Season:       season,
+				Formats:      battleFormat,
+				EventID:      eventID,
+				Limit:        limit,
+				Pokemon:      pokemon,
+				DryRun:       app.opts.dryRun,
+				SnapshotDate: snapshotDate,
 			})
 			return err
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&season, "season", "latest", "Season code (e.g. M-9) or 'latest' to auto-detect from champions_seasons")
+	f.StringVar(&season, "season", "latest", "Season code(s) (e.g. M-9 or M-8,M-9) or 'latest' to auto-detect from champions_seasons")
 	f.StringVar(&battleFormat, "format", "all", "Battle format: single, double, all (single,double), or tournament")
 	f.StringVar(&eventID, "event-id", "", "Event ID (tournament format)")
+	f.StringVar(&snapshotDate, "snapshot-date", "", "Optional snapshot_date override (YYYY-MM-DD, Asia/Shanghai); defaults to upstream updatedAt")
 	f.IntVar(&limit, "limit", 0, "Limit Pokemon count")
 	f.Float64Var(&intervalSec, "interval", 4.0, "Request interval in seconds")
 	f.StringSliceVar(&pokemon, "pokemon", nil, "Filter Pokemon slugs")
@@ -433,7 +478,18 @@ func newAllCmd(app *appContext) *cobra.Command {
 				return err
 			}
 			if doChampions {
-				if err := execChampions(app.db, fetcher, opts); err != nil {
+				if err := app.openStore(); err != nil {
+					return err
+				}
+				src := wiki52poke.NewChampionsClient(
+					filepath.Join(opts.rawDir, "wiki52poke"),
+					opts.refreshRaw,
+					1500*time.Millisecond,
+				)
+				if _, err := service.NewChampionsSync(app.store, src).Sync(cmd.Context(), service.ChampionsSyncRequest{
+					IgnoreWindow: true,
+					DryRun:       opts.dryRun,
+				}); err != nil {
 					return err
 				}
 			}
@@ -812,37 +868,6 @@ func backfillIncompleteMoves(db *sql.DB, fetcher *crawler.PageFetcher) {
 		filled++
 	}
 	fmt.Printf("Backfilled %d/%d incomplete moves.\n", filled, len(names))
-}
-
-func execChampions(db *sql.DB, fetcher *crawler.PageFetcher, opts commonOpts) error {
-	seasonsPage, err := fetcher.LoadOrFetch("champions-seasons", crawler.ChampionsSeasonsURL)
-	if err != nil {
-		return err
-	}
-	regsPage, err := fetcher.LoadOrFetch("champions-regulations", crawler.ChampionsRegulationsURL)
-	if err != nil {
-		return err
-	}
-	itemsPage, err := fetcher.LoadOrFetch("champions-items", crawler.ChampionsItemsURL)
-	if err != nil {
-		return err
-	}
-	payload := crawler.NormalizeChampionsPages(seasonsPage, regsPage, itemsPage)
-	if opts.dryRun {
-		for _, s := range payload.Seasons {
-			fmt.Printf("[dry-run] champions season %s: regulation=%s period=%s\n", s.SeasonCode, s.RegulationCode, s.PeriodText)
-		}
-		for _, r := range payload.Regulations {
-			fmt.Printf("[dry-run] champions regulation %s: pokemon=%d period=%s\n", r.RegulationCode, len(r.Pokemon), r.PeriodText)
-		}
-		return nil
-	}
-	summary, err := crawler.UpsertChampionsData(db, payload)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("[updated] champions: %v\n", summary)
-	return nil
 }
 
 func execFieldEffects(db *sql.DB, fetcher *crawler.PageFetcher, opts commonOpts, kindFilter string, names []string) error {

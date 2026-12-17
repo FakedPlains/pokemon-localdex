@@ -73,32 +73,51 @@ func ResolveNatureID(name string) *int {
 }
 
 // ResolveLatestChampionsSeason picks the latest active season from champions_seasons
-// whose start_at <= today (so pre-populated future seasons are not crawled prematurely),
+// whose start_at <= now (so pre-populated future seasons are not crawled prematurely),
 // falling back to the most recent season overall if no season has started yet.
 func ResolveLatestChampionsSeason(db *sql.DB, now time.Time) (int64, string, error) {
-	today := now.Format("2006-01-02")
+	at := now.In(utils.ShanghaiLocation)
 	var id int64
 	var code string
 	err := db.QueryRow(`
 		SELECT id, season_code
 		FROM champions_seasons
-		WHERE start_at IS NOT NULL AND start_at != '' AND start_at <= ?
+		WHERE start_at IS NOT NULL AND start_at <= ?
 		ORDER BY start_at DESC, id DESC
 		LIMIT 1
-	`, today).Scan(&id, &code)
+	`, at).Scan(&id, &code)
 	if err == nil && code != "" {
 		return id, code, nil
 	}
 	err = db.QueryRow(`
 		SELECT id, season_code
 		FROM champions_seasons
-		ORDER BY COALESCE(start_at, '') DESC, id DESC
+		ORDER BY start_at DESC NULLS LAST, id DESC
 		LIMIT 1
 	`).Scan(&id, &code)
 	if err != nil {
 		return 0, "", fmt.Errorf("no season found in champions_seasons (run 'champions' subcommand first): %w", err)
 	}
 	return id, code, nil
+}
+
+func nullableTime(t *time.Time) any {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	return t.In(utils.ShanghaiLocation)
+}
+
+func parseSourceFetchedTime(raw any) any {
+	s, ok := raw.(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parsed, err := utils.ParseTimestampShanghai(s)
+	if err != nil {
+		return nil
+	}
+	return parsed
 }
 
 // --- Champions Regulations & Seasons Upsert ---
@@ -111,8 +130,10 @@ func UpsertChampionsData(db *sql.DB, p ChampionsPayload) (map[string]int, error)
 	}
 	defer tx.Rollback()
 
-	regURL, regTitle, regFetched := sourceFields(p.RegulationsSource)
-	seaURL, seaTitle, seaFetched := sourceFields(p.SeasonsSource)
+	regURL, regTitle, regFetchedRaw := sourceFields(p.RegulationsSource)
+	seaURL, seaTitle, seaFetchedRaw := sourceFields(p.SeasonsSource)
+	regFetched := parseSourceFetchedTime(regFetchedRaw)
+	seaFetched := parseSourceFetchedTime(seaFetchedRaw)
 
 	regIDs := make(map[string]int64)
 	totalPokemon := 0
@@ -121,13 +142,13 @@ func UpsertChampionsData(db *sql.DB, p ChampionsPayload) (map[string]int, error)
 		if err := tx.QueryRow("SELECT id FROM champions_regulations WHERE regulation_code = ?", reg.RegulationCode).Scan(&regID); err == nil {
 			_, err = tx.Exec(`
 				UPDATE champions_regulations
-				SET name = ?, start_at = ?, end_at = ?, period_text = ?,
+				SET name = ?, start_at = ?, end_at = ?,
 				    special_feature = ?, held_item_rule = ?, battle_time = ?,
 				    source_url = COALESCE(?, source_url),
 				    source_title = COALESCE(?, source_title),
 				    source_fetched_at = COALESCE(?, source_fetched_at)
 				WHERE id = ?
-			`, reg.Name, nullableStr(reg.StartAt), nullableStr(reg.EndAt), nullableStr(reg.PeriodText),
+			`, reg.Name, nullableTime(reg.StartAt), nullableTime(reg.EndAt),
 				nullableStr(reg.SpecialFeature), nullableStr(reg.HeldItemRule), nullableStr(reg.BattleTime),
 				regURL, regTitle, regFetched, regID)
 			if err != nil {
@@ -136,12 +157,12 @@ func UpsertChampionsData(db *sql.DB, p ChampionsPayload) (map[string]int, error)
 		} else {
 			if err := tx.QueryRow(`
 				INSERT INTO champions_regulations
-				  (regulation_code, name, start_at, end_at, period_text,
+				  (regulation_code, name, start_at, end_at,
 				   special_feature, held_item_rule, battle_time,
 				   source_url, source_title, source_fetched_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				RETURNING id
-			`, reg.RegulationCode, reg.Name, nullableStr(reg.StartAt), nullableStr(reg.EndAt), nullableStr(reg.PeriodText),
+			`, reg.RegulationCode, reg.Name, nullableTime(reg.StartAt), nullableTime(reg.EndAt),
 				nullableStr(reg.SpecialFeature), nullableStr(reg.HeldItemRule), nullableStr(reg.BattleTime),
 				regURL, regTitle, regFetched).Scan(&regID); err != nil {
 				return nil, err
@@ -212,12 +233,12 @@ func UpsertChampionsData(db *sql.DB, p ChampionsPayload) (map[string]int, error)
 		if err := tx.QueryRow("SELECT id FROM champions_seasons WHERE season_code = ?", s.SeasonCode).Scan(&sID); err == nil {
 			_, err = tx.Exec(`
 				UPDATE champions_seasons
-				SET regulation_id = ?, regulation_code = ?, start_at = ?, end_at = ?, period_text = ?,
+				SET regulation_id = COALESCE(?, regulation_id), regulation_code = ?, start_at = ?, end_at = ?,
 				    source_url = COALESCE(?, source_url),
 				    source_title = COALESCE(?, source_title),
 				    source_fetched_at = COALESCE(?, source_fetched_at)
 				WHERE id = ?
-			`, regID, s.RegulationCode, nullableStr(s.StartAt), nullableStr(s.EndAt), nullableStr(s.PeriodText),
+			`, regID, s.RegulationCode, nullableTime(s.StartAt), nullableTime(s.EndAt),
 				seaURL, seaTitle, seaFetched, sID)
 			if err != nil {
 				return nil, err
@@ -225,10 +246,10 @@ func UpsertChampionsData(db *sql.DB, p ChampionsPayload) (map[string]int, error)
 		} else {
 			_, err = tx.Exec(`
 				INSERT INTO champions_seasons
-				  (season_code, regulation_id, regulation_code, start_at, end_at, period_text,
+				  (season_code, regulation_id, regulation_code, start_at, end_at,
 				   source_url, source_title, source_fetched_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, s.SeasonCode, regID, s.RegulationCode, nullableStr(s.StartAt), nullableStr(s.EndAt), nullableStr(s.PeriodText),
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`, s.SeasonCode, regID, s.RegulationCode, nullableTime(s.StartAt), nullableTime(s.EndAt),
 				seaURL, seaTitle, seaFetched)
 			if err != nil {
 				return nil, err

@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"sort"
+	"time"
+
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 // ── Champions Regulation & Season DTOs ──
@@ -70,12 +74,43 @@ func (s *Service) ListChampionsSeasons(ctx context.Context) ([]ChampionsSeasonSu
 			SeasonCode:     r.SeasonCode,
 			RegulationCode: r.RegulationCode,
 			RegulationName: regName,
-			StartAt:        derefStr(r.StartAt),
-			EndAt:          derefStr(r.EndAt),
-			PeriodText:     derefStr(r.PeriodText),
+			StartAt:        utils.FormatShanghaiRFC3339Ptr(r.StartAt),
+			EndAt:          utils.FormatShanghaiRFC3339Ptr(r.EndAt),
+			PeriodText:     FormatChampionsPeriodText(r.StartAt, r.EndAt),
 		})
 	}
 	return items, nil
+}
+
+// FormatChampionsPeriodText derives a human-readable Chinese date range from TIMESTAMPTZ
+// start_at / end_at in Asia/Shanghai (replacing the removed DB period_text column).
+func FormatChampionsPeriodText(startAt, endAt *time.Time) string {
+	hasStart := startAt != nil && !startAt.IsZero()
+	hasEnd := endAt != nil && !endAt.IsZero()
+	if !hasStart && !hasEnd {
+		return ""
+	}
+	formatStart := func(t time.Time) string {
+		sh := t.In(utils.ShanghaiLocation)
+		if sh.Hour() == 10 && sh.Minute() == 0 {
+			return fmt.Sprintf("%d年%d月%d日", sh.Year(), int(sh.Month()), sh.Day())
+		}
+		return fmt.Sprintf("%d年%d月%d日%d:%02d", sh.Year(), int(sh.Month()), sh.Day(), sh.Hour(), sh.Minute())
+	}
+	formatEnd := func(t time.Time) string {
+		sh := t.In(utils.ShanghaiLocation)
+		if sh.Hour() == 23 && sh.Minute() == 59 {
+			return fmt.Sprintf("%d年%d月%d日", sh.Year(), int(sh.Month()), sh.Day())
+		}
+		return fmt.Sprintf("%d年%d月%d日%d:%02d", sh.Year(), int(sh.Month()), sh.Day(), sh.Hour(), sh.Minute())
+	}
+	if hasStart && hasEnd {
+		return formatStart(*startAt) + "～" + formatEnd(*endAt)
+	}
+	if hasStart {
+		return formatStart(*startAt) + "～"
+	}
+	return "～" + formatEnd(*endAt)
 }
 
 func (s *Service) championAllowedPokemonForSeason(ctx context.Context, seasonID int) (map[int]bool, error) {

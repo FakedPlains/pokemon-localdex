@@ -16,16 +16,9 @@ ENV DATABASE_URL=postgres://localdex:localdex@db:5432/localdex?sslmode=disable&T
     WORKER_TZ=Asia/Shanghai \
     WORKER_HTTP_ADDR=:3031 \
     WORKER_RAW_DIR=/app/data/raw \
-    USAGE_SYNC_ENABLED=true \
-    USAGE_SYNC_SCHEDULE="0 4 * * *" \
-    USAGE_SYNC_SEASON=latest \
-    USAGE_SYNC_FORMATS=single,double \
-    USAGE_SYNC_INTERVAL=4.0 \
-    USAGE_SYNC_REFRESH_RAW=true \
-    USAGE_SYNC_RUN_ON_START=false \
     TZ=Asia/Shanghai
 
-RUN mkdir -p /app/data/raw/pokechamdb
+RUN mkdir -p /app/data/raw/pokechamdb /app/data/raw/wiki52poke
 
 VOLUME ["/app/data/raw"]
 

@@ -4,17 +4,18 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 // ChampionsSeason represents a ranked season from 52Poké 级别对战（Champions）.
 type ChampionsSeason struct {
 	SeasonCode     string
 	RegulationCode string
-	StartAt        string
-	EndAt          string
-	PeriodText     string
+	StartAt        *time.Time
+	EndAt          *time.Time
 }
 
 // ChampionsPokemonEntry represents an eligible Pokemon card in a Champions regulation.
@@ -30,9 +31,8 @@ type ChampionsPokemonEntry struct {
 type ChampionsRegulation struct {
 	RegulationCode string
 	Name           string
-	StartAt        string
-	EndAt          string
-	PeriodText     string
+	StartAt        *time.Time
+	EndAt          *time.Time
 	SpecialFeature string
 	HeldItemRule   string
 	BattleTime     string
@@ -131,7 +131,6 @@ func ParseChampionsSeasonsPage(html string) []ChampionsSeason {
 				RegulationCode: strings.TrimSpace(regCode),
 				StartAt:        startAt,
 				EndAt:          endAt,
-				PeriodText:     period,
 			})
 		})
 	})
@@ -177,7 +176,6 @@ func ParseChampionsSeasonsPage(html string) []ChampionsSeason {
 			RegulationCode: strings.TrimSpace(regCode),
 			StartAt:        startAt,
 			EndAt:          endAt,
-			PeriodText:     period,
 		})
 	})
 	return seasons
@@ -245,8 +243,7 @@ func ParseChampionsRegulationsPage(html string) []ChampionsRegulation {
 					case strings.Contains(th, "对战时间"):
 						reg.BattleTime = td
 					case strings.Contains(th, "期间") || strings.Contains(th, "时间"):
-						if reg.PeriodText == "" && strings.Contains(td, "月") {
-							reg.PeriodText = td
+						if reg.StartAt == nil && reg.EndAt == nil && strings.Contains(td, "月") {
 							reg.StartAt, reg.EndAt = parsePeriodRange(td)
 						}
 					case strings.Contains(th, "特别要素") || strings.Contains(th, "特殊") || strings.Contains(th, "要素"):
@@ -525,49 +522,65 @@ func splitMSPCode(msp string) (*int, string) {
 	return &dex, strings.ToUpper(m[2])
 }
 
-func parsePeriodRange(period string) (string, string) {
+// parsePeriodRange parses a Chinese date range (e.g. "2026年12月2日～2027年1月6日9:59")
+// into Asia/Shanghai TIMESTAMPTZ values:
+//   - startAt without explicit clock defaults to 10:00:00+08:00 (matching 09:59:59 end boundary)
+//   - endAt with explicit HH:MM sets seconds to :59 (e.g. 09:59:59+08:00); date-only defaults to 23:59:59+08:00
+func parsePeriodRange(period string) (*time.Time, *time.Time) {
 	period = ToSimplified(CleanInlineText(period))
 	if period == "" {
-		return "", ""
+		return nil, nil
 	}
-	parseOne := func(text, defaultYear string) string {
+	parseOne := func(text string, defaultYear int, isEnd bool) *time.Time {
 		m := reDateCN.FindStringSubmatch(text)
 		if len(m) < 4 {
-			return ""
+			return nil
 		}
-		y := m[1]
-		if y == "" {
-			y = defaultYear
-		}
-		if y == "" {
-			return ""
-		}
-		mo, d := m[2], m[3]
-		if len(mo) == 1 {
-			mo = "0" + mo
-		}
-		if len(d) == 1 {
-			d = "0" + d
-		}
-		if len(m) >= 6 && m[4] != "" && m[5] != "" {
-			h := m[4]
-			if len(h) == 1 {
-				h = "0" + h
+		year := defaultYear
+		if m[1] != "" {
+			y, err := strconv.Atoi(m[1])
+			if err != nil {
+				return nil
 			}
-			return y + "-" + mo + "-" + d + "T" + h + ":" + m[5]
+			year = y
 		}
-		return y + "-" + mo + "-" + d
+		if year == 0 {
+			return nil
+		}
+		mo, err1 := strconv.Atoi(m[2])
+		day, err2 := strconv.Atoi(m[3])
+		if err1 != nil || err2 != nil {
+			return nil
+		}
+		var hour, min, sec int
+		if len(m) >= 6 && m[4] != "" && m[5] != "" {
+			h, errH := strconv.Atoi(m[4])
+			mi, errM := strconv.Atoi(m[5])
+			if errH != nil || errM != nil {
+				return nil
+			}
+			hour, min = h, mi
+			if isEnd {
+				sec = 59
+			}
+		} else if isEnd {
+			hour, min, sec = 23, 59, 59
+		} else {
+			hour, min, sec = 10, 0, 0
+		}
+		t := time.Date(year, time.Month(mo), day, hour, min, sec, 0, utils.ShanghaiLocation)
+		return &t
 	}
 
 	parts := rePeriodSplit.Split(period, 2)
-	startAt := parseOne(parts[0], "")
+	startAt := parseOne(parts[0], 0, false)
 	if len(parts) < 2 {
-		return startAt, ""
+		return startAt, nil
 	}
-	startYear := ""
-	if len(startAt) >= 4 {
-		startYear = startAt[:4]
+	startYear := 0
+	if startAt != nil {
+		startYear = startAt.Year()
 	}
-	endAt := parseOne(parts[1], startYear)
+	endAt := parseOne(parts[1], startYear, true)
 	return startAt, endAt
 }

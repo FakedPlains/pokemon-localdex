@@ -547,9 +547,9 @@ func TestResolveLatestChampionsSeason(t *testing.T) {
 
 	_, err := db.Exec(`
 		INSERT INTO champions_seasons (id, season_code, regulation_code, start_at, end_at) VALUES
-			(8, 'M-8', 'M-C', '2026-11-04', '2026-12-02T09:59'),
-			(9, 'M-9', 'M-D', '2026-12-02', '2027-01-06T09:59'),
-			(10, 'M-10', 'M-E', '2027-01-06', '2027-02-03T09:59');
+			(8, 'M-8', 'M-C', '2026-11-04 10:00:00+08:00', '2026-12-02 09:59:59+08:00'),
+			(9, 'M-9', 'M-D', '2026-12-02 10:00:00+08:00', '2027-01-06 09:59:59+08:00'),
+			(10, 'M-10', 'M-E', '2027-01-06 10:00:00+08:00', '2027-02-03 09:59:59+08:00');
 	`)
 	if err != nil {
 		t.Fatalf("seed seasons: %v", err)

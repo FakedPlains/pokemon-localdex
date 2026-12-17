@@ -15,6 +15,7 @@
 | **了解全局架构 / 部署调整** | [`docs/architecture/overview.md`](docs/architecture/overview.md) | `Makefile`, `docker-compose.yml`, `deploy/` | 按涉及服务验证 |
 | **Schema / Store / Service 变更** | [`docs/architecture/database.md`](docs/architecture/database.md), [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) | `backend/schema/`, `backend/internal/store/`, `backend/internal/service/` | `make test-go` |
 | **API 路由 / 中间件 / 图片代理** | [`docs/architecture/api.md`](docs/architecture/api.md) | `backend/internal/api/`, `backend/cmd/api/` | `make test-go` |
+| **Worker 定时任务 / 运维探针** | [`docs/architecture/worker.md`](docs/architecture/worker.md) | `backend/cmd/worker/`, `backend/internal/worker/`, `backend/internal/scheduler/` | `cd backend && go test -v ./internal/worker/... ./internal/scheduler/...` |
 | **伤害计算引擎 / Smogon Bundle** | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) | `backend/internal/battle/`, `scripts/build-smogon-bundle.mjs` | `cd backend && go test -v ./internal/battle/...` |
 | **Go 爬虫解析 / 写库 / 形态规则** | [`docs/architecture/crawler.md`](docs/architecture/crawler.md) | `backend/cmd/crawler/`, `backend/internal/crawler/` | 小范围 `--dry-run` + `cd backend && go test -v ./internal/crawler/...` |
 | **Web SPA 页面 / 组件 / 样式** | [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md), [`docs/architecture/api.md`](docs/architecture/api.md) | `frontend/web/`, `frontend/shared-types/` | `make build-web && make test-web`（UI 改动需浏览器核验） |
@@ -29,10 +30,10 @@
 
 - `backend/`：纯 Go 后端与爬虫模块
   - `backend/cmd/api`：纯 Go HTTP API 入口（Cobra，通过 `DATABASE_URL` 连接 PostgreSQL 16；**不托管前端静态资源**）。
-  - `backend/cmd/worker`：独立后台定时任务服务入口（Cobra + `internal/scheduler`，按 cron 调度 `usage-sync` 及未来各类非爬虫后台定时任务，暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`）。
+  - `backend/cmd/worker`：独立后台定时任务服务薄入口（Cobra，解析全局配置并调用 `internal/worker.New`）。
   - `backend/cmd/crawler`：一次性 Go 爬虫 CLI（Cobra + Colly + goquery，用于手动或按需采集 52Poké Wiki 与 pokechamdb.com）。
-  - `backend/cmd/migrate`：历史 SQLite 备份 → PostgreSQL 批量迁移 CLI（`pgx.CopyFrom` 导入 + 重置序列 + 行数校验）。
   - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、图片代理与中间件（仅依赖 `internal/service`，严禁导入 `internal/store` 或 `internal/battle`）。
+  - `backend/internal/worker`：定时任务应用装配与插件注册层（`worker.go`、`module.go`、`job_*.go`，支持 `jobs.json` 声明式配置，与 `internal/api` 对称）。
   - `backend/internal/scheduler`：通用多任务 Cron 调度器与运维探针 HTTP 层（`robfig/cron/v3`，按任务独立单飞锁、`/healthz` `/status` `POST /trigger[/{job}]`、优雅停机，零业务耦合）。
   - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步与 `battle.NameLookup` 适配器（单向依赖 `internal/store` 与 `internal/battle`）。
   - `backend/internal/store`：纯单表 GORM ORM 模型与原子查询层（PostgreSQL 16，全链路锁定 `Asia/Shanghai` 时区，零跨模型调用、零 `internal/battle` 依赖）。
@@ -94,12 +95,12 @@ cd frontend && npm install
 
 # 本地开发（PostgreSQL 16）
 make db-up            # 启动本地 postgres:16-alpine (:5432)
-make migrate-pg       # 从历史 SQLite 备份导入 PostgreSQL
 make dev-api          # 启动 Go API (:3030, 连接 DATABASE_URL)
+make dev-worker       # 启动 Go Worker (:3031, 连接 DATABASE_URL)
 make dev-web          # 启动 Web Vite (:5173, 代理 /api -> :3030)
 
 # 编译与测试
-make build-api && make build-crawler && make build-migrate
+make build-api && make build-worker && make build-crawler
 make build-web
 make test-go          # cd backend && go test -v ./...
 make test-web         # cd frontend && npm run check:web:type && npm run check:web:unit

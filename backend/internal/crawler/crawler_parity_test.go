@@ -491,7 +491,9 @@ func TestCatalogParsersAndFieldEffects(t *testing.T) {
 	  <tr><td>M-3</td><td>2026年5月1日 ~ 6月1日9:59</td><td><a href="#">M-A</a></td></tr>
 	</table>`
 	seasons := ParseChampionsSeasonsPage(seasonsHTML)
-	if len(seasons) != 1 || seasons[0].StartAt != "2026-05-01" || seasons[0].EndAt != "2026-06-01T09:59" {
+	if len(seasons) != 1 || seasons[0].StartAt == nil || seasons[0].EndAt == nil ||
+		seasons[0].StartAt.Format("2006-01-02T15:04:05-07:00") != "2026-05-01T10:00:00+08:00" ||
+		seasons[0].EndAt.Format("2006-01-02T15:04:05-07:00") != "2026-06-01T09:59:59+08:00" {
 		t.Errorf("champions season parse mismatch: %+v", seasons)
 	}
 	champItemsHTML := `<div class="mw-parser-output">

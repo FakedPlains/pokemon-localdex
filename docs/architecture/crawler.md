@@ -71,7 +71,7 @@ backend/
 | `form-changes` | 根据已有形态推导 Mega / 超极巨化形态变化链 | 支持 `--dry-run` |
 | `form-items` | 刷新 `pokemon_forms.required_item_id`（Mega 石/原始回归等） | 支持 `--dry-run` |
 | `learnsets` | 采集各世代可学招式表（最耗时） | 同 `pokemon` + `--generations 1,9`（`99`=Champions） |
-| `champions` | 采集 Champions 赛季、赛制、可用宝可梦池与主系列道具池 | 支持 `--refresh-raw`、`--dry-run` |
+| `champions` | 采集 Champions 赛季、赛制、可用宝可梦池与主系列道具池（与 Worker `champions-sync` 共享 `service.ChampionsSyncService`） | 支持 `--scopes`、`--force`、`--allow-shrink`、`--refresh-raw`、`--dry-run` |
 | `field-effects` | 采集天气/场地/异常状态/场侧/全场效果与世代记录 | 支持 `--name`、`--dry-run` |
 | `usage` | 从 pokechamdb 采集排位使用率（写库后自动执行一次 relink） | `--season M-2`（必填）、`--format single\|double\|tournament`、`--event-id`、`--limit`、`--pokemon`、`--interval` |
 | `usage-relink` | 离线回填 `champions_usage_*` 中缺失的外键 ID（不访问网络） | 清理日文名正规化后与中文名冲突的残留行 |

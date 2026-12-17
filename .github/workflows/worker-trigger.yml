@@ -12,14 +12,15 @@ on:
           - trigger
           - status
       job:
-        description: "Registered worker job name (used when action=trigger; add new jobs here when registered in backend/cmd/worker)"
+        description: "Registered worker job name (used when action=trigger; add new jobs here when registered in backend/internal/worker)"
         required: true
         default: "usage-sync"
         type: choice
         options:
           - usage-sync
+          - champions-sync
       params:
-        description: 'Optional JSON object of per-run job params (e.g. {"season":"M-9","formats":"double","limit":10,"dryRun":true,"snapshotDate":"2026-12-14"})'
+        description: 'Optional JSON object of per-run job params (usage-sync: {"season":"M-8,M-9","formats":"single,double","dryRun":true}; champions-sync: {"scopes":"seasons,regulations,items","dryRun":true,"ignoreWindow":true})'
         required: false
         default: ""
         type: string

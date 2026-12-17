@@ -56,16 +56,29 @@ type UsagePokemonDetail struct {
 
 // ParseUsageList parses pokechamdb ranking snapshot JSON (or legacy RSC HTML fallback).
 func ParseUsageList(raw string) []UsagePokemonEntry {
+	entries, _ := ParseUsageListWithMeta(raw)
+	return entries
+}
+
+// ParseUsageListWithMeta parses pokechamdb ranking snapshot JSON (or legacy RSC HTML fallback)
+// and returns both the ranked Pokemon entries and the upstream snapshot updatedAt timestamp (if present).
+func ParseUsageListWithMeta(raw string) ([]UsagePokemonEntry, string) {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, "{") {
 		var snapshot struct {
-			Entries []struct {
+			UpdatedAt    string `json:"updatedAt"`
+			UpdatedAtSnk string `json:"updated_at"`
+			Entries      []struct {
 				Rank        int    `json:"rank"`
 				PokemonJa   string `json:"pokemonJa"`
 				PokemonSlug string `json:"pokemonSlug"`
 			} `json:"entries"`
 		}
 		if err := json.Unmarshal([]byte(trimmed), &snapshot); err == nil && len(snapshot.Entries) > 0 {
+			updatedAt := strings.TrimSpace(snapshot.UpdatedAt)
+			if updatedAt == "" {
+				updatedAt = strings.TrimSpace(snapshot.UpdatedAtSnk)
+			}
 			seen := make(map[string]bool)
 			out := make([]UsagePokemonEntry, 0, len(snapshot.Entries))
 			for _, item := range snapshot.Entries {
@@ -81,10 +94,10 @@ func ParseUsageList(raw string) []UsagePokemonEntry {
 					NameJa: strings.TrimSpace(item.PokemonJa),
 				})
 			}
-			return out
+			return out, updatedAt
 		}
 	}
-	return parseUsageListRSC(raw)
+	return parseUsageListRSC(raw), ""
 }
 
 // ParseUsageDetail parses pokechamdb Pokemon detail snapshot JSON (or legacy RSC HTML fallback).

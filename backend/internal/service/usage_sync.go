@@ -50,6 +50,7 @@ type UsageEvSpreadEntry struct {
 type UsageListSnapshot struct {
 	Entries   []UsagePokemonEntry
 	FetchedAt string
+	UpdatedAt string // upstream snapshot timestamp (e.g. pokechamdb updatedAt with timezone)
 }
 
 type UsagePokemonDetail struct {
@@ -75,7 +76,7 @@ type UsageSyncRepo interface {
 	WithTx(ctx context.Context, fn func(tx UsageSyncRepo) error) error
 
 	FindChampionsSeasonByCode(ctx context.Context, seasonCode string) (*store.ChampionsSeasonModel, error)
-	FindLatestActiveChampionsSeason(ctx context.Context, today string) (*store.ChampionsSeasonModel, error)
+	FindLatestActiveChampionsSeason(ctx context.Context, now time.Time) (*store.ChampionsSeasonModel, error)
 
 	ListAllPokemonForResolve(ctx context.Context) ([]store.PokemonModel, error)
 	ListAllPokemonFormsForResolve(ctx context.Context) ([]store.PokemonFormModel, error)
@@ -124,28 +125,42 @@ func (r *storeUsageRepo) WithTx(ctx context.Context, fn func(tx UsageSyncRepo) e
 // ── Sync Request & Result DTOs ──
 
 type UsageSyncRequest struct {
-	Season       string
+	Season       string // single or comma-separated season codes (e.g. "latest", "M-9", "M-8,M-9")
 	Formats      string // "single", "double", "all", "single,double", or "tournament"
 	EventID      string
 	Limit        int
 	Pokemon      []string
 	DryRun       bool
-	SnapshotDate string // optional "YYYY-MM-DD" (Asia/Shanghai); empty defaults to T-1 of fetchedAt
+	SnapshotDate string // optional "YYYY-MM-DD" (Asia/Shanghai); empty prefers upstream updatedAt, then T-1 of fetchedAt
 }
 
 type UsageFormatStat struct {
+	SeasonID     int    `json:"seasonId,omitempty"`
+	SeasonCode   string `json:"seasonCode,omitempty"`
 	Format       string `json:"format"`
+	SnapshotDate string `json:"snapshotDate,omitempty"`
+	UpdatedAt    string `json:"updatedAt,omitempty"`
 	PokemonCount int    `json:"pokemonCount"`
 	DetailOK     int    `json:"detailOk"`
 	DetailErrors int    `json:"detailErrors"`
 }
 
-type UsageRunSummary struct {
+type UsageSeasonSummary struct {
 	SeasonID     int               `json:"seasonId"`
 	SeasonCode   string            `json:"seasonCode"`
 	SnapshotDate string            `json:"snapshotDate,omitempty"`
-	Formats      []string          `json:"formats"`
+	UpdatedAt    string            `json:"updatedAt,omitempty"`
 	Results      []UsageFormatStat `json:"results"`
+}
+
+type UsageRunSummary struct {
+	SeasonID     int                  `json:"seasonId"`
+	SeasonCode   string               `json:"seasonCode"`
+	SnapshotDate string               `json:"snapshotDate,omitempty"`
+	UpdatedAt    string               `json:"updatedAt,omitempty"`
+	Formats      []string             `json:"formats"`
+	Seasons      []UsageSeasonSummary `json:"seasons,omitempty"`
+	Results      []UsageFormatStat    `json:"results"`
 }
 
 type UsageRelinkStats struct {
@@ -200,6 +215,30 @@ func ValidateUsageFormats(raw string) ([]string, error) {
 	return out, nil
 }
 
+// ParseUsageSeasons splits a comma-separated season string into a deduplicated,
+// order-preserving list of season tokens. Empty input defaults to ["latest"].
+func ParseUsageSeasons(raw string) []string {
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]bool, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		tok := strings.TrimSpace(part)
+		if tok == "" {
+			continue
+		}
+		key := strings.ToLower(tok)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, tok)
+	}
+	if len(out) == 0 {
+		return []string{"latest"}
+	}
+	return out
+}
+
 // ParseUsageSnapshotDate parses an optional YYYY-MM-DD snapshot date in Asia/Shanghai.
 // Returns (zero, false, nil) when raw is empty.
 func ParseUsageSnapshotDate(raw string) (time.Time, bool, error) {
@@ -245,8 +284,8 @@ func NewUsageSyncWithRepo(repo UsageSyncRepo, src UsageSource) *UsageSyncService
 func (s *UsageSyncService) resolveSeason(ctx context.Context, season string) (int, string, error) {
 	trimmed := strings.TrimSpace(season)
 	if trimmed == "" || strings.EqualFold(trimmed, "latest") {
-		today := utils.FormatShanghaiDate(s.nowFn())
-		row, err := s.repo.FindLatestActiveChampionsSeason(ctx, today)
+		now := s.nowFn().In(utils.ShanghaiLocation)
+		row, err := s.repo.FindLatestActiveChampionsSeason(ctx, now)
 		if err != nil {
 			return 0, "", err
 		}
@@ -265,7 +304,63 @@ func (s *UsageSyncService) resolveSeason(ctx context.Context, season string) (in
 	return row.ID, row.SeasonCode, nil
 }
 
-// Sync fetches ranked usage lists and per-Pokemon detail snapshots for the requested season/formats,
+type resolvedSeason struct {
+	id   int
+	code string
+}
+
+func (s *UsageSyncService) resolveSeasons(ctx context.Context, season string) ([]resolvedSeason, error) {
+	tokens := ParseUsageSeasons(season)
+	out := make([]resolvedSeason, 0, len(tokens))
+	seenID := make(map[int]bool, len(tokens))
+	for _, tok := range tokens {
+		id, code, err := s.resolveSeason(ctx, tok)
+		if err != nil {
+			return nil, err
+		}
+		if seenID[id] {
+			continue
+		}
+		seenID[id] = true
+		out = append(out, resolvedSeason{id: id, code: code})
+	}
+	return out, nil
+}
+
+// resolveSnapshotDate computes the daily snapshot_date (00:00:00 Asia/Shanghai) and normalized
+// upstream updatedAt RFC3339 string with strict precedence:
+//  1. Explicit req.SnapshotDate override (when provided)
+//  2. Upstream listSnap.UpdatedAt converted to Asia/Shanghai calendar date
+//  3. Fallback T-1 of fetchedAt (when updatedAt is missing or unparseable)
+func (s *UsageSyncService) resolveSnapshotDate(
+	fetchedAt time.Time,
+	rawUpdatedAt string,
+	override time.Time,
+	hasOverride bool,
+) (snapshotDate time.Time, normalizedUpdatedAt string) {
+	var parsedUpdated time.Time
+	hasUpdated := false
+	if trimmed := strings.TrimSpace(rawUpdatedAt); trimmed != "" {
+		if parsed, err := utils.ParseTimestampShanghai(trimmed); err == nil {
+			parsedUpdated = parsed
+			hasUpdated = true
+			normalizedUpdatedAt = utils.FormatShanghaiRFC3339(parsed)
+		} else {
+			s.logf("[USAGE-SYNC] [warn] Failed to parse upstream updatedAt %q (%v); falling back to T-1 of fetchedAt.", trimmed, err)
+		}
+	}
+
+	switch {
+	case hasOverride:
+		return utils.ShanghaiDate(override), normalizedUpdatedAt
+	case hasUpdated:
+		return utils.ShanghaiDate(parsedUpdated), normalizedUpdatedAt
+	default:
+		return utils.ShanghaiPrevDate(fetchedAt), normalizedUpdatedAt
+	}
+}
+
+// Sync fetches ranked usage lists and per-Pokemon detail snapshots for the requested season(s)/formats,
 // persists them idempotently through the store layer, and runs a final ID relink pass.
 func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*UsageRunSummary, error) {
 	if s.repo == nil {
@@ -285,7 +380,7 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 		return nil, err
 	}
 
-	seasonID, seasonCode, err := s.resolveSeason(ctx, req.Season)
+	targetSeasons, err := s.resolveSeasons(ctx, req.Season)
 	if err != nil {
 		return nil, err
 	}
@@ -306,123 +401,166 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 	}
 
 	summary := &UsageRunSummary{
-		SeasonID:   seasonID,
-		SeasonCode: seasonCode,
+		SeasonID:   targetSeasons[0].id,
+		SeasonCode: targetSeasons[0].code,
 		Formats:    formats,
-		Results:    make([]UsageFormatStat, 0, len(formats)),
+		Seasons:    make([]UsageSeasonSummary, 0, len(targetSeasons)),
+		Results:    make([]UsageFormatStat, 0, len(targetSeasons)*len(formats)),
 	}
 	if hasSnapshotDateOverride {
 		summary.SnapshotDate = utils.FormatShanghaiDate(snapshotDateOverride)
 	}
 
-	for _, fmtName := range formats {
-		if err := ctx.Err(); err != nil {
-			return summary, err
+	for _, target := range targetSeasons {
+		seasonID := target.id
+		seasonCode := target.code
+		seasonSum := UsageSeasonSummary{
+			SeasonID:   seasonID,
+			SeasonCode: seasonCode,
+			Results:    make([]UsageFormatStat, 0, len(formats)),
 		}
-		s.logf("[USAGE-SYNC] Season: %s (id=%d), format=%s", seasonCode, seasonID, fmtName)
-
-		listSnap, err := s.source.FetchUsageList(ctx, seasonCode, fmtName, req.EventID)
-		if err != nil {
-			return summary, fmt.Errorf("fetch usage list (season=%s format=%s): %w", seasonCode, fmtName, err)
-		}
-		entries := listSnap.Entries
-		if len(entries) == 0 {
-			s.logf("[USAGE-SYNC] [warn] No Pokemon found in usage ranking snapshot (season=%s format=%s).", seasonCode, fmtName)
-			summary.Results = append(summary.Results, UsageFormatStat{Format: fmtName})
-			continue
+		if hasSnapshotDateOverride {
+			seasonSum.SnapshotDate = utils.FormatShanghaiDate(snapshotDateOverride)
 		}
 
-		jaToSlug := make(map[string]string, len(entries))
-		for _, e := range entries {
-			if e.NameJa != "" {
-				jaToSlug[e.NameJa] = e.Slug
+		for _, fmtName := range formats {
+			if err := ctx.Err(); err != nil {
+				return summary, err
 			}
-		}
+			s.logf("[USAGE-SYNC] Season: %s (id=%d), format=%s", seasonCode, seasonID, fmtName)
 
-		if len(filterSet) > 0 {
-			filtered := make([]UsagePokemonEntry, 0, len(entries))
+			listSnap, err := s.source.FetchUsageList(ctx, seasonCode, fmtName, req.EventID)
+			if err != nil {
+				return summary, fmt.Errorf("fetch usage list (season=%s format=%s): %w", seasonCode, fmtName, err)
+			}
+			entries := listSnap.Entries
+			if len(entries) == 0 {
+				s.logf("[USAGE-SYNC] [warn] No Pokemon found in usage ranking snapshot (season=%s format=%s).", seasonCode, fmtName)
+				emptyStat := UsageFormatStat{
+					SeasonID:   seasonID,
+					SeasonCode: seasonCode,
+					Format:     fmtName,
+				}
+				seasonSum.Results = append(seasonSum.Results, emptyStat)
+				summary.Results = append(summary.Results, emptyStat)
+				continue
+			}
+
+			jaToSlug := make(map[string]string, len(entries))
 			for _, e := range entries {
-				if filterSet[e.Slug] || filterSet[e.NameZh] {
-					filtered = append(filtered, e)
+				if e.NameJa != "" {
+					jaToSlug[e.NameJa] = e.Slug
 				}
 			}
-			entries = filtered
-		}
-		if req.Limit > 0 && len(entries) > req.Limit {
-			entries = entries[:req.Limit]
-		}
 
-		var slugToID map[string]int
-		if req.DryRun {
-			for _, e := range entries {
-				s.logf("  [dry-run] #%d %s (slug=%s)", e.Rank, e.NameZh, e.Slug)
+			if len(filterSet) > 0 {
+				filtered := make([]UsagePokemonEntry, 0, len(entries))
+				for _, e := range entries {
+					if filterSet[e.Slug] || filterSet[e.NameZh] {
+						filtered = append(filtered, e)
+					}
+				}
+				entries = filtered
 			}
-		} else {
+			if req.Limit > 0 && len(entries) > req.Limit {
+				entries = entries[:req.Limit]
+			}
+
 			fetchedAt := s.nowFn().In(utils.ShanghaiLocation)
 			if strings.TrimSpace(listSnap.FetchedAt) != "" {
 				if parsed, parseErr := utils.ParseTimestampShanghai(listSnap.FetchedAt); parseErr == nil {
 					fetchedAt = parsed
 				}
 			}
-			snapshotDate := utils.ShanghaiPrevDate(fetchedAt)
-			if hasSnapshotDateOverride {
-				snapshotDate = snapshotDateOverride
+			snapshotDate, normalizedUpdatedAt := s.resolveSnapshotDate(
+				fetchedAt,
+				listSnap.UpdatedAt,
+				snapshotDateOverride,
+				hasSnapshotDateOverride,
+			)
+			snapshotDateStr := utils.FormatShanghaiDate(snapshotDate)
+			if seasonSum.SnapshotDate == "" {
+				seasonSum.SnapshotDate = snapshotDateStr
+			}
+			if seasonSum.UpdatedAt == "" && normalizedUpdatedAt != "" {
+				seasonSum.UpdatedAt = normalizedUpdatedAt
 			}
 			if summary.SnapshotDate == "" {
-				summary.SnapshotDate = utils.FormatShanghaiDate(snapshotDate)
+				summary.SnapshotDate = snapshotDateStr
 			}
-			slugToID, err = s.upsertPokemonRankings(ctx, resolver, seasonID, fmtName, req.EventID, entries, fetchedAt, snapshotDate)
-			if err != nil {
-				return summary, err
+			if summary.UpdatedAt == "" && normalizedUpdatedAt != "" {
+				summary.UpdatedAt = normalizedUpdatedAt
 			}
-			s.logf("[USAGE-SYNC] Wrote %d usage_pokemon + daily rank records (snapshot_date=%s).",
-				len(slugToID), utils.FormatShanghaiDate(snapshotDate))
-		}
 
-		detailOK, detailErr := 0, 0
-		for idx, entry := range entries {
-			if err := ctx.Err(); err != nil {
-				return summary, err
-			}
-			detail, err := s.source.FetchPokemonDetail(ctx, entry.Slug, seasonCode, fmtName, req.EventID, jaToSlug)
-			if err != nil {
-				if ctx.Err() != nil {
-					return summary, ctx.Err()
-				}
-				s.logf("  [%d/%d] ERROR %s: %v", idx+1, len(entries), entry.Slug, err)
-				detailErr++
-				continue
-			}
-			if detail.NameZh == "" {
-				detail.NameZh = entry.NameZh
-			}
+			var slugToID map[string]int
 			if req.DryRun {
-				s.logf("  [%d/%d] dry-run %s: moves=%d items=%d abilities=%d natures=%d partners=%d evs=%d",
-					idx+1, len(entries), entry.Slug,
-					len(detail.Moves), len(detail.Items), len(detail.Abilities),
-					len(detail.Natures), len(detail.Partners), len(detail.EvSpreads))
-			} else {
-				uid := slugToID[entry.Slug]
-				if uid == 0 {
-					continue
+				s.logf("  [dry-run] snapshot_date=%s updatedAt=%s fetched_at=%s entries=%d",
+					snapshotDateStr, normalizedUpdatedAt, utils.FormatShanghaiRFC3339(fetchedAt), len(entries))
+				for _, e := range entries {
+					s.logf("  [dry-run] #%d %s (slug=%s)", e.Rank, e.NameZh, e.Slug)
 				}
-				stats, err := s.upsertPokemonDetail(ctx, resolver, uid, *detail)
+			} else {
+				slugToID, err = s.upsertPokemonRankings(ctx, resolver, seasonID, fmtName, req.EventID, entries, fetchedAt, snapshotDate)
 				if err != nil {
 					return summary, err
 				}
-				s.logf("  [%d/%d] %s: %v", idx+1, len(entries), entry.Slug, stats)
+				s.logf("[USAGE-SYNC] Wrote %d usage_pokemon + daily rank records (season=%s format=%s snapshot_date=%s updatedAt=%s).",
+					len(slugToID), seasonCode, fmtName, snapshotDateStr, normalizedUpdatedAt)
 			}
-			detailOK++
+
+			detailOK, detailErr := 0, 0
+			for idx, entry := range entries {
+				if err := ctx.Err(); err != nil {
+					return summary, err
+				}
+				detail, err := s.source.FetchPokemonDetail(ctx, entry.Slug, seasonCode, fmtName, req.EventID, jaToSlug)
+				if err != nil {
+					if ctx.Err() != nil {
+						return summary, ctx.Err()
+					}
+					s.logf("  [%d/%d] ERROR %s: %v", idx+1, len(entries), entry.Slug, err)
+					detailErr++
+					continue
+				}
+				if detail.NameZh == "" {
+					detail.NameZh = entry.NameZh
+				}
+				if req.DryRun {
+					s.logf("  [%d/%d] dry-run %s: moves=%d items=%d abilities=%d natures=%d partners=%d evs=%d",
+						idx+1, len(entries), entry.Slug,
+						len(detail.Moves), len(detail.Items), len(detail.Abilities),
+						len(detail.Natures), len(detail.Partners), len(detail.EvSpreads))
+				} else {
+					uid := slugToID[entry.Slug]
+					if uid == 0 {
+						continue
+					}
+					stats, err := s.upsertPokemonDetail(ctx, resolver, uid, *detail)
+					if err != nil {
+						return summary, err
+					}
+					s.logf("  [%d/%d] %s: %v", idx+1, len(entries), entry.Slug, stats)
+				}
+				detailOK++
+			}
+
+			s.logf("[USAGE-SYNC] Finished season=%s format=%s pokemon=%d details=%d errors=%d dryRun=%v",
+				seasonCode, fmtName, len(entries), detailOK, detailErr, req.DryRun)
+			stat := UsageFormatStat{
+				SeasonID:     seasonID,
+				SeasonCode:   seasonCode,
+				Format:       fmtName,
+				SnapshotDate: snapshotDateStr,
+				UpdatedAt:    normalizedUpdatedAt,
+				PokemonCount: len(entries),
+				DetailOK:     detailOK,
+				DetailErrors: detailErr,
+			}
+			seasonSum.Results = append(seasonSum.Results, stat)
+			summary.Results = append(summary.Results, stat)
 		}
 
-		s.logf("[USAGE-SYNC] Finished season=%s format=%s pokemon=%d details=%d errors=%d dryRun=%v",
-			seasonCode, fmtName, len(entries), detailOK, detailErr, req.DryRun)
-		summary.Results = append(summary.Results, UsageFormatStat{
-			Format:       fmtName,
-			PokemonCount: len(entries),
-			DetailOK:     detailOK,
-			DetailErrors: detailErr,
-		})
+		summary.Seasons = append(summary.Seasons, seasonSum)
 	}
 
 	if !req.DryRun {

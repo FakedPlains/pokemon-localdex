@@ -51,4 +51,25 @@ func TestParseTimestampShanghaiAndDate(t *testing.T) {
 	if !strings.HasSuffix(ts.Format(time.RFC3339), "+08:00") {
 		t.Fatalf("expected RFC3339 +08:00, got %s", ts.Format(time.RFC3339))
 	}
+
+	if got := FormatShanghaiRFC3339(time.Time{}); got != "" {
+		t.Fatalf("FormatShanghaiRFC3339(zero) = %q, want empty", got)
+	}
+	if got := FormatShanghaiRFC3339(ts); got != "2026-12-15T04:30:00+08:00" {
+		t.Fatalf("FormatShanghaiRFC3339 = %q, want 2026-12-15T04:30:00+08:00", got)
+	}
+	if got := FormatShanghaiRFC3339Ptr(nil); got != "" {
+		t.Fatalf("FormatShanghaiRFC3339Ptr(nil) = %q, want empty", got)
+	}
+	if got := FormatShanghaiRFC3339Ptr(&ts); got != "2026-12-15T04:30:00+08:00" {
+		t.Fatalf("FormatShanghaiRFC3339Ptr = %q, want 2026-12-15T04:30:00+08:00", got)
+	}
+	if got := NormalizeTimePtrShanghai(nil); got != nil {
+		t.Fatalf("NormalizeTimePtrShanghai(nil) = %v, want nil", got)
+	}
+	utc := time.Date(2026, 12, 14, 20, 30, 0, 0, time.UTC)
+	norm := NormalizeTimePtrShanghai(&utc)
+	if norm == nil || norm.Format(time.RFC3339) != "2026-12-15T04:30:00+08:00" {
+		t.Fatalf("NormalizeTimePtrShanghai(utc) = %v, want 2026-12-15T04:30:00+08:00", norm)
+	}
 }

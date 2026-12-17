@@ -45,6 +45,31 @@ func FormatShanghaiDate(t time.Time) string {
 	return t.In(ShanghaiLocation).Format("2006-01-02")
 }
 
+// FormatShanghaiRFC3339 formats t as RFC3339 in Asia/Shanghai, returning "" for zero time.
+func FormatShanghaiRFC3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.In(ShanghaiLocation).Format(time.RFC3339)
+}
+
+// FormatShanghaiRFC3339Ptr formats a *time.Time as RFC3339 in Asia/Shanghai, returning "" for nil/zero.
+func FormatShanghaiRFC3339Ptr(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return ""
+	}
+	return t.In(ShanghaiLocation).Format(time.RFC3339)
+}
+
+// NormalizeTimePtrShanghai returns a new *time.Time in Asia/Shanghai, or nil for nil/zero.
+func NormalizeTimePtrShanghai(t *time.Time) *time.Time {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	sh := t.In(ShanghaiLocation)
+	return &sh
+}
+
 // ParseTimestampShanghai parses common ISO-8601 / PostgreSQL / SQLite date-time strings
 // and normalizes the resulting time.Time to Asia/Shanghai.
 func ParseTimestampShanghai(raw string) (time.Time, error) {

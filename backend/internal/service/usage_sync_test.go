@@ -136,6 +136,7 @@ func TestUsageResolverRules(t *testing.T) {
 
 type mockUsageRepo struct {
 	season    *store.ChampionsSeasonModel
+	seasons   map[string]*store.ChampionsSeasonModel
 	pokes     []store.PokemonModel
 	forms     []store.PokemonFormModel
 	moves     []store.MoveModel
@@ -157,12 +158,17 @@ func (m *mockUsageRepo) WithTx(ctx context.Context, fn func(tx UsageSyncRepo) er
 	return fn(m)
 }
 func (m *mockUsageRepo) FindChampionsSeasonByCode(_ context.Context, code string) (*store.ChampionsSeasonModel, error) {
+	if m.seasons != nil {
+		if row, ok := m.seasons[code]; ok {
+			return row, nil
+		}
+	}
 	if m.season != nil && m.season.SeasonCode == code {
 		return m.season, nil
 	}
 	return nil, nil
 }
-func (m *mockUsageRepo) FindLatestActiveChampionsSeason(_ context.Context, _ string) (*store.ChampionsSeasonModel, error) {
+func (m *mockUsageRepo) FindLatestActiveChampionsSeason(_ context.Context, _ time.Time) (*store.ChampionsSeasonModel, error) {
 	return m.season, nil
 }
 func (m *mockUsageRepo) ListAllPokemonForResolve(_ context.Context) ([]store.PokemonModel, error) {
@@ -652,5 +658,140 @@ func TestUsageSyncSnapshotDateOverrideAndValidation(t *testing.T) {
 	}
 	if len(repo.usageRankDaily) != 1 || utils.FormatShanghaiDate(repo.usageRankDaily[0].SnapshotDate) != "2026-12-10" {
 		t.Fatalf("expected daily snapshot_date=2026-12-10, got %+v", repo.usageRankDaily)
+	}
+}
+
+func TestUsageSyncSnapshotDateFromUpdatedAt(t *testing.T) {
+	repo := &mockUsageRepo{
+		season: &store.ChampionsSeasonModel{ID: 9, SeasonCode: "M-9"},
+	}
+
+	var curUpdatedAt, curFetchedAt string
+	var curRank int
+	src := &mockUsageSource{
+		listFn: func(_ context.Context, _, _, _ string) (*UsageListSnapshot, error) {
+			return &UsageListSnapshot{
+				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: curRank, NameZh: "皮卡丘"}},
+				FetchedAt: curFetchedAt,
+				UpdatedAt: curUpdatedAt,
+			}, nil
+		},
+		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+			return &UsagePokemonDetail{Slug: slug}, nil
+		},
+	}
+
+	svc := NewUsageSyncWithRepo(repo, src)
+	svc.logf = func(string, ...any) {}
+
+	// Run 1: upstream updatedAt is 2026-12-14T20:00:00Z -> Asia/Shanghai 2026-12-15 04:00:00+08:00 -> snapshot_date=2026-12-15
+	// while job executes on 2026-12-16 04:00+08:00 (fetched_at must stay 2026-12-16T04:00:00+08:00)
+	curRank = 5
+	curUpdatedAt = "2026-12-14T20:00:00Z"
+	curFetchedAt = "2026-12-16T04:00:00+08:00"
+	sum, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-9", Formats: "double"})
+	if err != nil {
+		t.Fatalf("run 1 sync: %v", err)
+	}
+	if sum.SnapshotDate != "2026-12-15" || sum.UpdatedAt != "2026-12-15T04:00:00+08:00" {
+		t.Fatalf("unexpected summary after run 1: %+v", sum)
+	}
+	if len(repo.usageRankDaily) != 1 ||
+		utils.FormatShanghaiDate(repo.usageRankDaily[0].SnapshotDate) != "2026-12-15" ||
+		utils.FormatShanghaiRFC3339(repo.usageRankDaily[0].FetchedAt) != "2026-12-16T04:00:00+08:00" {
+		t.Fatalf("unexpected daily row after run 1: %+v", repo.usageRankDaily)
+	}
+
+	// Run 2: next day (2026-12-17 04:00+08:00), site did NOT update (same updatedAt) ->
+	// still overwrites snapshot_date=2026-12-15 (no duplicate row!), while fetched_at advances to 2026-12-17
+	curFetchedAt = "2026-12-17T04:00:00+08:00"
+	if _, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-9", Formats: "double"}); err != nil {
+		t.Fatalf("run 2 sync: %v", err)
+	}
+	if len(repo.usageRankDaily) != 1 {
+		t.Fatalf("expected 1 deduplicated daily row when updatedAt unchanged, got %d: %+v", len(repo.usageRankDaily), repo.usageRankDaily)
+	}
+	if utils.FormatShanghaiRFC3339(repo.usageRankDaily[0].FetchedAt) != "2026-12-17T04:00:00+08:00" {
+		t.Fatalf("expected fetched_at updated to execution time 2026-12-17T04:00:00+08:00, got %s",
+			utils.FormatShanghaiRFC3339(repo.usageRankDaily[0].FetchedAt))
+	}
+
+	// Run 3: site updates with +09:00 timestamp (2026-12-17T00:30:00+09:00 -> Asia/Shanghai 2026-12-16 23:30:00+08:00 -> 2026-12-16)
+	curRank = 3
+	curUpdatedAt = "2026-12-17T00:30:00+09:00"
+	curFetchedAt = "2026-12-18T04:00:00+08:00"
+	if _, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-9", Formats: "double"}); err != nil {
+		t.Fatalf("run 3 sync: %v", err)
+	}
+	if len(repo.usageRankDaily) != 2 || utils.FormatShanghaiDate(repo.usageRankDaily[1].SnapshotDate) != "2026-12-16" {
+		t.Fatalf("expected 2nd row with Shanghai date 2026-12-16 from +09:00 updatedAt, got %+v", repo.usageRankDaily)
+	}
+
+	// Run 4: explicit SnapshotDate overrides updatedAt
+	if _, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-9", Formats: "double", SnapshotDate: "2026-12-12"}); err != nil {
+		t.Fatalf("run 4 sync: %v", err)
+	}
+	if len(repo.usageRankDaily) != 3 || utils.FormatShanghaiDate(repo.usageRankDaily[2].SnapshotDate) != "2026-12-12" {
+		t.Fatalf("expected explicit snapshotDate override 2026-12-12, got %+v", repo.usageRankDaily)
+	}
+}
+
+func TestUsageSyncMultiSeasons(t *testing.T) {
+	if got := ParseUsageSeasons("M-8, M-9, m-8"); len(got) != 2 || got[0] != "M-8" || got[1] != "M-9" {
+		t.Fatalf("ParseUsageSeasons with comma Season = %v, want [M-8 M-9]", got)
+	}
+	if got := ParseUsageSeasons(""); len(got) != 1 || got[0] != "latest" {
+		t.Fatalf("ParseUsageSeasons empty = %v, want [latest]", got)
+	}
+
+	s8 := &store.ChampionsSeasonModel{ID: 8, SeasonCode: "M-8"}
+	s9 := &store.ChampionsSeasonModel{ID: 9, SeasonCode: "M-9"}
+	repo := &mockUsageRepo{
+		season:  s9,
+		seasons: map[string]*store.ChampionsSeasonModel{"M-8": s8, "M-9": s9},
+		pokes:   []store.PokemonModel{{ID: 25, NameZh: "皮卡丘"}},
+		forms:   []store.PokemonFormModel{{ID: 250, PokemonID: 25, FormType: "default", NameZh: "皮卡丘", NameEn: strPtr("Pikachu"), IsDefault: 1}},
+	}
+
+	var fetched []string
+	src := &mockUsageSource{
+		listFn: func(_ context.Context, season, format, _ string) (*UsageListSnapshot, error) {
+			fetched = append(fetched, season+":"+format)
+			updatedAt := "2026-12-01T12:00:00+08:00"
+			if season == "M-9" {
+				updatedAt = "2026-12-16T12:00:00+08:00"
+			}
+			return &UsageListSnapshot{
+				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: 1, NameZh: "皮卡丘"}},
+				FetchedAt: "2026-12-17T04:00:00+08:00",
+				UpdatedAt: updatedAt,
+			}, nil
+		},
+		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+			return &UsagePokemonDetail{Slug: slug}, nil
+		},
+	}
+
+	svc := NewUsageSyncWithRepo(repo, src)
+	svc.logf = func(string, ...any) {}
+
+	// Comma-separated seasons including "latest" + "M-9" (same season ID=9 -> deduplicated) + "M-8"
+	sum, err := svc.Sync(context.Background(), UsageSyncRequest{
+		Season:  "M-8,latest,M-9",
+		Formats: "double",
+	})
+	if err != nil {
+		t.Fatalf("multi-season Sync: %v", err)
+	}
+	if len(fetched) != 2 || fetched[0] != "M-8:double" || fetched[1] != "M-9:double" {
+		t.Fatalf("expected deduplicated fetches [M-8:double M-9:double], got %v", fetched)
+	}
+	if len(sum.Seasons) != 2 || sum.Seasons[0].SeasonCode != "M-8" || sum.Seasons[0].SnapshotDate != "2026-12-01" ||
+		sum.Seasons[1].SeasonCode != "M-9" || sum.Seasons[1].SnapshotDate != "2026-12-16" {
+		t.Fatalf("unexpected multi-season summary: %+v", sum.Seasons)
+	}
+	if len(repo.usagePokemon) != 2 || len(repo.usageRankDaily) != 2 {
+		t.Fatalf("expected 2 usage_pokemon and 2 daily rows across 2 seasons, got up=%d daily=%d",
+			len(repo.usagePokemon), len(repo.usageRankDaily))
 	}
 }
