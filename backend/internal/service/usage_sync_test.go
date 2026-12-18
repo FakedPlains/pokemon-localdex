@@ -640,7 +640,8 @@ func TestUsageSyncSnapshotDateFromUpdatedAt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run 1 sync: %v", err)
 	}
-	if len(sum) != 1 || sum[0].SnapshotDate != "2026-12-15" || sum[0].UpdatedAt != "2026-12-15T04:00:00+08:00" {
+	if len(sum) != 1 || len(sum[0].Results) != 1 ||
+		sum[0].Results[0].SnapshotDate != "2026-12-15" || sum[0].Results[0].UpdatedAt != "2026-12-15T04:00:00+08:00" {
 		t.Fatalf("unexpected summary after run 1: %+v", sum)
 	}
 	if len(repo.usageRankDaily) != 1 ||
@@ -725,8 +726,8 @@ func TestUsageSyncMultiSeasons(t *testing.T) {
 	if len(fetched) != 2 || fetched[0] != "M-8:double" || fetched[1] != "M-9:double" {
 		t.Fatalf("expected deduplicated fetches [M-8:double M-9:double], got %v", fetched)
 	}
-	if len(sum) != 2 || sum[0].SeasonCode != "M-8" || sum[0].SnapshotDate != "2026-12-01" ||
-		sum[1].SeasonCode != "M-9" || sum[1].SnapshotDate != "2026-12-16" {
+	if len(sum) != 2 || sum[0].SeasonCode != "M-8" || len(sum[0].Results) != 1 || sum[0].Results[0].SnapshotDate != "2026-12-01" ||
+		sum[1].SeasonCode != "M-9" || len(sum[1].Results) != 1 || sum[1].Results[0].SnapshotDate != "2026-12-16" {
 		t.Fatalf("unexpected multi-season summary: %+v", sum)
 	}
 	if len(repo.usagePokemon) != 2 || len(repo.usageRankDaily) != 2 {
