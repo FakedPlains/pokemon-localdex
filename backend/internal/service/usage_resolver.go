@@ -282,17 +282,17 @@ func (r *usageResolver) LookupBySlug(slug string) (*int, *int) {
 }
 
 // LookupPartner resolves a teammate slug/name into (pokemonID, formID).
-func (r *usageResolver) LookupPartner(slug, nameZh string) (*int, *int) {
+func (r *usageResolver) LookupPartner(slug, nameJa string) (*int, *int) {
 	if slug != "" && reUsageASCIIslug.MatchString(slug) {
 		if pid, fid := r.LookupBySlug(slug); pid != nil {
 			return pid, fid
 		}
 	}
-	if nameZh == "" {
+	if nameJa == "" {
 		return nil, nil
 	}
-	normName := nameZh
-	if alias, ok := UsageNameZhAliases[nameZh]; ok {
+	normName := nameJa
+	if alias, ok := UsageNameZhAliases[nameJa]; ok {
 		normName = alias
 	}
 	if pid := r.lookupPokemonByName(normName); pid != nil {

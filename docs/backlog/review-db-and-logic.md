@@ -185,7 +185,7 @@
 - [ ] **`BUG-03`** 修复 `GetPokemonCardPosition` 与 `ListPokemonCards` 分支一致性；`ListPokemon` / `GetPokemonEvolution` 补 `currentOnly = true`；修复 `GetPokemonUsage` 排序与队友去重键
 - [ ] **`BUG-04`** 改进 `build-smogon-bundle.mjs` 中 `typeEffectiveness` 与 `buildBreakdown` 逻辑（尽量复用 `smogon-calc` 结果而非硬编码/另算）；同步更新 `@fakedplains/smogon-calc` 补齐 Gen 0（Champions）105 个新增形态
 - [ ] **`DATA-01`** 重构 `evolution_chains` 为每家族单一规范 `chain_id`，形态变化改为动态关联
-- [ ] **`BUG-05`** 补齐 Champions 使用率 `诅咒之符 / 诅咒之躯 / 引爆` 别名并重跑 `relink`
+- [ ] **`BUG-05`** 补齐 Champions 使用率 `诅咒之符 / 诅咒之躯 / 引爆` 别名（`service/usage_resolver.go`）并重跑 `usage` 同步
 
 ### P2（长期演进与架构治理）
 - [ ] **`DATA-03`** 形态级 `height_m` / `weight_kg` / `introduced_generation`；招式补 `priority` / `target` / `crit_rate`

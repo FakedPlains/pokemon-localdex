@@ -16,6 +16,18 @@ func shanghaiTime(year int, month time.Month, day, hour, min, sec int) *time.Tim
 	return &t
 }
 
+func shanghaiTimeValue(year int, month time.Month, day, hour, min, sec int) time.Time {
+	return *shanghaiTime(year, month, day, hour, min, sec)
+}
+
+func testSeasonMeta() ChampionsPageMeta {
+	return ChampionsPageMeta{
+		URL:       "https://wiki.52poke.com/wiki/seasons",
+		Title:     "赛季（Champions）",
+		FetchedAt: shanghaiTime(2026, 12, 1, 4, 0, 0),
+	}
+}
+
 type mockChampionsSource struct {
 	seasonsSnap *ChampionsSeasonsSnapshot
 	regsSnap    *ChampionsRegulationsSnapshot
@@ -104,8 +116,8 @@ func (m *mockChampionsRepo) WithTx(_ context.Context, fn func(tx ChampionsSyncRe
 func (m *mockChampionsRepo) FindLatestChampionsSeasonEndAt(_ context.Context) (*time.Time, error) {
 	var maxT *time.Time
 	for _, s := range m.seasons {
-		if s.EndAt != nil && (maxT == nil || s.EndAt.After(*maxT)) {
-			cp := *s.EndAt
+		if !s.EndAt.IsZero() && (maxT == nil || s.EndAt.After(*maxT)) {
+			cp := s.EndAt
 			maxT = &cp
 		}
 	}
@@ -203,22 +215,27 @@ func (m *mockChampionsRepo) UpsertChampionsRegulation(_ context.Context, row *st
 	return row.ID, nil
 }
 
-func (m *mockChampionsRepo) UpsertChampionsSeason(_ context.Context, row *store.ChampionsSeasonModel) (int, error) {
-	m.upsertedSea = append(m.upsertedSea, row.SeasonCode)
-	for i := range m.seasons {
-		if m.seasons[i].SeasonCode == row.SeasonCode {
-			row.ID = m.seasons[i].ID
-			if row.RegulationID == nil {
-				row.RegulationID = m.seasons[i].RegulationID
+func (m *mockChampionsRepo) UpsertChampionsSeasons(_ context.Context, rows []store.ChampionsSeasonModel) (int, error) {
+	for i := range rows {
+		row := rows[i]
+		m.upsertedSea = append(m.upsertedSea, row.SeasonCode)
+		updated := false
+		for j := range m.seasons {
+			if m.seasons[j].SeasonCode == row.SeasonCode {
+				row.ID = m.seasons[j].ID
+				m.seasons[j] = row
+				updated = true
+				break
 			}
-			m.seasons[i] = *row
-			return row.ID, nil
 		}
+		if updated {
+			continue
+		}
+		m.nextSeaID++
+		row.ID = m.nextSeaID
+		m.seasons = append(m.seasons, row)
 	}
-	m.nextSeaID++
-	row.ID = m.nextSeaID
-	m.seasons = append(m.seasons, *row)
-	return row.ID, nil
+	return len(rows), nil
 }
 
 func (m *mockChampionsRepo) UpsertAndPruneChampionsRegulationPokemon(_ context.Context, regID int, rows []store.ChampionsRegulationPokemonModel) (int, error) {
@@ -292,14 +309,15 @@ func TestChampionsSyncWindowGating(t *testing.T) {
 		{ID: regID, RegulationCode: "M-D", Name: &regName, StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 3, 3, 9, 59, 59)},
 	}
 	repo.regPokes = []store.ChampionsRegulationPokemonModel{
-		{ID: 1, RegulationID: regID, PokemonID: intPtr(3), FormID: intPtr(301), MSPCode: "0003", NameZh: "妙蛙花", SortOrder: 1},
+		{ID: 1, RegulationID: regID, PokemonID: 3, FormID: 301, SortOrder: 1},
 	}
 	repo.seasons = []store.ChampionsSeasonModel{
-		{ID: 9, SeasonCode: "M-9", RegulationID: &regID, RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
+		{ID: 9, SeasonCode: "M-9", RegulationID: regID, RegulationCode: "M-D", StartAt: shanghaiTimeValue(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTimeValue(2027, 1, 6, 9, 59, 59)},
 	}
 
 	src := &mockChampionsSource{
 		seasonsSnap: &ChampionsSeasonsSnapshot{
+			Meta: testSeasonMeta(),
 			Seasons: []ChampionsSeasonInput{
 				{SeasonCode: "M-9", RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
 				{SeasonCode: "M-10", RegulationCode: "M-D", StartAt: shanghaiTime(2027, 1, 6, 10, 0, 0), EndAt: shanghaiTime(2027, 2, 3, 9, 59, 59)},
@@ -307,11 +325,11 @@ func TestChampionsSyncWindowGating(t *testing.T) {
 		},
 	}
 
-	svc := NewChampionsSyncWithRepo(repo, src)
+	svc := NewChampionsSeasonSyncWithRepo(repo, src)
 
 	// 4 days before M-9 end_at (2027-01-02 03:30) -> outside window, zero remote calls
 	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 2, 3, 30, 0) }
-	summary, err := svc.Sync(context.Background(), ChampionsSyncRequest{LeadDays: 3, IgnoreWindow: false})
+	summary, err := svc.Sync(context.Background(), ChampionsSeasonSyncRequest{LeadDays: 3, IgnoreWindow: false})
 	if err != nil {
 		t.Fatalf("outside-window Sync: %v", err)
 	}
@@ -320,9 +338,9 @@ func TestChampionsSyncWindowGating(t *testing.T) {
 			summary, src.seasonsCalls, src.regsCalls, src.itemsCalls)
 	}
 
-	// Exactly 3 days before M-9 end_at at 03:30 (2027-01-03 03:30) -> seasons due, regulations still far away
+	// Exactly 3 days before M-9 end_at at 03:30 (2027-01-03 03:30) -> seasons due
 	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 3, 3, 30, 0) }
-	summary, err = svc.Sync(context.Background(), ChampionsSyncRequest{LeadDays: 3, IgnoreWindow: false})
+	summary, err = svc.Sync(context.Background(), ChampionsSeasonSyncRequest{LeadDays: 3, IgnoreWindow: false})
 	if err != nil {
 		t.Fatalf("in-window Sync: %v", err)
 	}
@@ -330,13 +348,16 @@ func TestChampionsSyncWindowGating(t *testing.T) {
 		t.Fatalf("expected seasons-only sync, got summary=%+v calls=(%d,%d,%d)",
 			summary, src.seasonsCalls, src.regsCalls, src.itemsCalls)
 	}
-	if len(summary.Seasons.Added) != 1 || summary.Seasons.Added[0] != "M-10" {
-		t.Fatalf("expected M-10 added, got %+v", summary.Seasons)
+	if len(summary.Added) != 1 || summary.Added[0] != "M-10" {
+		t.Fatalf("expected M-10 added, got %+v", summary)
+	}
+	if len(repo.upsertedSea) != 1 || repo.upsertedSea[0] != "M-10" {
+		t.Fatalf("expected only the new season to be upserted, got %v", repo.upsertedSea)
 	}
 
 	// Next day (2027-01-04 03:30) -> latest season end_at has advanced to 2027-02-03, so back outside window!
 	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 4, 3, 30, 0) }
-	summary, err = svc.Sync(context.Background(), ChampionsSyncRequest{LeadDays: 3, IgnoreWindow: false})
+	summary, err = svc.Sync(context.Background(), ChampionsSeasonSyncRequest{LeadDays: 3, IgnoreWindow: false})
 	if err != nil {
 		t.Fatalf("post-advance Sync: %v", err)
 	}
@@ -345,7 +366,7 @@ func TestChampionsSyncWindowGating(t *testing.T) {
 	}
 }
 
-func TestChampionsSyncEscalatesOnNewRegulationRef(t *testing.T) {
+func TestChampionsRegulationSyncResolvesFormsWithoutSeasonEscalation(t *testing.T) {
 	repo := newMockChampionsRepo()
 	regID := 1
 	regName := "赛制M-D"
@@ -353,15 +374,16 @@ func TestChampionsSyncEscalatesOnNewRegulationRef(t *testing.T) {
 		{ID: regID, RegulationCode: "M-D", Name: &regName, StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 3, 3, 9, 59, 59)},
 	}
 	repo.regPokes = []store.ChampionsRegulationPokemonModel{
-		{ID: 1, RegulationID: regID, PokemonID: intPtr(3), FormID: intPtr(301), MSPCode: "0003", NameZh: "妙蛙花", SortOrder: 1},
+		{ID: 1, RegulationID: regID, PokemonID: 3, FormID: 301, SortOrder: 1},
 	}
 	repo.seasons = []store.ChampionsSeasonModel{
-		{ID: 9, SeasonCode: "M-9", RegulationID: &regID, RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
+		{ID: 9, SeasonCode: "M-9", RegulationID: regID, RegulationCode: "M-D", StartAt: shanghaiTimeValue(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTimeValue(2027, 1, 6, 9, 59, 59)},
 	}
 
 	// M-10 references brand-new regulation M-E even though latestRegEnd is still 2 months away
 	src := &mockChampionsSource{
 		seasonsSnap: &ChampionsSeasonsSnapshot{
+			Meta: testSeasonMeta(),
 			Seasons: []ChampionsSeasonInput{
 				{SeasonCode: "M-9", RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
 				{SeasonCode: "M-10", RegulationCode: "M-E", StartAt: shanghaiTime(2027, 1, 6, 10, 0, 0), EndAt: shanghaiTime(2027, 2, 3, 9, 59, 59)},
@@ -378,6 +400,7 @@ func TestChampionsSyncEscalatesOnNewRegulationRef(t *testing.T) {
 						{DexNumber: intPtr(26), MSPCode: "0026A", FormCode: "A", InferredFormType: "alola", NameZh: "雷丘（阿罗拉的样子）", SortOrder: 1},
 						{DexNumber: intPtr(6), MSPCode: "0006MX", FormCode: "MX", InferredFormType: "mega-x", NameZh: "喷火龙（超级进化X）", SortOrder: 2},
 						{DexNumber: intPtr(128), MSPCode: "0128", FormCode: "", InferredFormType: "paldea-combat", NameZh: "肯泰罗（帕底亚斗战种）", SortOrder: 3},
+						{DexNumber: intPtr(9999), MSPCode: "9999", FormCode: "", NameZh: "未知宝可梦", SortOrder: 4},
 					},
 				},
 			},
@@ -392,16 +415,29 @@ func TestChampionsSyncEscalatesOnNewRegulationRef(t *testing.T) {
 		},
 	}
 
-	svc := NewChampionsSyncWithRepo(repo, src)
-	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 3, 3, 30, 0) }
-
-	summary, err := svc.Sync(context.Background(), ChampionsSyncRequest{LeadDays: 3, IgnoreWindow: false})
+	seasonSvc := NewChampionsSeasonSyncWithRepo(repo, src)
+	seasonSvc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 3, 3, 30, 0) }
+	seasonSummary, err := seasonSvc.Sync(context.Background(), ChampionsSeasonSyncRequest{LeadDays: 3})
 	if err != nil {
-		t.Fatalf("escalated Sync: %v", err)
+		t.Fatalf("season sync: %v", err)
 	}
-	if !summary.Window.TriggeredByNewRegRef || src.regsCalls != 1 || src.itemsCalls != 1 {
-		t.Fatalf("expected escalation to regulations+items, got window=%+v calls=(%d,%d,%d)",
-			summary.Window, src.seasonsCalls, src.regsCalls, src.itemsCalls)
+	if src.regsCalls != 0 || src.itemsCalls != 0 {
+		t.Fatalf("season sync must not fetch regulations, calls=(%d,%d)", src.regsCalls, src.itemsCalls)
+	}
+	if len(seasonSummary.UnresolvedSeasons) != 1 || seasonSummary.UnresolvedSeasons[0].SeasonCode != "M-10" || seasonSummary.UnresolvedSeasons[0].RegulationCode != "M-E" || seasonSummary.UnresolvedSeasons[0].Reason != "regulation_id" {
+		t.Fatalf("expected unresolved season M-10/M-E, got %+v", seasonSummary.UnresolvedSeasons)
+	}
+	if len(seasonSummary.Added) != 0 || len(repo.upsertedSea) != 0 {
+		t.Fatalf("expected unresolved season to stay out of the database, added=%v upserted=%v", seasonSummary.Added, repo.upsertedSea)
+	}
+
+	svc := NewChampionsSyncWithRepo(repo, src)
+	summary, err := svc.Sync(context.Background(), ChampionsSyncRequest{Scopes: "regulations,items", IgnoreWindow: true})
+	if err != nil {
+		t.Fatalf("regulation sync: %v", err)
+	}
+	if src.seasonsCalls != 1 || src.regsCalls != 1 || src.itemsCalls != 1 {
+		t.Fatalf("expected one explicit regulation+items fetch, calls=(%d,%d,%d)", src.seasonsCalls, src.regsCalls, src.itemsCalls)
 	}
 	if summary.Items == nil || summary.Items.Linked != 2 || len(summary.Items.Unmatched) != 1 || summary.Items.Unmatched[0] != "未知新道具" {
 		t.Fatalf("unexpected items summary: %+v", summary.Items)
@@ -420,19 +456,91 @@ func TestChampionsSyncEscalatesOnNewRegulationRef(t *testing.T) {
 			m10 = &repo.seasons[i]
 		}
 	}
-	if regE == nil || m10 == nil || m10.RegulationID == nil || *m10.RegulationID != regE.ID {
-		t.Fatalf("expected M-10 linked to M-E, got regE=%+v m10=%+v", regE, m10)
+	if regE == nil || m10 != nil {
+		t.Fatalf("expected M-10 to stay out of the database until its regulation exists, got regE=%+v m10=%+v", regE, m10)
 	}
-
-	// Verify form resolution accuracy (alola, mega-x, paldea-combat)
-	formByMSP := make(map[string]int)
-	for _, rp := range repo.regPokes {
-		if rp.RegulationID == regE.ID && rp.FormID != nil {
-			formByMSP[rp.MSPCode] = *rp.FormID
+	linked, err := seasonSvc.Sync(context.Background(), ChampionsSeasonSyncRequest{IgnoreWindow: true})
+	if err != nil {
+		t.Fatalf("relink season sync: %v", err)
+	}
+	for i := range repo.seasons {
+		if repo.seasons[i].SeasonCode == "M-10" {
+			m10 = &repo.seasons[i]
 		}
 	}
-	if formByMSP["0026A"] != 2602 || formByMSP["0006MX"] != 602 || formByMSP["0128"] != 12802 {
-		t.Fatalf("unexpected form resolutions: %+v", formByMSP)
+	if m10 == nil || m10.RegulationID != regE.ID || len(linked.Added) != 1 || linked.Added[0] != "M-10" {
+		t.Fatalf("expected rerun to insert M-10 linked to M-E, got summary=%+v m10=%+v", linked, m10)
+	}
+
+	// Verify form resolution accuracy (alola, mega-x, paldea-combat) & unmatched pokemon skipped
+	formByPokemonID := make(map[int]int)
+	regEPokeCount := 0
+	for _, rp := range repo.regPokes {
+		if rp.RegulationID == regE.ID {
+			regEPokeCount++
+			formByPokemonID[rp.PokemonID] = rp.FormID
+		}
+	}
+	if regEPokeCount != 3 || formByPokemonID[26] != 2602 || formByPokemonID[6] != 602 || formByPokemonID[128] != 12802 {
+		t.Fatalf("unexpected form resolutions (count=%d): %+v", regEPokeCount, formByPokemonID)
+	}
+	if len(summary.UnmatchedPokemon) != 1 || summary.UnmatchedPokemon[0] != "未知宝可梦" {
+		t.Fatalf("expected unmatched pokemon recorded and skipped, got %+v", summary.UnmatchedPokemon)
+	}
+}
+
+func TestChampionsSeasonSyncRecordsMissingRegulation(t *testing.T) {
+	repo := newMockChampionsRepo()
+	regID := 1
+	regName := "赛制M-D"
+	repo.regs = []store.ChampionsRegulationModel{
+		{ID: regID, RegulationCode: "M-D", Name: &regName, StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 3, 3, 9, 59, 59)},
+	}
+	repo.seasons = []store.ChampionsSeasonModel{
+		{ID: 9, SeasonCode: "M-9", RegulationID: regID, RegulationCode: "M-D", StartAt: shanghaiTimeValue(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTimeValue(2027, 1, 6, 9, 59, 59)},
+	}
+
+	src := &mockChampionsSource{
+		seasonsSnap: &ChampionsSeasonsSnapshot{
+			Meta: testSeasonMeta(),
+			Seasons: []ChampionsSeasonInput{
+				{SeasonCode: "M-9", RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
+				{SeasonCode: "M-10", RegulationCode: "M-E", StartAt: shanghaiTime(2027, 1, 6, 10, 0, 0), EndAt: shanghaiTime(2027, 2, 3, 9, 59, 59)},
+				{SeasonCode: "M-11", RegulationCode: "M-D", StartAt: shanghaiTime(2027, 2, 3, 10, 0, 0)},
+			},
+		},
+	}
+
+	svc := NewChampionsSeasonSyncWithRepo(repo, src)
+	var logs []string
+	svc.logf = func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}
+
+	summary, err := svc.Sync(context.Background(), ChampionsSeasonSyncRequest{IgnoreWindow: true})
+	if err != nil {
+		t.Fatalf("season sync: %v", err)
+	}
+	if src.regsCalls != 0 || src.itemsCalls != 0 {
+		t.Fatalf("season sync must not fetch regulations or items, calls=(%d,%d)", src.regsCalls, src.itemsCalls)
+	}
+	if len(summary.UnresolvedSeasons) != 2 ||
+		summary.UnresolvedSeasons[0].SeasonCode != "M-10" || summary.UnresolvedSeasons[0].Reason != "regulation_id" ||
+		summary.UnresolvedSeasons[1].SeasonCode != "M-11" || summary.UnresolvedSeasons[1].Reason != "end_at" {
+		t.Fatalf("expected unresolved seasons M-10 and M-11, got %+v", summary.UnresolvedSeasons)
+	}
+	if len(summary.Added) != 0 || len(repo.upsertedSea) != 0 {
+		t.Fatalf("expected unresolved season to stay out of the database, added=%v upserted=%v", summary.Added, repo.upsertedSea)
+	}
+
+	for i := range repo.seasons {
+		if repo.seasons[i].SeasonCode == "M-10" || repo.seasons[i].SeasonCode == "M-11" {
+			t.Fatalf("expected %s not inserted, got %+v", repo.seasons[i].SeasonCode, repo.seasons[i])
+		}
+	}
+	joinedLogs := strings.Join(logs, "\n")
+	if !strings.Contains(joinedLogs, "Skipped seasons not written") {
+		t.Fatalf("expected unresolved regulation log, got %v", logs)
 	}
 }
 
@@ -447,20 +555,19 @@ func TestChampionsSyncSkipsUnchangedAndGuardsShrink(t *testing.T) {
 		repo.regPokes = append(repo.regPokes, store.ChampionsRegulationPokemonModel{
 			ID:           i,
 			RegulationID: regID,
-			PokemonID:    intPtr(3),
-			FormID:       intPtr(301),
-			MSPCode:      fmt.Sprintf("%04d", i),
-			NameZh:       fmt.Sprintf("宝可梦%d", i),
+			PokemonID:    i,
+			FormID:       i*100 + 1,
 			SortOrder:    i,
 		})
 	}
 	repo.seasons = []store.ChampionsSeasonModel{
-		{ID: 9, SeasonCode: "M-9", RegulationID: &regID, RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
+		{ID: 9, SeasonCode: "M-9", RegulationID: regID, RegulationCode: "M-D", StartAt: shanghaiTimeValue(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTimeValue(2027, 1, 6, 9, 59, 59)},
 	}
 
 	// 1. Exact same season -> skippedUnchanged=true, txCount=0
 	src := &mockChampionsSource{
 		seasonsSnap: &ChampionsSeasonsSnapshot{
+			Meta: testSeasonMeta(),
 			Seasons: []ChampionsSeasonInput{
 				{SeasonCode: "M-9", RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
 			},
@@ -480,8 +587,8 @@ func TestChampionsSyncSkipsUnchangedAndGuardsShrink(t *testing.T) {
 		},
 	}
 
-	svc := NewChampionsSyncWithRepo(repo, src)
-	summary, err := svc.Sync(context.Background(), ChampionsSyncRequest{Scopes: "seasons", IgnoreWindow: true})
+	seasonSvc := NewChampionsSeasonSyncWithRepo(repo, src)
+	summary, err := seasonSvc.Sync(context.Background(), ChampionsSeasonSyncRequest{IgnoreWindow: true})
 	if err != nil {
 		t.Fatalf("unchanged Sync: %v", err)
 	}
@@ -489,6 +596,7 @@ func TestChampionsSyncSkipsUnchangedAndGuardsShrink(t *testing.T) {
 		t.Fatalf("expected skippedUnchanged with 0 tx, got summary=%+v txCount=%d", summary, repo.txCount)
 	}
 
+	svc := NewChampionsSyncWithRepo(repo, src)
 	// 2. Shrink from 25 -> 1 pokemon blocked by default shrink guard
 	_, err = svc.Sync(context.Background(), ChampionsSyncRequest{Scopes: "regulations", IgnoreWindow: true})
 	if err == nil || !strings.Contains(err.Error(), "shrink guard") || repo.txCount != 0 {
@@ -496,9 +604,9 @@ func TestChampionsSyncSkipsUnchangedAndGuardsShrink(t *testing.T) {
 	}
 
 	// 3. Explicit allowShrink=true permits write
-	summary, err = svc.Sync(context.Background(), ChampionsSyncRequest{Scopes: "regulations", IgnoreWindow: true, AllowShrink: true})
-	if err != nil || !summary.Changed || repo.txCount != 1 {
-		t.Fatalf("expected allowShrink write to succeed, got summary=%+v err=%v txCount=%d", summary, err, repo.txCount)
+	regSummary, err := svc.Sync(context.Background(), ChampionsSyncRequest{Scopes: "regulations", IgnoreWindow: true, AllowShrink: true})
+	if err != nil || !regSummary.Changed || repo.txCount != 1 {
+		t.Fatalf("expected allowShrink write to succeed, got summary=%+v err=%v txCount=%d", regSummary, err, repo.txCount)
 	}
 }
 
@@ -512,8 +620,8 @@ func TestChampionsSyncScopedDBQueries(t *testing.T) {
 		{ID: 1, RegulationCode: "M-A", Name: &oldName, StartAt: shanghaiTime(2026, 3, 1, 10, 0, 0), EndAt: shanghaiTime(2026, 6, 1, 9, 59, 59)},
 	}
 	repo.regPokes = []store.ChampionsRegulationPokemonModel{
-		{ID: 1, RegulationID: 1, PokemonID: intPtr(3), FormID: intPtr(301), MSPCode: "0003", NameZh: "妙蛙花", SortOrder: 1},
-		{ID: 2, RegulationID: 2, PokemonID: intPtr(6), FormID: intPtr(601), MSPCode: "0006", NameZh: "喷火龙", SortOrder: 1},
+		{ID: 1, RegulationID: 1, PokemonID: 3, FormID: 301, SortOrder: 1},
+		{ID: 2, RegulationID: 2, PokemonID: 6, FormID: 601, SortOrder: 1},
 	}
 	repo.regItems = []store.ChampionsRegulationItemModel{
 		{ID: 1, RegulationID: 1, ItemID: 501, SortOrder: 1},
@@ -521,11 +629,12 @@ func TestChampionsSyncScopedDBQueries(t *testing.T) {
 	}
 	reg2ID := 2
 	repo.seasons = []store.ChampionsSeasonModel{
-		{ID: 9, SeasonCode: "M-9", RegulationID: &reg2ID, RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
+		{ID: 9, SeasonCode: "M-9", RegulationID: reg2ID, RegulationCode: "M-D", StartAt: shanghaiTimeValue(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTimeValue(2027, 1, 6, 9, 59, 59)},
 	}
 
 	src := &mockChampionsSource{
 		seasonsSnap: &ChampionsSeasonsSnapshot{
+			Meta: testSeasonMeta(),
 			Seasons: []ChampionsSeasonInput{
 				{SeasonCode: "M-9", RegulationCode: "M-D", StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 1, 6, 9, 59, 59)},
 			},
@@ -551,19 +660,19 @@ func TestChampionsSyncScopedDBQueries(t *testing.T) {
 		},
 	}
 
-	svc := NewChampionsSyncWithRepo(repo, src)
-	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 3, 3, 30, 0) }
+	seasonSvc := NewChampionsSeasonSyncWithRepo(repo, src)
+	seasonSvc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 3, 3, 30, 0) }
 
-	// 1. Season-only window hit (regs not due): uses lightweight count query, zero detail reads
-	if _, err := svc.Sync(context.Background(), ChampionsSyncRequest{LeadDays: 3, IgnoreWindow: false}); err != nil {
+	// 1. Season sync only reads regulation codes for linking. It does not count or load pools.
+	if _, err := seasonSvc.Sync(context.Background(), ChampionsSeasonSyncRequest{LeadDays: 3}); err != nil {
 		t.Fatalf("seasons window Sync: %v", err)
 	}
-	if len(repo.countQueryRegIDs) != 1 || len(repo.countQueryRegIDs[0]) != 1 || repo.countQueryRegIDs[0][0] != 2 {
-		t.Fatalf("expected lightweight count query only for regID=2, got %v", repo.countQueryRegIDs)
+	if len(repo.countQueryRegIDs) != 0 || len(repo.pokeQueryRegIDs) != 0 || len(repo.itemQueryRegIDs) != 0 {
+		t.Fatalf("expected no regulation pool queries during season sync, got count=%v poke=%v item=%v",
+			repo.countQueryRegIDs, repo.pokeQueryRegIDs, repo.itemQueryRegIDs)
 	}
-	if len(repo.pokeQueryRegIDs) != 0 || len(repo.itemQueryRegIDs) != 0 {
-		t.Fatalf("expected zero detail queries on seasons-only sync, got poke=%v item=%v", repo.pokeQueryRegIDs, repo.itemQueryRegIDs)
-	}
+
+	svc := NewChampionsSyncWithRepo(repo, src)
 
 	// 2. Regulations sync only queries pokemon for fetched regulation M-D (ID=2), never archived M-A (ID=1)
 	if _, err := svc.Sync(context.Background(), ChampionsSyncRequest{Scopes: "regulations", IgnoreWindow: true}); err != nil {

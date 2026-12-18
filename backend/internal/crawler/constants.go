@@ -20,11 +20,11 @@ const (
 	SilvallyPageURL        = "https://wiki.52poke.com/wiki/%E9%93%B6%E4%BC%B4%E6%88%98%E5%85%BD"
 	GenesectPageURL        = "https://wiki.52poke.com/wiki/%E7%9B%96%E8%AF%BA%E8%B5%9B%E5%85%8B%E7%89%B9"
 
-	DefaultUserAgent       = "Mozilla/5.0 (compatible; PokemonLocalDexBot/0.2; +local-personal-pokedex)"
+	// BrowserUserAgent is a normal desktop Chrome identifier shared by snapshot clients.
+	BrowserUserAgent       = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 	DefaultTimeout         = 30 * time.Second
 	DefaultRequestInterval = 1200 * time.Millisecond
 
-	PokechamdbBaseURL         = "https://pokechamdb.com"
 	PokechamdbSnapshotBaseURL = "https://pokechamdb.com/snapshots"
 	PokechamdbInterval        = 4 * time.Second
 	PokechamdbTimeout         = 45 * time.Second
@@ -115,7 +115,7 @@ var GameVersionInfo = map[string]GameVersionMeta{
 	"传说 阿尔宙斯": {8, "LA"}, "傳說 阿爾宙斯": {8, "LA"},
 	"传说阿尔宙斯": {8, "LA"}, "傳說阿爾宙斯": {8, "LA"},
 	"朱": {9, "SV"}, "紫": {9, "SV"}, "朱／紫": {9, "SV"}, "朱/紫": {9, "SV"},
-	"零之秘宝": {9, "SVT"},
+	"零之秘宝":   {9, "SVT"},
 	"传说 Z-A": {9, "ZA"}, "傳說 Z-A": {9, "ZA"},
 	"传说Z-A": {9, "ZA"}, "傳說Z-A": {9, "ZA"},
 	"宝可梦ZA": {9, "ZA"}, "寶可夢ZA": {9, "ZA"},

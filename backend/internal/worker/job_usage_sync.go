@@ -20,15 +20,13 @@ func init() {
 // usageSyncParams serves as both the declarative jobs.json params schema and
 // the POST /trigger/usage-sync runtime override payload.
 type usageSyncParams struct {
-	Season       string   `json:"season"`
-	Formats      string   `json:"formats"`
-	EventID      string   `json:"eventId"`
-	Limit        int      `json:"limit"`
-	Pokemon      []string `json:"pokemon"`
-	DryRun       bool     `json:"dryRun"`
-	RefreshRaw   bool     `json:"refreshRaw"`
-	Interval     float64  `json:"interval"`
-	SnapshotDate string   `json:"snapshotDate"`
+	Season     string   `json:"season"`
+	Formats    string   `json:"formats"`
+	Limit      int      `json:"limit"`
+	Pokemon    []string `json:"pokemon"`
+	DryRun     bool     `json:"dryRun"`
+	RefreshRaw bool     `json:"refreshRaw"`
+	Interval   float64  `json:"interval"`
 }
 
 func defaultUsageSyncParams() usageSyncParams {
@@ -49,9 +47,6 @@ func (p usageSyncParams) Validate() error {
 	}
 	if p.Interval <= 0 {
 		return fmt.Errorf("interval must be > 0")
-	}
-	if _, _, err := service.ParseUsageSnapshotDate(p.SnapshotDate); err != nil {
-		return err
 	}
 	return nil
 }
@@ -168,13 +163,11 @@ func (m *usageSyncModule) Register(
 				time.Duration(p.Interval*float64(time.Second)),
 			)
 			return service.NewUsageSync(st, src).Sync(ctx, service.UsageSyncRequest{
-				Season:       p.Season,
-				Formats:      p.Formats,
-				EventID:      p.EventID,
-				Limit:        p.Limit,
-				Pokemon:      p.Pokemon,
-				DryRun:       p.DryRun,
-				SnapshotDate: p.SnapshotDate,
+				Season:  p.Season,
+				Formats: p.Formats,
+				Limit:   p.Limit,
+				Pokemon: p.Pokemon,
+				DryRun:  p.DryRun,
 			})
 		},
 	})

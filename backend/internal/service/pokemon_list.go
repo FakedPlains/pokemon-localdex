@@ -180,11 +180,11 @@ func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters Pokemon
 		if r.ID > 0 {
 			usageIDs = append(usageIDs, r.ID)
 		}
-		if r.PokemonID != nil {
-			pids = append(pids, *r.PokemonID)
+		if r.PokemonID > 0 {
+			pids = append(pids, r.PokemonID)
 		}
-		if r.FormID != nil {
-			fids = append(fids, *r.FormID)
+		if r.FormID > 0 {
+			fids = append(fids, r.FormID)
 		}
 	}
 
@@ -215,11 +215,11 @@ func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters Pokemon
 
 	matched := make([]pokemonListRow, 0, len(usageRows))
 	for _, r := range usageRows {
-		if r.PokemonID == nil || r.FormID == nil {
+		if r.PokemonID <= 0 || r.FormID <= 0 {
 			continue
 		}
-		p, okP := pokeMap[*r.PokemonID]
-		f, okF := formMap[*r.FormID]
+		p, okP := pokeMap[r.PokemonID]
+		f, okF := formMap[r.FormID]
 		if !okP || !okF {
 			continue
 		}

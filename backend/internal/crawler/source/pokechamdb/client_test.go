@@ -34,7 +34,7 @@ func TestClientReadsCachedListAndDetailSnapshots(t *testing.T) {
 
 	client := NewClient(dir, false, time.Millisecond)
 
-	snap, err := client.FetchUsageList(context.Background(), "M-9", "single", "")
+	snap, err := client.FetchUsageList(context.Background(), "M-9", "single")
 	if err != nil {
 		t.Fatalf("FetchUsageList: %v", err)
 	}
@@ -43,11 +43,11 @@ func TestClientReadsCachedListAndDetailSnapshots(t *testing.T) {
 	}
 
 	jaToSlug := map[string]string{"ピカチュウ": "pikachu"}
-	detail, err := client.FetchPokemonDetail(context.Background(), "pikachu", "M-9", "single", "", jaToSlug)
+	detail, err := client.FetchPokemonDetail(context.Background(), "pikachu", "M-9", "single", jaToSlug)
 	if err != nil {
 		t.Fatalf("FetchPokemonDetail: %v", err)
 	}
-	if len(detail.Moves) != 1 || detail.Moves[0].NameZh != "１０まんボルト" || len(detail.Partners) != 1 || detail.Partners[0].Slug != "pikachu" {
+	if len(detail.Moves) != 1 || detail.Moves[0].Name != "１０まんボルト" || len(detail.Partners) != 1 || detail.Partners[0].Slug != "pikachu" {
 		t.Fatalf("unexpected detail: %+v", detail)
 	}
 }

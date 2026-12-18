@@ -76,16 +76,16 @@
 | 分组 | 表名 | 核心职责 |
 | --- | --- | --- |
 | **赛制与可用池（4 张，来自 52Poké）** | `champions_regulations` | 赛制主表（`regulation_code` UNIQUE、`start_at`/`end_at`/`source_fetched_at` 均为 `TIMESTAMPTZ` [Asia/Shanghai，默认起始 `10:00:00`、结束 `09:59:59`]、特别要素、持有物/时间规则；不存冗余 `period_text`） |
-| | `champions_seasons` | 赛季主表（`season_code` UNIQUE、关联 `regulation_id`、`start_at`/`end_at`/`source_fetched_at` 均为 `TIMESTAMPTZ` [Asia/Shanghai]；`periodText` 由 API service 层动态格式化输出） |
-| | `champions_regulation_pokemon` | 赛制可用宝可梦/形态池（含 `pokemon_id`, `form_id`, `msp_code`, `form_code`） |
-| | `champions_regulation_items` | 赛制可用主系列道具池（关联 `items.id`） |
-| **排位使用率（8 张，来自 pokechamdb.com）** | `champions_usage_pokemon` | 使用率主表（`season_id`, `format` (`single`/`double`), `event_id`, `pokemon_id`, `form_id`, `pokemon_slug`, `rank`, `fetched_at` `TIMESTAMPTZ`） |
+| | `champions_seasons` | 赛季主表（`season_code` UNIQUE；`regulation_id`、`start_at`、`end_at`、`source_url`、`source_fetched_at` 均 `NOT NULL`；`source_title` 可空；时间列为 `TIMESTAMPTZ` [Asia/Shanghai]；`periodText` 由 API service 层动态格式化输出） |
+| | `champions_regulation_pokemon` | 赛制可用宝可梦/形态池（纯 ID：`pokemon_id`、`form_id` 均 `NOT NULL`，`UNIQUE (regulation_id, form_id)`；未匹配条目跳过并记入同步摘要与日志） |
+| | `champions_regulation_items` | 赛制可用主系列道具池（纯 ID：`item_id NOT NULL`，`UNIQUE (regulation_id, item_id)`） |
+| **排位使用率（8 张，来自 pokechamdb.com）** | `champions_usage_pokemon` | 使用率主表（纯 ID：`season_id`, `format` (`single`/`double`), `event_id`, `pokemon_id NOT NULL`, `form_id NOT NULL`, `rank`, `fetched_at` `TIMESTAMPTZ`；`UNIQUE (season_id, format, event_id, form_id)`） |
 | | `champions_usage_rank_daily` | 每日排名变化窄表（`usage_pokemon_id` FK → `champions_usage_pokemon.id`, `snapshot_date` `DATE` [Asia/Shanghai], `rank` `SMALLINT`, `fetched_at` `TIMESTAMPTZ`；复合主键 `(usage_pokemon_id, snapshot_date)`，零字符串冗余） |
-| | `champions_usage_moves` | 常用招式及占比（`move_id`, `move_name_zh`, `rank`, `percentage`） |
-| | `champions_usage_items` | 常用道具及占比（`item_id`, `item_name_zh`, `rank`, `percentage`） |
-| | `champions_usage_abilities` | 常用特性及占比（`ability_id`, `ability_name_zh`, `rank`, `percentage`） |
-| | `champions_usage_natures` | 常用性格及占比（`nature_id` 1–25, `rank`, `percentage`） |
-| | `champions_usage_partners` | 常见队友形态级排名（`partner_pokemon_id`, `partner_form_id`, `partner_slug`, `rank`） |
+| | `champions_usage_moves` | 常用招式及占比（纯 ID：`move_id NOT NULL`, `rank`, `percentage`；`UNIQUE (usage_pokemon_id, move_id)`，读取时反查 `moves.name_zh`） |
+| | `champions_usage_items` | 常用道具及占比（纯 ID：`item_id NOT NULL`, `rank`, `percentage`；`UNIQUE (usage_pokemon_id, item_id)`，读取时反查 `items.name_zh`） |
+| | `champions_usage_abilities` | 常用特性及占比（纯 ID：`ability_id NOT NULL`, `rank`, `percentage`；`UNIQUE (usage_pokemon_id, ability_id)`，读取时反查 `abilities.name_zh`） |
+| | `champions_usage_natures` | 常用性格及占比（纯 ID：`nature_id` 1–25, `rank`, `percentage`；`UNIQUE (usage_pokemon_id, nature_id)`） |
+| | `champions_usage_partners` | 常见队友形态级排名（纯 ID：`partner_pokemon_id NOT NULL`, `partner_form_id NOT NULL`, `rank`；`UNIQUE (usage_pokemon_id, partner_form_id)`，读取时反查主表名称与立绘） |
 | | `champions_usage_ev_spreads` | 常用 EV/SP 分配及占比（`hp/atk/def/sp_atk/sp_def/speed`, `rank`, `percentage`） |
 
 ---

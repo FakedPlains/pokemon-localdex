@@ -104,7 +104,7 @@ type ChampionsSyncRepo interface {
 	ListAllItemsForResolve(ctx context.Context) ([]store.ItemModel, error)
 
 	UpsertChampionsRegulation(ctx context.Context, row *store.ChampionsRegulationModel) (int, error)
-	UpsertChampionsSeason(ctx context.Context, row *store.ChampionsSeasonModel) (int, error)
+	UpsertChampionsSeasons(ctx context.Context, rows []store.ChampionsSeasonModel) (int, error)
 	UpsertAndPruneChampionsRegulationPokemon(ctx context.Context, regID int, rows []store.ChampionsRegulationPokemonModel) (int, error)
 	UpsertAndPruneChampionsRegulationItems(ctx context.Context, regID int, rows []store.ChampionsRegulationItemModel) (int, error)
 }
@@ -122,8 +122,8 @@ func (r *storeChampionsRepo) WithTx(ctx context.Context, fn func(tx ChampionsSyn
 // ── Request & Summary DTOs ──
 
 type ChampionsSyncRequest struct {
-	Scopes       string // comma-separated: seasons, regulations, items, or all (empty = all)
-	LeadDays     int    // days before latest end_at to open sync window (default 3)
+	Scopes       string // regulations, items, or both (empty = regulations,items). Seasons are rejected.
+	LeadDays     int    // days before latest regulation end_at to open sync window (default 3)
 	IgnoreWindow bool   // bypass dynamic end_at window check (true for manual triggers / CLI)
 	Force        bool   // write even when in-memory diff reports unchanged
 	AllowShrink  bool   // allow >50% shrink in pokemon/item pools
@@ -133,25 +133,14 @@ type ChampionsSyncRequest struct {
 type ChampionsWindowDecision struct {
 	LeadDays              int    `json:"leadDays"`
 	IgnoreWindow          bool   `json:"ignoreWindow"`
-	LatestSeasonEndAt     string `json:"latestSeasonEndAt,omitempty"`
-	SeasonWindowStart     string `json:"seasonWindowStart,omitempty"`
-	SeasonsDue            bool   `json:"seasonsDue"`
 	LatestRegulationEndAt string `json:"latestRegulationEndAt,omitempty"`
 	RegulationWindowStart string `json:"regulationWindowStart,omitempty"`
 	RegulationsDue        bool   `json:"regulationsDue"`
-	TriggeredByNewRegRef  bool   `json:"triggeredByNewRegRef,omitempty"`
 }
 
 type ChampionsCountDiff struct {
 	Before int `json:"before"`
 	After  int `json:"after"`
-}
-
-type ChampionsSeasonsSyncStat struct {
-	Fetched               int      `json:"fetched"`
-	Added                 []string `json:"added,omitempty"`
-	Updated               []string `json:"updated,omitempty"`
-	UnresolvedRegulations []string `json:"unresolvedRegulations,omitempty"`
 }
 
 type ChampionsRegulationsSyncStat struct {
@@ -175,7 +164,6 @@ type ChampionsSyncSummary struct {
 	RequestedScopes      []string                      `json:"requestedScopes"`
 	ExecutedScopes       []string                      `json:"executedScopes,omitempty"`
 	Window               ChampionsWindowDecision       `json:"window"`
-	Seasons              *ChampionsSeasonsSyncStat     `json:"seasons,omitempty"`
 	Regulations          *ChampionsRegulationsSyncStat `json:"regulations,omitempty"`
 	Items                *ChampionsItemsSyncStat       `json:"items,omitempty"`
 	UnmatchedPokemon     []string                      `json:"unmatchedPokemon,omitempty"`
@@ -248,12 +236,8 @@ func hasScope(scopes []string, target string) bool {
 	return slices.Contains(scopes, target)
 }
 
-// Sync runs one Champions season/regulation/items synchronization cycle with:
-//  1. Dynamic window gating based on DB MAX(end_at) - leadDays (when IgnoreWindow=false)
-//  2. Automatic escalation to regulations+items when a newly fetched season references an unknown/empty regulation
-//  3. Safety guards (non-empty check + >50% shrink guard unless AllowShrink=true)
-//  4. In-memory diff to skip no-op DB transactions (unless Force=true)
-//  5. Single-transaction idempotent GORM upserts + prunes
+// Sync runs one Champions regulation and battle-item synchronization cycle.
+// Season rows are owned by ChampionsSeasonSyncService.
 func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncRequest) (*ChampionsSyncSummary, error) {
 	if s.repo == nil {
 		return nil, fmt.Errorf("champions sync repository is not configured")
@@ -262,7 +246,7 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 		return nil, fmt.Errorf("champions source is not configured")
 	}
 
-	scopes, err := ValidateChampionsSyncScopes(req.Scopes)
+	scopes, err := validateRegulationScopes(req.Scopes)
 	if err != nil {
 		return nil, err
 	}
@@ -272,32 +256,21 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 	}
 
 	now := s.nowFn().In(utils.ShanghaiLocation)
-	wantSeasons := hasScope(scopes, "seasons")
 	wantRegulations := hasScope(scopes, "regulations")
 	wantItems := hasScope(scopes, "items")
 
-	// 1. Evaluate dynamic sync window from DB latest end_at
-	latestSeasonEnd, err := s.repo.FindLatestChampionsSeasonEndAt(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("query latest champions season end_at: %w", err)
-	}
 	latestRegEnd, err := s.repo.FindLatestChampionsRegulationEndAt(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("query latest champions regulation end_at: %w", err)
 	}
-
-	seasonWindowStart, seasonsDue := evaluateSyncWindow(now, latestSeasonEnd, leadDays, req.IgnoreWindow)
 	regWindowStart, regsDue := evaluateSyncWindow(now, latestRegEnd, leadDays, req.IgnoreWindow)
 
 	window := ChampionsWindowDecision{
 		LeadDays:              leadDays,
 		IgnoreWindow:          req.IgnoreWindow,
-		LatestSeasonEndAt:     utils.FormatShanghaiRFC3339Ptr(latestSeasonEnd),
-		SeasonWindowStart:     utils.FormatShanghaiRFC3339Ptr(seasonWindowStart),
-		SeasonsDue:            wantSeasons && seasonsDue,
 		LatestRegulationEndAt: utils.FormatShanghaiRFC3339Ptr(latestRegEnd),
 		RegulationWindowStart: utils.FormatShanghaiRFC3339Ptr(regWindowStart),
-		RegulationsDue:        (wantRegulations || wantItems) && regsDue,
+		RegulationsDue:        regsDue,
 	}
 
 	summary := &ChampionsSyncSummary{
@@ -306,10 +279,10 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 		Window:          window,
 	}
 
-	if !window.SeasonsDue && !window.RegulationsDue {
+	if !window.RegulationsDue {
 		summary.SkippedOutsideWindow = true
-		s.logf("[CHAMPIONS-SYNC] Outside sync window (now=%s, seasonWindow=%s, regWindow=%s); skipping remote fetch.",
-			now.Format(time.RFC3339), window.SeasonWindowStart, window.RegulationWindowStart)
+		s.logf("[CHAMPIONS-REGULATION-SYNC] Outside sync window (now=%s, regWindow=%s); skipping remote fetch.",
+			now.Format(time.RFC3339), window.RegulationWindowStart)
 		return summary, nil
 	}
 
@@ -326,92 +299,13 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 		existingRegIDByCode[row.RegulationCode] = row.ID
 	}
 
-	var existingSeasonByCode map[string]store.ChampionsSeasonModel
-	if window.SeasonsDue {
-		existingSeasons, err := s.repo.ListChampionsSeasons(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("list existing champions_seasons: %w", err)
-		}
-		existingSeasonByCode = make(map[string]store.ChampionsSeasonModel, len(existingSeasons))
-		for _, row := range existingSeasons {
-			existingSeasonByCode[row.SeasonCode] = row
-		}
-	}
-
-	// 3. Fetch due upstream pages
 	var (
-		seasonsSnap *ChampionsSeasonsSnapshot
-		regsSnap    *ChampionsRegulationsSnapshot
-		itemsSnap   *ChampionsItemsSnapshot
+		regsSnap  *ChampionsRegulationsSnapshot
+		itemsSnap *ChampionsItemsSnapshot
 	)
 
-	fetchSeasons := window.SeasonsDue
-	fetchRegulations := wantRegulations && window.RegulationsDue
-	fetchItems := wantItems && window.RegulationsDue
-
-	if fetchSeasons {
-		if err := ctx.Err(); err != nil {
-			return summary, err
-		}
-		seasonsSnap, err = s.source.FetchSeasons(ctx)
-		if err != nil {
-			return summary, fmt.Errorf("fetch champions seasons: %w", err)
-		}
-		if len(seasonsSnap.Seasons) == 0 {
-			return summary, fmt.Errorf("champions seasons safety guard: parsed 0 seasons from upstream")
-		}
-		summary.ExecutedScopes = append(summary.ExecutedScopes, "seasons")
-
-		// Auto-escalate to regulations+items if a fetched season references an unknown
-		// or unpopulated regulation in DB (checked via lightweight GROUP BY count).
-		if !fetchRegulations && (wantRegulations || wantItems) {
-			escalateReasonSeason := ""
-			escalateReasonReg := ""
-			referencedRegIDs := make([]int, 0, len(seasonsSnap.Seasons))
-			seenRefID := make(map[int]bool, len(seasonsSnap.Seasons))
-
-			for _, se := range seasonsSnap.Seasons {
-				regRow, exists := existingRegByCode[se.RegulationCode]
-				if !exists {
-					escalateReasonSeason = se.SeasonCode
-					escalateReasonReg = se.RegulationCode
-					break
-				}
-				if !seenRefID[regRow.ID] {
-					seenRefID[regRow.ID] = true
-					referencedRegIDs = append(referencedRegIDs, regRow.ID)
-				}
-			}
-
-			if escalateReasonReg == "" && len(referencedRegIDs) > 0 {
-				pokeCounts, err := s.repo.CountChampionsRegulationPokemonByRegIDs(ctx, referencedRegIDs)
-				if err != nil {
-					return summary, fmt.Errorf("count champions_regulation_pokemon: %w", err)
-				}
-				for _, se := range seasonsSnap.Seasons {
-					regRow := existingRegByCode[se.RegulationCode]
-					if pokeCounts[regRow.ID] == 0 {
-						escalateReasonSeason = se.SeasonCode
-						escalateReasonReg = se.RegulationCode
-						break
-					}
-				}
-			}
-
-			if escalateReasonReg != "" {
-				summary.Window.TriggeredByNewRegRef = true
-				summary.Window.RegulationsDue = true
-				if wantRegulations {
-					fetchRegulations = true
-				}
-				if wantItems {
-					fetchItems = true
-				}
-				s.logf("[CHAMPIONS-SYNC] Season %s references new/empty regulation %s; escalating to fetch regulations/items.",
-					escalateReasonSeason, escalateReasonReg)
-			}
-		}
-	}
+	fetchRegulations := wantRegulations
+	fetchItems := wantItems
 
 	if fetchRegulations {
 		if err := ctx.Err(); err != nil {
@@ -531,21 +425,36 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 			}
 
 			pokeModels := make([]store.ChampionsRegulationPokemonModel, 0, len(reg.Pokemon))
+			seenFormID := make(map[int]bool, len(reg.Pokemon))
 			for _, p := range reg.Pokemon {
 				pid := resolver.LookupPokemonID(p.DexNumber, p.NameZh)
 				fid := resolver.LookupFormID(pid, p.NameZh, p.FormCode, p.InferredFormType)
-				if pid == nil && !unmatchedSeen[p.NameZh] {
-					unmatchedSeen[p.NameZh] = true
-					unmatchedPokes = append(unmatchedPokes, p.NameZh)
+				if pid == nil || fid == nil {
+					label := p.NameZh
+					if pid != nil && fid == nil && p.FormCode != "" {
+						label = fmt.Sprintf("%s (form=%s)", p.NameZh, p.FormCode)
+					}
+					if !unmatchedSeen[label] {
+						unmatchedSeen[label] = true
+						unmatchedPokes = append(unmatchedPokes, label)
+					}
+					continue
 				}
+				if seenFormID[*fid] {
+					continue
+				}
+				seenFormID[*fid] = true
 				pokeModels = append(pokeModels, store.ChampionsRegulationPokemonModel{
-					PokemonID: pid,
-					FormID:    fid,
-					MSPCode:   p.MSPCode,
-					FormCode:  nullableStringPtr(p.FormCode),
-					NameZh:    p.NameZh,
+					PokemonID: *pid,
+					FormID:    *fid,
 					SortOrder: p.SortOrder,
 				})
+			}
+			if !req.AllowShrink && beforeCount >= shrinkGuardMinExisting && len(pokeModels)*2 < beforeCount {
+				return summary, fmt.Errorf(
+					"champions regulation %s resolved pokemon shrink guard triggered: linked pokemon dropped from %d to %d (pass allowShrink=true to override)",
+					reg.RegulationCode, beforeCount, len(pokeModels),
+				)
 			}
 
 			name := reg.Name
@@ -647,75 +556,24 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 		}
 	}
 
-	var preparedSeasons []store.ChampionsSeasonModel
-	if seasonsSnap != nil {
-		seasonStat := &ChampionsSeasonsSyncStat{
-			Fetched: len(seasonsSnap.Seasons),
-		}
-		seaURL := nullableStringPtr(seasonsSnap.Meta.URL)
-		seaTitle := nullableStringPtr(seasonsSnap.Meta.Title)
-		seaFetched := utils.NormalizeTimePtrShanghai(seasonsSnap.Meta.FetchedAt)
-
-		knownRegCodes := make(map[string]bool, len(existingRegByCode)+len(preparedRegs))
-		for code := range existingRegByCode {
-			knownRegCodes[code] = true
-		}
-		for _, pr := range preparedRegs {
-			knownRegCodes[pr.model.RegulationCode] = true
-		}
-		unresolvedSeen := make(map[string]bool)
-
-		for _, se := range seasonsSnap.Seasons {
-			var regIDPtr *int
-			if id, ok := existingRegIDByCode[se.RegulationCode]; ok {
-				v := id
-				regIDPtr = &v
-			}
-			if !knownRegCodes[se.RegulationCode] && !unresolvedSeen[se.RegulationCode] {
-				unresolvedSeen[se.RegulationCode] = true
-				seasonStat.UnresolvedRegulations = append(seasonStat.UnresolvedRegulations, se.RegulationCode)
-			}
-
-			model := store.ChampionsSeasonModel{
-				SeasonCode:      se.SeasonCode,
-				RegulationID:    regIDPtr,
-				RegulationCode:  se.RegulationCode,
-				StartAt:         utils.NormalizeTimePtrShanghai(se.StartAt),
-				EndAt:           utils.NormalizeTimePtrShanghai(se.EndAt),
-				SourceURL:       seaURL,
-				SourceTitle:     seaTitle,
-				SourceFetchedAt: seaFetched,
-			}
-
-			existing, exists := existingSeasonByCode[se.SeasonCode]
-			willLinkNewReg := knownRegCodes[se.RegulationCode] && (regIDPtr == nil || (exists && existing.RegulationID == nil))
-			seasonChanged := !exists || willLinkNewReg || !sameSeasonMeta(existing, model)
-			if !exists {
-				seasonStat.Added = append(seasonStat.Added, se.SeasonCode)
-			} else if seasonChanged {
-				seasonStat.Updated = append(seasonStat.Updated, se.SeasonCode)
-			}
-			if seasonChanged {
-				anyChanged = true
-			}
-			preparedSeasons = append(preparedSeasons, model)
-		}
-		sort.Strings(seasonStat.UnresolvedRegulations)
-		summary.Seasons = seasonStat
-	}
-
 	sort.Strings(unmatchedPokes)
 	summary.UnmatchedPokemon = unmatchedPokes
+	if len(unmatchedPokes) > 0 {
+		s.logf("[CHAMPIONS-REGULATION-SYNC] Unmatched regulation pokemon skipped (%d): %v", len(unmatchedPokes), unmatchedPokes)
+	}
+	if summary.Items != nil && len(summary.Items.Unmatched) > 0 {
+		s.logf("[CHAMPIONS-REGULATION-SYNC] Unmatched regulation items skipped (%d): %v", len(summary.Items.Unmatched), summary.Items.Unmatched)
+	}
 	summary.Changed = anyChanged
 
 	if !anyChanged && !req.Force {
 		summary.SkippedUnchanged = true
-		s.logf("[CHAMPIONS-SYNC] Upstream data matches database (scopes=%v); skipping DB write.", summary.ExecutedScopes)
+		s.logf("[CHAMPIONS-REGULATION-SYNC] Upstream data matches database (scopes=%v); skipping DB write.", summary.ExecutedScopes)
 		return summary, nil
 	}
 
 	if req.DryRun {
-		s.logf("[CHAMPIONS-SYNC] [dry-run] scopes=%v changed=%v", summary.ExecutedScopes, anyChanged)
+		s.logf("[CHAMPIONS-REGULATION-SYNC] [dry-run] scopes=%v changed=%v", summary.ExecutedScopes, anyChanged)
 		return summary, nil
 	}
 
@@ -758,25 +616,38 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 			}
 		}
 
-		for i := range preparedSeasons {
-			se := preparedSeasons[i]
-			if id, ok := regIDByCode[se.RegulationCode]; ok && id > 0 {
-				v := id
-				se.RegulationID = &v
-			}
-			if _, err := tx.UpsertChampionsSeason(ctx, &se); err != nil {
-				return fmt.Errorf("upsert season %s: %w", se.SeasonCode, err)
-			}
-		}
-
 		return nil
 	})
 	if err != nil {
 		return summary, err
 	}
 
-	s.logf("[CHAMPIONS-SYNC] Synced scopes=%v changed=%v", summary.ExecutedScopes, anyChanged)
+	s.logf("[CHAMPIONS-REGULATION-SYNC] Synced scopes=%v changed=%v", summary.ExecutedScopes, anyChanged)
 	return summary, nil
+}
+
+// validateRegulationScopes accepts regulations and items. Empty or all means both.
+// Seasons are rejected because they belong to ChampionsSeasonSyncService.
+func validateRegulationScopes(raw string) ([]string, error) {
+	trimmed := strings.TrimSpace(strings.ToLower(raw))
+	if trimmed == "" || trimmed == "all" {
+		return []string{"regulations", "items"}, nil
+	}
+	scopes, err := ValidateChampionsSyncScopes(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		if scope == "seasons" {
+			return nil, fmt.Errorf("seasons scope belongs to champions season sync")
+		}
+		out = append(out, scope)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("champions regulation sync requires regulations and/or items")
+	}
+	return out, nil
 }
 
 // activeRegulationIDs returns IDs of regulations that have not yet ended at now
@@ -840,11 +711,9 @@ func sameSeasonMeta(existing, incoming store.ChampionsSeasonModel) bool {
 	if existing.RegulationCode != incoming.RegulationCode {
 		return false
 	}
-	if incoming.RegulationID != nil && !sameIntPtr(existing.RegulationID, incoming.RegulationID) {
-		return false
-	}
-	return sameTimePtr(existing.StartAt, incoming.StartAt) &&
-		sameTimePtr(existing.EndAt, incoming.EndAt)
+	return existing.RegulationID == incoming.RegulationID &&
+		existing.StartAt.Equal(incoming.StartAt) &&
+		existing.EndAt.Equal(incoming.EndAt)
 }
 
 func sameRegulationMeta(existing, incoming store.ChampionsRegulationModel) bool {
@@ -860,22 +729,16 @@ func sameRegulationPokemon(existing, incoming []store.ChampionsRegulationPokemon
 	if len(existing) != len(incoming) {
 		return false
 	}
-	byKey := make(map[string]store.ChampionsRegulationPokemonModel, len(existing))
+	byForm := make(map[int]store.ChampionsRegulationPokemonModel, len(existing))
 	for _, r := range existing {
-		byKey[r.MSPCode+"|"+r.NameZh] = r
+		byForm[r.FormID] = r
 	}
 	for _, r := range incoming {
-		prev, ok := byKey[r.MSPCode+"|"+r.NameZh]
+		prev, ok := byForm[r.FormID]
 		if !ok {
 			return false
 		}
-		if prev.SortOrder != r.SortOrder || !sameStrPtr(prev.FormCode, r.FormCode) {
-			return false
-		}
-		if r.PokemonID != nil && !sameIntPtr(prev.PokemonID, r.PokemonID) {
-			return false
-		}
-		if r.FormID != nil && !sameIntPtr(prev.FormID, r.FormID) {
+		if prev.PokemonID != r.PokemonID || prev.SortOrder != r.SortOrder {
 			return false
 		}
 	}

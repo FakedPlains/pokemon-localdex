@@ -38,28 +38,25 @@ type ChampionsRegulationItemModel struct {
 func (ChampionsRegulationItemModel) TableName() string { return "champions_regulation_items" }
 
 type ChampionsSeasonModel struct {
-	ID              int        `gorm:"column:id;primaryKey"`
-	SeasonCode      string     `gorm:"column:season_code"`
-	RegulationID    *int       `gorm:"column:regulation_id"`
-	RegulationCode  string     `gorm:"column:regulation_code"`
-	StartAt         *time.Time `gorm:"column:start_at;type:timestamptz"`
-	EndAt           *time.Time `gorm:"column:end_at;type:timestamptz"`
-	SourceURL       *string    `gorm:"column:source_url"`
-	SourceTitle     *string    `gorm:"column:source_title"`
-	SourceFetchedAt *time.Time `gorm:"column:source_fetched_at;type:timestamptz"`
+	ID              int       `gorm:"column:id;primaryKey"`
+	SeasonCode      string    `gorm:"column:season_code"`
+	RegulationID    int       `gorm:"column:regulation_id"`
+	RegulationCode  string    `gorm:"column:regulation_code"`
+	StartAt         time.Time `gorm:"column:start_at;type:timestamptz"`
+	EndAt           time.Time `gorm:"column:end_at;type:timestamptz"`
+	SourceURL       string    `gorm:"column:source_url"`
+	SourceTitle     *string   `gorm:"column:source_title"`
+	SourceFetchedAt time.Time `gorm:"column:source_fetched_at;type:timestamptz"`
 }
 
 func (ChampionsSeasonModel) TableName() string { return "champions_seasons" }
 
 type ChampionsRegulationPokemonModel struct {
-	ID           int     `gorm:"column:id;primaryKey"`
-	RegulationID int     `gorm:"column:regulation_id"`
-	PokemonID    *int    `gorm:"column:pokemon_id"`
-	FormID       *int    `gorm:"column:form_id"`
-	MSPCode      string  `gorm:"column:msp_code"`
-	FormCode     *string `gorm:"column:form_code"`
-	NameZh       string  `gorm:"column:name_zh"`
-	SortOrder    int     `gorm:"column:sort_order"`
+	ID           int `gorm:"column:id;primaryKey"`
+	RegulationID int `gorm:"column:regulation_id"`
+	PokemonID    int `gorm:"column:pokemon_id"`
+	FormID       int `gorm:"column:form_id"`
+	SortOrder    int `gorm:"column:sort_order"`
 }
 
 func (ChampionsRegulationPokemonModel) TableName() string { return "champions_regulation_pokemon" }
@@ -102,15 +99,15 @@ func (s *Store) FindChampionsSeasonByCode(ctx context.Context, seasonCode string
 	return &season, nil
 }
 
-// FindLatestActiveChampionsSeason returns the active season covering now (start_at <= now <= end_at,
-// or open-ended end_at IS NULL), ordered by start_at DESC, id DESC.
+// FindLatestActiveChampionsSeason returns the active season covering now (start_at <= now <= end_at),
+// ordered by start_at DESC, id DESC.
 // If no season covers now (e.g. brief off-season gap), it falls back to the latest started season
 // (start_at <= now) so future pre-populated seasons are never picked prematurely.
 func (s *Store) FindLatestActiveChampionsSeason(ctx context.Context, now time.Time) (*ChampionsSeasonModel, error) {
 	at := now.In(utils.ShanghaiLocation)
 	var season ChampionsSeasonModel
 	err := s.gdb.WithContext(ctx).
-		Where("start_at IS NOT NULL AND start_at <= ? AND (end_at IS NULL OR end_at >= ?)", at, at).
+		Where("start_at <= ? AND end_at >= ?", at, at).
 		Order("start_at DESC, id DESC").
 		First(&season).Error
 	if err == nil {
@@ -121,7 +118,7 @@ func (s *Store) FindLatestActiveChampionsSeason(ctx context.Context, now time.Ti
 	}
 
 	err = s.gdb.WithContext(ctx).
-		Where("start_at IS NOT NULL AND start_at <= ?", at).
+		Where("start_at <= ?", at).
 		Order("start_at DESC, id DESC").
 		First(&season).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -133,12 +130,11 @@ func (s *Store) FindLatestActiveChampionsSeason(ctx context.Context, now time.Ti
 	return &season, nil
 }
 
-// FindLatestChampionsSeasonEndAt returns the maximum non-null end_at in champions_seasons.
+// FindLatestChampionsSeasonEndAt returns the maximum end_at in champions_seasons.
 func (s *Store) FindLatestChampionsSeasonEndAt(ctx context.Context) (*time.Time, error) {
 	var row ChampionsSeasonModel
 	err := s.gdb.WithContext(ctx).
 		Select("end_at").
-		Where("end_at IS NOT NULL").
 		Order("end_at DESC, id DESC").
 		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -147,7 +143,7 @@ func (s *Store) FindLatestChampionsSeasonEndAt(ctx context.Context) (*time.Time,
 	if err != nil {
 		return nil, err
 	}
-	if row.EndAt == nil {
+	if row.EndAt.IsZero() {
 		return nil, nil
 	}
 	t := row.EndAt.In(utils.ShanghaiLocation)
@@ -326,48 +322,52 @@ func (s *Store) UpsertChampionsRegulation(ctx context.Context, row *ChampionsReg
 	return cp.ID, nil
 }
 
-func (s *Store) UpsertChampionsSeason(ctx context.Context, row *ChampionsSeasonModel) (int, error) {
-	cp := *row
-	cp.StartAt = utils.NormalizeTimePtrShanghai(cp.StartAt)
-	cp.EndAt = utils.NormalizeTimePtrShanghai(cp.EndAt)
-	cp.SourceFetchedAt = utils.NormalizeTimePtrShanghai(cp.SourceFetchedAt)
-
-	err := s.gdb.WithContext(ctx).
-		Clauses(
-			clause.OnConflict{
+func (s *Store) UpsertChampionsSeasons(ctx context.Context, rows []ChampionsSeasonModel) (int, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	for _, batch := range chunkSlice(rows, inChunkSize) {
+		err := s.gdb.WithContext(ctx).
+			Clauses(clause.OnConflict{
 				Columns: []clause.Column{{Name: "season_code"}},
 				DoUpdates: clause.Assignments(map[string]any{
-					"regulation_id":     gorm.Expr("COALESCE(EXCLUDED.regulation_id, champions_seasons.regulation_id)"),
+					"regulation_id":     gorm.Expr("EXCLUDED.regulation_id"),
 					"regulation_code":   gorm.Expr("EXCLUDED.regulation_code"),
 					"start_at":          gorm.Expr("EXCLUDED.start_at"),
 					"end_at":            gorm.Expr("EXCLUDED.end_at"),
-					"source_url":        gorm.Expr("COALESCE(EXCLUDED.source_url, champions_seasons.source_url)"),
+					"source_url":        gorm.Expr("EXCLUDED.source_url"),
 					"source_title":      gorm.Expr("COALESCE(EXCLUDED.source_title, champions_seasons.source_title)"),
-					"source_fetched_at": gorm.Expr("COALESCE(EXCLUDED.source_fetched_at, champions_seasons.source_fetched_at)"),
+					"source_fetched_at": gorm.Expr("EXCLUDED.source_fetched_at"),
 				}),
-			},
-			clause.Returning{Columns: []clause.Column{{Name: "id"}}},
-		).
-		Create(&cp).Error
-	if err != nil {
-		return 0, err
+			}).
+			Create(&batch).Error
+		if err != nil {
+			return 0, err
+		}
 	}
-	row.ID = cp.ID
-	return cp.ID, nil
+	return len(rows), nil
 }
 
 func (s *Store) UpsertAndPruneChampionsRegulationPokemon(ctx context.Context, regID int, rows []ChampionsRegulationPokemonModel) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	keepKeys := make(map[string]bool, len(rows))
-	normalized := make([]ChampionsRegulationPokemonModel, len(rows))
+	seenForm := make(map[int]bool, len(rows))
+	keepFormIDs := make([]int, 0, len(rows))
+	normalized := make([]ChampionsRegulationPokemonModel, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
+		if r.PokemonID <= 0 || r.FormID <= 0 || seenForm[r.FormID] {
+			continue
+		}
+		seenForm[r.FormID] = true
 		r.ID = 0
 		r.RegulationID = regID
-		normalized[i] = r
-		keepKeys[r.MSPCode+"|"+r.NameZh] = true
+		normalized = append(normalized, r)
+		keepFormIDs = append(keepFormIDs, r.FormID)
+	}
+	if len(normalized) == 0 {
+		return 0, nil
 	}
 
 	for start := 0; start < len(normalized); start += inChunkSize {
@@ -380,15 +380,9 @@ func (s *Store) UpsertAndPruneChampionsRegulationPokemon(ctx context.Context, re
 			Clauses(clause.OnConflict{
 				Columns: []clause.Column{
 					{Name: "regulation_id"},
-					{Name: "msp_code"},
-					{Name: "name_zh"},
+					{Name: "form_id"},
 				},
-				DoUpdates: clause.Assignments(map[string]any{
-					"pokemon_id": gorm.Expr("COALESCE(EXCLUDED.pokemon_id, champions_regulation_pokemon.pokemon_id)"),
-					"form_id":    gorm.Expr("COALESCE(EXCLUDED.form_id, champions_regulation_pokemon.form_id)"),
-					"form_code":  gorm.Expr("EXCLUDED.form_code"),
-					"sort_order": gorm.Expr("EXCLUDED.sort_order"),
-				}),
+				DoUpdates: clause.AssignmentColumns([]string{"pokemon_id", "sort_order"}),
 			}).
 			Create(&batch).Error
 		if err != nil {
@@ -396,23 +390,10 @@ func (s *Store) UpsertAndPruneChampionsRegulationPokemon(ctx context.Context, re
 		}
 	}
 
-	var existing []ChampionsRegulationPokemonModel
 	if err := s.gdb.WithContext(ctx).
-		Select("id", "msp_code", "name_zh").
-		Where("regulation_id = ?", regID).
-		Find(&existing).Error; err != nil {
+		Where("regulation_id = ? AND form_id NOT IN ?", regID, keepFormIDs).
+		Delete(&ChampionsRegulationPokemonModel{}).Error; err != nil {
 		return 0, err
-	}
-	var staleIDs []int
-	for _, r := range existing {
-		if !keepKeys[r.MSPCode+"|"+r.NameZh] {
-			staleIDs = append(staleIDs, r.ID)
-		}
-	}
-	for _, chunk := range chunkInts(staleIDs, inChunkSize) {
-		if err := s.gdb.WithContext(ctx).Where("id IN ?", chunk).Delete(&ChampionsRegulationPokemonModel{}).Error; err != nil {
-			return 0, err
-		}
 	}
 	return len(normalized), nil
 }

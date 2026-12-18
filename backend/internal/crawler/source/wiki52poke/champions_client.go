@@ -39,7 +39,7 @@ func NewChampionsClient(rawDir string, refreshRaw bool, interval time.Duration) 
 			RefreshRaw:      refreshRaw,
 			RequestInterval: interval,
 			Timeout:         crawler.DefaultTimeout,
-			UserAgent:       crawler.DefaultUserAgent,
+			UserAgent:       crawler.BrowserUserAgent,
 			HTTPClient:      &http.Client{Timeout: crawler.DefaultTimeout},
 			Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 			AcceptLanguage:  "zh-CN,zh;q=0.9,en;q=0.5",

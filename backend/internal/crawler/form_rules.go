@@ -110,7 +110,7 @@ func containsAnyCI(s string, patterns []string) bool {
 }
 
 // InferFormTypeFromLabel derives a stable form_type slug (e.g. "mega-x", "alola", "gmax")
-// from a Chinese form label using form_name_rules.json (aligned with fill-form-names.mjs).
+// from a Chinese form label using form_name_rules.json.
 func InferFormTypeFromLabel(label string) string {
 	s := ToSimplified(norm.NFKC.String(strings.TrimSpace(label)))
 	if s == "" {

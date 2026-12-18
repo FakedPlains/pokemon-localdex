@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,20 +20,18 @@ import (
 type UsagePokemonEntry struct {
 	Slug   string
 	Rank   int
-	NameZh string
-	NameEn string
-	NameJa string
+	NameJa string // pokechamdb pokemonJa
 }
 
 type UsageNamedEntry struct {
-	NameZh     string
+	Name       string // pokechamdb name; moves/items/abilities/natures are Japanese
 	Rank       int
 	Percentage float64
 }
 
 type UsagePartnerEntry struct {
 	Slug   string
-	NameZh string
+	NameJa string // pokechamdb partner name
 	Rank   int
 }
 
@@ -55,7 +54,6 @@ type UsageListSnapshot struct {
 
 type UsagePokemonDetail struct {
 	Slug      string
-	NameZh    string
 	Moves     []UsageNamedEntry
 	Items     []UsageNamedEntry
 	Abilities []UsageNamedEntry
@@ -66,8 +64,8 @@ type UsagePokemonDetail struct {
 
 // UsageSource abstracts fetching and parsing ranked usage data from an upstream provider.
 type UsageSource interface {
-	FetchUsageList(ctx context.Context, season, format, eventID string) (*UsageListSnapshot, error)
-	FetchPokemonDetail(ctx context.Context, slug, season, format, eventID string, jaToSlug map[string]string) (*UsagePokemonDetail, error)
+	FetchUsageList(ctx context.Context, season, format string) (*UsageListSnapshot, error)
+	FetchPokemonDetail(ctx context.Context, slug, season, format string, jaToSlug map[string]string) (*UsagePokemonDetail, error)
 }
 
 // ── Usage Sync Persistence Contract ──
@@ -92,23 +90,6 @@ type UsageSyncRepo interface {
 	UpsertAndPruneUsageNatures(ctx context.Context, parentID int, rows []store.ChampionsUsageNatureModel) (int, error)
 	UpsertAndPruneUsagePartners(ctx context.Context, parentID int, rows []store.ChampionsUsagePartnerModel) (int, error)
 	UpsertAndPruneUsageEvSpreads(ctx context.Context, parentID int, rows []store.ChampionsUsageEvSpreadModel) (int, error)
-
-	ListAllChampionsUsagePokemon(ctx context.Context) ([]store.ChampionsUsagePokemonModel, error)
-	UpdateChampionsUsagePokemonLinks(ctx context.Context, id, pokemonID int, formID *int) error
-	ListAllChampionsUsagePartners(ctx context.Context) ([]store.ChampionsUsagePartnerModel, error)
-	UpdateChampionsUsagePartnerLinks(ctx context.Context, id, pokemonID int, formID *int) error
-	ListAllChampionsUsageMoves(ctx context.Context) ([]store.ChampionsUsageMoveModel, error)
-	ExistsUsageMoveByName(ctx context.Context, parentID int, nameZh string, excludeID int) (bool, error)
-	UpdateUsageMoveLink(ctx context.Context, id, moveID int, nameZh string) error
-	DeleteUsageMoveByID(ctx context.Context, id int) error
-	ListAllChampionsUsageItems(ctx context.Context) ([]store.ChampionsUsageItemModel, error)
-	ExistsUsageItemByName(ctx context.Context, parentID int, nameZh string, excludeID int) (bool, error)
-	UpdateUsageItemLink(ctx context.Context, id, itemID int, nameZh string) error
-	DeleteUsageItemByID(ctx context.Context, id int) error
-	ListAllChampionsUsageAbilities(ctx context.Context) ([]store.ChampionsUsageAbilityModel, error)
-	ExistsUsageAbilityByName(ctx context.Context, parentID int, nameZh string, excludeID int) (bool, error)
-	UpdateUsageAbilityLink(ctx context.Context, id, abilityID int, nameZh string) error
-	DeleteUsageAbilityByID(ctx context.Context, id int) error
 }
 
 // storeUsageRepo adapts *store.Store to UsageSyncRepo so callers pass *store.Store directly.
@@ -125,51 +106,194 @@ func (r *storeUsageRepo) WithTx(ctx context.Context, fn func(tx UsageSyncRepo) e
 // ── Sync Request & Result DTOs ──
 
 type UsageSyncRequest struct {
-	Season       string // single or comma-separated season codes (e.g. "latest", "M-9", "M-8,M-9")
-	Formats      string // "single", "double", "all", "single,double", or "tournament"
-	EventID      string
-	Limit        int
-	Pokemon      []string
-	DryRun       bool
-	SnapshotDate string // optional "YYYY-MM-DD" (Asia/Shanghai); empty prefers upstream updatedAt, then T-1 of fetchedAt
+	Season  string // single or comma-separated season codes (e.g. "latest", "M-9", "M-8,M-9")
+	Formats string // "single", "double", "all", or "single,double"
+	Limit   int
+	Pokemon []string
+	DryRun  bool
+}
+
+// UsageUnmatchedSummary collects deduplicated, sorted external names/slugs that could
+// not be resolved to master table IDs and were skipped during sync.
+type UsageUnmatchedSummary struct {
+	Pokemon   []string `json:"pokemon,omitempty"`
+	Partners  []string `json:"partners,omitempty"`
+	Moves     []string `json:"moves,omitempty"`
+	Items     []string `json:"items,omitempty"`
+	Abilities []string `json:"abilities,omitempty"`
+	Natures   []string `json:"natures,omitempty"`
+}
+
+func (u *UsageUnmatchedSummary) Total() int {
+	if u == nil {
+		return 0
+	}
+	return len(u.Pokemon) + len(u.Partners) + len(u.Moves) + len(u.Items) + len(u.Abilities) + len(u.Natures)
+}
+
+type usageUnmatchedCollector struct {
+	pokemon   map[string]struct{}
+	partners  map[string]struct{}
+	moves     map[string]struct{}
+	items     map[string]struct{}
+	abilities map[string]struct{}
+	natures   map[string]struct{}
+}
+
+func newUsageUnmatchedCollector() *usageUnmatchedCollector {
+	return &usageUnmatchedCollector{
+		pokemon:   make(map[string]struct{}),
+		partners:  make(map[string]struct{}),
+		moves:     make(map[string]struct{}),
+		items:     make(map[string]struct{}),
+		abilities: make(map[string]struct{}),
+		natures:   make(map[string]struct{}),
+	}
+}
+
+func (c *usageUnmatchedCollector) addPokemon(label string) {
+	if label = strings.TrimSpace(label); label != "" {
+		c.pokemon[label] = struct{}{}
+	}
+}
+
+func (c *usageUnmatchedCollector) addPartner(label string) {
+	if label = strings.TrimSpace(label); label != "" {
+		c.partners[label] = struct{}{}
+	}
+}
+
+func (c *usageUnmatchedCollector) addMove(label string) {
+	if label = strings.TrimSpace(label); label != "" {
+		c.moves[label] = struct{}{}
+	}
+}
+
+func (c *usageUnmatchedCollector) addItem(label string) {
+	if label = strings.TrimSpace(label); label != "" {
+		c.items[label] = struct{}{}
+	}
+}
+
+func (c *usageUnmatchedCollector) addAbility(label string) {
+	if label = strings.TrimSpace(label); label != "" {
+		c.abilities[label] = struct{}{}
+	}
+}
+
+func (c *usageUnmatchedCollector) addNature(label string) {
+	if label = strings.TrimSpace(label); label != "" {
+		c.natures[label] = struct{}{}
+	}
+}
+
+func (c *usageUnmatchedCollector) merge(other *usageUnmatchedCollector) {
+	if other == nil {
+		return
+	}
+	for k := range other.pokemon {
+		c.pokemon[k] = struct{}{}
+	}
+	for k := range other.partners {
+		c.partners[k] = struct{}{}
+	}
+	for k := range other.moves {
+		c.moves[k] = struct{}{}
+	}
+	for k := range other.items {
+		c.items[k] = struct{}{}
+	}
+	for k := range other.abilities {
+		c.abilities[k] = struct{}{}
+	}
+	for k := range other.natures {
+		c.natures[k] = struct{}{}
+	}
+}
+
+func sortedMapKeys(m map[string]struct{}) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (c *usageUnmatchedCollector) snapshot() *UsageUnmatchedSummary {
+	if c == nil {
+		return nil
+	}
+	sum := &UsageUnmatchedSummary{
+		Pokemon:   sortedMapKeys(c.pokemon),
+		Partners:  sortedMapKeys(c.partners),
+		Moves:     sortedMapKeys(c.moves),
+		Items:     sortedMapKeys(c.items),
+		Abilities: sortedMapKeys(c.abilities),
+		Natures:   sortedMapKeys(c.natures),
+	}
+	if sum.Total() == 0 {
+		return nil
+	}
+	return sum
+}
+
+func formatUnmatchedPokemonLabel(slug, nameZh string) string {
+	slug = strings.TrimSpace(slug)
+	nameZh = strings.TrimSpace(nameZh)
+	if slug != "" && nameZh != "" && slug != nameZh {
+		return fmt.Sprintf("%s (%s)", slug, nameZh)
+	}
+	if slug != "" {
+		return slug
+	}
+	return nameZh
+}
+
+func formatUsageUnmatchedLog(u *UsageUnmatchedSummary) string {
+	if u == nil || u.Total() == 0 {
+		return ""
+	}
+	parts := make([]string, 0, 6)
+	if len(u.Pokemon) > 0 {
+		parts = append(parts, fmt.Sprintf("pokemon(%d)=%v", len(u.Pokemon), u.Pokemon))
+	}
+	if len(u.Partners) > 0 {
+		parts = append(parts, fmt.Sprintf("partners(%d)=%v", len(u.Partners), u.Partners))
+	}
+	if len(u.Moves) > 0 {
+		parts = append(parts, fmt.Sprintf("moves(%d)=%v", len(u.Moves), u.Moves))
+	}
+	if len(u.Items) > 0 {
+		parts = append(parts, fmt.Sprintf("items(%d)=%v", len(u.Items), u.Items))
+	}
+	if len(u.Abilities) > 0 {
+		parts = append(parts, fmt.Sprintf("abilities(%d)=%v", len(u.Abilities), u.Abilities))
+	}
+	if len(u.Natures) > 0 {
+		parts = append(parts, fmt.Sprintf("natures(%d)=%v", len(u.Natures), u.Natures))
+	}
+	return strings.Join(parts, "; ")
 }
 
 type UsageFormatStat struct {
-	SeasonID     int    `json:"seasonId,omitempty"`
-	SeasonCode   string `json:"seasonCode,omitempty"`
-	Format       string `json:"format"`
-	SnapshotDate string `json:"snapshotDate,omitempty"`
-	UpdatedAt    string `json:"updatedAt,omitempty"`
-	PokemonCount int    `json:"pokemonCount"`
-	DetailOK     int    `json:"detailOk"`
-	DetailErrors int    `json:"detailErrors"`
+	Format         string                 `json:"format"`
+	SnapshotDate   string                 `json:"snapshotDate,omitempty"`
+	UpdatedAt      string                 `json:"updatedAt,omitempty"`
+	PokemonCount   int                    `json:"pokemonCount"`
+	SkippedPokemon int                    `json:"skippedPokemon,omitempty"`
+	DetailOK       int                    `json:"detailOk"`
+	DetailErrors   int                    `json:"detailErrors"`
+	Unmatched      *UsageUnmatchedSummary `json:"unmatched,omitempty"`
 }
 
 type UsageSeasonSummary struct {
-	SeasonID     int               `json:"seasonId"`
-	SeasonCode   string            `json:"seasonCode"`
-	SnapshotDate string            `json:"snapshotDate,omitempty"`
-	UpdatedAt    string            `json:"updatedAt,omitempty"`
-	Results      []UsageFormatStat `json:"results"`
-}
-
-type UsageRunSummary struct {
-	SeasonID     int                  `json:"seasonId"`
-	SeasonCode   string               `json:"seasonCode"`
-	SnapshotDate string               `json:"snapshotDate,omitempty"`
-	UpdatedAt    string               `json:"updatedAt,omitempty"`
-	Formats      []string             `json:"formats"`
-	Seasons      []UsageSeasonSummary `json:"seasons,omitempty"`
-	Results      []UsageFormatStat    `json:"results"`
-}
-
-type UsageRelinkStats struct {
-	Pokemon      int `json:"pokemon"`
-	Partners     int `json:"partners"`
-	Moves        int `json:"moves"`
-	Items        int `json:"items"`
-	Abilities    int `json:"abilities"`
-	DeletedDupes int `json:"deletedDupes"`
+	SeasonID   int               `json:"seasonId"`
+	SeasonCode string            `json:"seasonCode"`
+	Results    []UsageFormatStat `json:"results"`
 }
 
 // ParseUsageFormats normalizes a comma-separated format string into deduplicated canonical formats.
@@ -200,17 +324,17 @@ func ValidateUsageFormats(raw string) ([]string, error) {
 					out = append(out, x)
 				}
 			}
-		case "single", "double", "tournament":
+		case "single", "double":
 			if !seen[f] {
 				seen[f] = true
 				out = append(out, f)
 			}
 		default:
-			return nil, fmt.Errorf("invalid battle format %q (expected single, double, all, or tournament)", f)
+			return nil, fmt.Errorf("invalid battle format %q (expected single, double, or all)", f)
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("invalid battle format %q (expected single, double, all, or tournament)", raw)
+		return nil, fmt.Errorf("invalid battle format %q (expected single, double, or all)", raw)
 	}
 	return out, nil
 }
@@ -237,20 +361,6 @@ func ParseUsageSeasons(raw string) []string {
 		return []string{"latest"}
 	}
 	return out
-}
-
-// ParseUsageSnapshotDate parses an optional YYYY-MM-DD snapshot date in Asia/Shanghai.
-// Returns (zero, false, nil) when raw is empty.
-func ParseUsageSnapshotDate(raw string) (time.Time, bool, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return time.Time{}, false, nil
-	}
-	t, err := time.ParseInLocation("2006-01-02", trimmed, utils.ShanghaiLocation)
-	if err != nil {
-		return time.Time{}, false, fmt.Errorf("invalid snapshotDate %q (expected YYYY-MM-DD)", trimmed)
-	}
-	return utils.ShanghaiDate(t), true, nil
 }
 
 // ── UsageSyncService ──
@@ -328,41 +438,26 @@ func (s *UsageSyncService) resolveSeasons(ctx context.Context, season string) ([
 }
 
 // resolveSnapshotDate computes the daily snapshot_date (00:00:00 Asia/Shanghai) and normalized
-// upstream updatedAt RFC3339 string with strict precedence:
-//  1. Explicit req.SnapshotDate override (when provided)
-//  2. Upstream listSnap.UpdatedAt converted to Asia/Shanghai calendar date
-//  3. Fallback T-1 of fetchedAt (when updatedAt is missing or unparseable)
+// upstream updatedAt RFC3339 string:
+//  1. Upstream listSnap.UpdatedAt converted to Asia/Shanghai calendar date
+//  2. Fallback T-1 of fetchedAt (when updatedAt is missing or unparseable)
 func (s *UsageSyncService) resolveSnapshotDate(
 	fetchedAt time.Time,
 	rawUpdatedAt string,
-	override time.Time,
-	hasOverride bool,
 ) (snapshotDate time.Time, normalizedUpdatedAt string) {
-	var parsedUpdated time.Time
-	hasUpdated := false
 	if trimmed := strings.TrimSpace(rawUpdatedAt); trimmed != "" {
 		if parsed, err := utils.ParseTimestampShanghai(trimmed); err == nil {
-			parsedUpdated = parsed
-			hasUpdated = true
-			normalizedUpdatedAt = utils.FormatShanghaiRFC3339(parsed)
+			return utils.ShanghaiDate(parsed), utils.FormatShanghaiRFC3339(parsed)
 		} else {
 			s.logf("[USAGE-SYNC] [warn] Failed to parse upstream updatedAt %q (%v); falling back to T-1 of fetchedAt.", trimmed, err)
 		}
 	}
-
-	switch {
-	case hasOverride:
-		return utils.ShanghaiDate(override), normalizedUpdatedAt
-	case hasUpdated:
-		return utils.ShanghaiDate(parsedUpdated), normalizedUpdatedAt
-	default:
-		return utils.ShanghaiPrevDate(fetchedAt), normalizedUpdatedAt
-	}
+	return utils.ShanghaiPrevDate(fetchedAt), ""
 }
 
 // Sync fetches ranked usage lists and per-Pokemon detail snapshots for the requested season(s)/formats,
 // persists them idempotently through the store layer, and runs a final ID relink pass.
-func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*UsageRunSummary, error) {
+func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) ([]UsageSeasonSummary, error) {
 	if s.repo == nil {
 		return nil, fmt.Errorf("usage sync repository is not configured")
 	}
@@ -375,18 +470,13 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 		return nil, err
 	}
 
-	snapshotDateOverride, hasSnapshotDateOverride, err := ParseUsageSnapshotDate(req.SnapshotDate)
-	if err != nil {
-		return nil, err
-	}
-
 	targetSeasons, err := s.resolveSeasons(ctx, req.Season)
 	if err != nil {
 		return nil, err
 	}
 
 	var resolver *usageResolver
-	if !req.DryRun {
+	if s.repo != nil {
 		resolver, err = loadUsageResolver(ctx, s.repo)
 		if err != nil {
 			return nil, fmt.Errorf("load usage name resolver: %w", err)
@@ -400,16 +490,8 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 		}
 	}
 
-	summary := &UsageRunSummary{
-		SeasonID:   targetSeasons[0].id,
-		SeasonCode: targetSeasons[0].code,
-		Formats:    formats,
-		Seasons:    make([]UsageSeasonSummary, 0, len(targetSeasons)),
-		Results:    make([]UsageFormatStat, 0, len(targetSeasons)*len(formats)),
-	}
-	if hasSnapshotDateOverride {
-		summary.SnapshotDate = utils.FormatShanghaiDate(snapshotDateOverride)
-	}
+	seasons := make([]UsageSeasonSummary, 0, len(targetSeasons))
+	runUnmatched := newUsageUnmatchedCollector()
 
 	for _, target := range targetSeasons {
 		seasonID := target.id
@@ -419,30 +501,23 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 			SeasonCode: seasonCode,
 			Results:    make([]UsageFormatStat, 0, len(formats)),
 		}
-		if hasSnapshotDateOverride {
-			seasonSum.SnapshotDate = utils.FormatShanghaiDate(snapshotDateOverride)
-		}
 
 		for _, fmtName := range formats {
 			if err := ctx.Err(); err != nil {
-				return summary, err
+				return seasons, err
 			}
 			s.logf("[USAGE-SYNC] Season: %s (id=%d), format=%s", seasonCode, seasonID, fmtName)
 
-			listSnap, err := s.source.FetchUsageList(ctx, seasonCode, fmtName, req.EventID)
+			listSnap, err := s.source.FetchUsageList(ctx, seasonCode, fmtName)
 			if err != nil {
-				return summary, fmt.Errorf("fetch usage list (season=%s format=%s): %w", seasonCode, fmtName, err)
+				return seasons, fmt.Errorf("fetch usage list (season=%s format=%s): %w", seasonCode, fmtName, err)
 			}
 			entries := listSnap.Entries
 			if len(entries) == 0 {
 				s.logf("[USAGE-SYNC] [warn] No Pokemon found in usage ranking snapshot (season=%s format=%s).", seasonCode, fmtName)
-				emptyStat := UsageFormatStat{
-					SeasonID:   seasonID,
-					SeasonCode: seasonCode,
-					Format:     fmtName,
-				}
-				seasonSum.Results = append(seasonSum.Results, emptyStat)
-				summary.Results = append(summary.Results, emptyStat)
+				seasonSum.Results = append(seasonSum.Results, UsageFormatStat{
+					Format: fmtName,
+				})
 				continue
 			}
 
@@ -456,7 +531,7 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 			if len(filterSet) > 0 {
 				filtered := make([]UsagePokemonEntry, 0, len(entries))
 				for _, e := range entries {
-					if filterSet[e.Slug] || filterSet[e.NameZh] {
+					if filterSet[e.Slug] || filterSet[e.NameJa] {
 						filtered = append(filtered, e)
 					}
 				}
@@ -467,121 +542,143 @@ func (s *UsageSyncService) Sync(ctx context.Context, req UsageSyncRequest) (*Usa
 			}
 
 			fetchedAt := s.nowFn().In(utils.ShanghaiLocation)
-			if strings.TrimSpace(listSnap.FetchedAt) != "" {
-				if parsed, parseErr := utils.ParseTimestampShanghai(listSnap.FetchedAt); parseErr == nil {
-					fetchedAt = parsed
-				}
+			if parsed, parseErr := utils.ParseTimestampShanghai(listSnap.FetchedAt); parseErr == nil {
+				fetchedAt = parsed
 			}
-			snapshotDate, normalizedUpdatedAt := s.resolveSnapshotDate(
-				fetchedAt,
-				listSnap.UpdatedAt,
-				snapshotDateOverride,
-				hasSnapshotDateOverride,
-			)
+			snapshotDate, normalizedUpdatedAt := s.resolveSnapshotDate(fetchedAt, listSnap.UpdatedAt)
 			snapshotDateStr := utils.FormatShanghaiDate(snapshotDate)
-			if seasonSum.SnapshotDate == "" {
-				seasonSum.SnapshotDate = snapshotDateStr
-			}
-			if seasonSum.UpdatedAt == "" && normalizedUpdatedAt != "" {
-				seasonSum.UpdatedAt = normalizedUpdatedAt
-			}
-			if summary.SnapshotDate == "" {
-				summary.SnapshotDate = snapshotDateStr
-			}
-			if summary.UpdatedAt == "" && normalizedUpdatedAt != "" {
-				summary.UpdatedAt = normalizedUpdatedAt
-			}
 
+			fmtUnmatched := newUsageUnmatchedCollector()
 			var slugToID map[string]int
+			var matchedEntries []UsagePokemonEntry
+			skippedPokemon := 0
+
 			if req.DryRun {
 				s.logf("  [dry-run] snapshot_date=%s updatedAt=%s fetched_at=%s entries=%d",
 					snapshotDateStr, normalizedUpdatedAt, utils.FormatShanghaiRFC3339(fetchedAt), len(entries))
+				seenFormID := make(map[int]bool, len(entries))
 				for _, e := range entries {
-					s.logf("  [dry-run] #%d %s (slug=%s)", e.Rank, e.NameZh, e.Slug)
+					if resolver != nil {
+						pid, fid := resolveUsagePokemonEntry(resolver, e)
+						if pid == nil || fid == nil {
+							fmtUnmatched.addPokemon(formatUnmatchedPokemonLabel(e.Slug, e.NameJa))
+							skippedPokemon++
+							s.logf("  [dry-run] [unmatched] #%d %s (slug=%s) -> skipped", e.Rank, e.NameJa, e.Slug)
+							continue
+						}
+						if seenFormID[*fid] {
+							continue
+						}
+						seenFormID[*fid] = true
+					}
+					matchedEntries = append(matchedEntries, e)
+					s.logf("  [dry-run] #%d %s (slug=%s)", e.Rank, e.NameJa, e.Slug)
 				}
 			} else {
-				slugToID, err = s.upsertPokemonRankings(ctx, resolver, seasonID, fmtName, req.EventID, entries, fetchedAt, snapshotDate)
+				slugToID, matchedEntries, skippedPokemon, err = s.upsertPokemonRankings(
+					ctx, resolver, seasonID, fmtName, entries, fetchedAt, snapshotDate, fmtUnmatched,
+				)
 				if err != nil {
-					return summary, err
+					return seasons, err
 				}
-				s.logf("[USAGE-SYNC] Wrote %d usage_pokemon + daily rank records (season=%s format=%s snapshot_date=%s updatedAt=%s).",
-					len(slugToID), seasonCode, fmtName, snapshotDateStr, normalizedUpdatedAt)
+				s.logf("[USAGE-SYNC] Wrote %d usage_pokemon + daily rank records (season=%s format=%s snapshot_date=%s updatedAt=%s skipped=%d).",
+					len(slugToID), seasonCode, fmtName, snapshotDateStr, normalizedUpdatedAt, skippedPokemon)
 			}
 
 			detailOK, detailErr := 0, 0
-			for idx, entry := range entries {
+			for idx, entry := range matchedEntries {
 				if err := ctx.Err(); err != nil {
-					return summary, err
+					return seasons, err
 				}
-				detail, err := s.source.FetchPokemonDetail(ctx, entry.Slug, seasonCode, fmtName, req.EventID, jaToSlug)
+				detail, err := s.source.FetchPokemonDetail(ctx, entry.Slug, seasonCode, fmtName, jaToSlug)
 				if err != nil {
 					if ctx.Err() != nil {
-						return summary, ctx.Err()
+						return seasons, ctx.Err()
 					}
-					s.logf("  [%d/%d] ERROR %s: %v", idx+1, len(entries), entry.Slug, err)
+					s.logf("  [%d/%d] ERROR %s: %v", idx+1, len(matchedEntries), entry.Slug, err)
 					detailErr++
 					continue
 				}
-				if detail.NameZh == "" {
-					detail.NameZh = entry.NameZh
-				}
 				if req.DryRun {
-					s.logf("  [%d/%d] dry-run %s: moves=%d items=%d abilities=%d natures=%d partners=%d evs=%d",
-						idx+1, len(entries), entry.Slug,
-						len(detail.Moves), len(detail.Items), len(detail.Abilities),
-						len(detail.Natures), len(detail.Partners), len(detail.EvSpreads))
+					if resolver != nil {
+						resolved := resolvePokemonDetail(resolver, 0, *detail, fmtUnmatched)
+						s.logf("  [%d/%d] dry-run %s: moves=%d/%d items=%d/%d abilities=%d/%d natures=%d/%d partners=%d/%d evs=%d",
+							idx+1, len(matchedEntries), entry.Slug,
+							len(resolved.moves), len(detail.Moves),
+							len(resolved.items), len(detail.Items),
+							len(resolved.abilities), len(detail.Abilities),
+							len(resolved.natures), len(detail.Natures),
+							len(resolved.partners), len(detail.Partners),
+							len(resolved.evs))
+					} else {
+						s.logf("  [%d/%d] dry-run %s: moves=%d items=%d abilities=%d natures=%d partners=%d evs=%d",
+							idx+1, len(matchedEntries), entry.Slug,
+							len(detail.Moves), len(detail.Items), len(detail.Abilities),
+							len(detail.Natures), len(detail.Partners), len(detail.EvSpreads))
+					}
 				} else {
 					uid := slugToID[entry.Slug]
 					if uid == 0 {
 						continue
 					}
-					stats, err := s.upsertPokemonDetail(ctx, resolver, uid, *detail)
+					stats, err := s.upsertPokemonDetail(ctx, resolver, uid, *detail, fmtUnmatched)
 					if err != nil {
-						return summary, err
+						return seasons, err
 					}
-					s.logf("  [%d/%d] %s: %v", idx+1, len(entries), entry.Slug, stats)
+					s.logf("  [%d/%d] %s: %v", idx+1, len(matchedEntries), entry.Slug, stats)
 				}
 				detailOK++
 			}
 
-			s.logf("[USAGE-SYNC] Finished season=%s format=%s pokemon=%d details=%d errors=%d dryRun=%v",
-				seasonCode, fmtName, len(entries), detailOK, detailErr, req.DryRun)
-			stat := UsageFormatStat{
-				SeasonID:     seasonID,
-				SeasonCode:   seasonCode,
-				Format:       fmtName,
-				SnapshotDate: snapshotDateStr,
-				UpdatedAt:    normalizedUpdatedAt,
-				PokemonCount: len(entries),
-				DetailOK:     detailOK,
-				DetailErrors: detailErr,
+			fmtUnmatchedSnap := fmtUnmatched.snapshot()
+			runUnmatched.merge(fmtUnmatched)
+			if fmtUnmatchedSnap != nil {
+				s.logf("[USAGE-SYNC] Unmatched entries skipped (season=%s format=%s): %s",
+					seasonCode, fmtName, formatUsageUnmatchedLog(fmtUnmatchedSnap))
 			}
-			seasonSum.Results = append(seasonSum.Results, stat)
-			summary.Results = append(summary.Results, stat)
+
+			s.logf("[USAGE-SYNC] Finished season=%s format=%s pokemon=%d skipped=%d details=%d errors=%d dryRun=%v",
+				seasonCode, fmtName, len(matchedEntries), skippedPokemon, detailOK, detailErr, req.DryRun)
+			seasonSum.Results = append(seasonSum.Results, UsageFormatStat{
+				Format:         fmtName,
+				SnapshotDate:   snapshotDateStr,
+				UpdatedAt:      normalizedUpdatedAt,
+				PokemonCount:   len(matchedEntries),
+				SkippedPokemon: skippedPokemon,
+				DetailOK:       detailOK,
+				DetailErrors:   detailErr,
+				Unmatched:      fmtUnmatchedSnap,
+			})
 		}
 
-		summary.Seasons = append(summary.Seasons, seasonSum)
+		seasons = append(seasons, seasonSum)
 	}
 
-	if !req.DryRun {
-		relinkStats, err := s.relinkWithResolver(ctx, resolver)
-		if err != nil {
-			return summary, err
-		}
-		s.logf("[USAGE-SYNC] Relinked usage IDs: %+v", relinkStats)
+	if merged := runUnmatched.snapshot(); merged != nil {
+		s.logf("[USAGE-SYNC] Run unmatched summary (total=%d): %s",
+			merged.Total(), formatUsageUnmatchedLog(merged))
 	}
-	return summary, nil
+	return seasons, nil
+}
+
+func resolveUsagePokemonEntry(resolver *usageResolver, entry UsagePokemonEntry) (*int, *int) {
+	pid, fid := resolver.LookupBySlug(entry.Slug)
+	if pid != nil && fid == nil {
+		fid = resolver.defaultFormID(*pid)
+	}
+	return pid, fid
 }
 
 func (s *UsageSyncService) upsertPokemonRankings(
 	ctx context.Context,
 	resolver *usageResolver,
 	seasonID int,
-	format, eventID string,
+	format string,
 	entries []UsagePokemonEntry,
 	fetchedAt time.Time,
 	snapshotDate time.Time,
-) (map[string]int, error) {
+	unmatched *usageUnmatchedCollector,
+) (map[string]int, []UsagePokemonEntry, int, error) {
 	fetchedAt = fetchedAt.In(utils.ShanghaiLocation)
 	if snapshotDate.IsZero() {
 		// Data fetched during today's run represents yesterday's (T-1) ranked usage snapshot.
@@ -590,35 +687,62 @@ func (s *UsageSyncService) upsertPokemonRankings(
 		snapshotDate = utils.ShanghaiDate(snapshotDate)
 	}
 	slugToID := make(map[string]int, len(entries))
-	err := s.repo.WithTx(ctx, func(tx UsageSyncRepo) error {
-		dailyRows := make([]store.ChampionsUsageRankDailyModel, 0, len(entries))
-		for _, entry := range entries {
-			pid, fid := resolver.LookupBySlug(entry.Slug)
-			if pid == nil && entry.NameZh != "" {
-				pid = resolver.lookupPokemonByName(entry.NameZh)
-				if pid != nil {
-					fid = resolver.defaultFormID(*pid)
-				}
+	matchedEntries := make([]UsagePokemonEntry, 0, len(entries))
+	skipped := 0
+
+	type resolvedRanking struct {
+		entry     UsagePokemonEntry
+		pokemonID int
+		formID    int
+	}
+	seenFormID := make(map[int]bool, len(entries))
+	resolved := make([]resolvedRanking, 0, len(entries))
+	for _, entry := range entries {
+		pid, fid := resolveUsagePokemonEntry(resolver, entry)
+		if pid == nil || fid == nil {
+			if unmatched != nil {
+				unmatched.addPokemon(formatUnmatchedPokemonLabel(entry.Slug, entry.NameJa))
 			}
+			skipped++
+			continue
+		}
+		if seenFormID[*fid] {
+			continue
+		}
+		seenFormID[*fid] = true
+		resolved = append(resolved, resolvedRanking{
+			entry:     entry,
+			pokemonID: *pid,
+			formID:    *fid,
+		})
+		matchedEntries = append(matchedEntries, entry)
+	}
+
+	if len(resolved) == 0 {
+		return slugToID, matchedEntries, skipped, nil
+	}
+
+	err := s.repo.WithTx(ctx, func(tx UsageSyncRepo) error {
+		dailyRows := make([]store.ChampionsUsageRankDailyModel, 0, len(resolved))
+		for _, item := range resolved {
 			row := &store.ChampionsUsagePokemonModel{
-				SeasonID:    seasonID,
-				Format:      format,
-				EventID:     eventID,
-				PokemonID:   pid,
-				FormID:      fid,
-				PokemonSlug: entry.Slug,
-				Rank:        entry.Rank,
-				FetchedAt:   fetchedAt,
+				SeasonID:  seasonID,
+				Format:    format,
+				EventID:   "",
+				PokemonID: item.pokemonID,
+				FormID:    item.formID,
+				Rank:      item.entry.Rank,
+				FetchedAt: fetchedAt,
 			}
 			id, err := tx.UpsertChampionsUsagePokemon(ctx, row)
 			if err != nil {
 				return err
 			}
-			slugToID[entry.Slug] = id
+			slugToID[item.entry.Slug] = id
 			dailyRows = append(dailyRows, store.ChampionsUsageRankDailyModel{
 				UsagePokemonID: id,
 				SnapshotDate:   snapshotDate,
-				Rank:           entry.Rank,
+				Rank:           item.entry.Rank,
 				FetchedAt:      fetchedAt,
 			})
 		}
@@ -627,58 +751,110 @@ func (s *UsageSyncService) upsertPokemonRankings(
 		}
 		return nil
 	})
-	return slugToID, err
+	return slugToID, matchedEntries, skipped, err
 }
 
-func (s *UsageSyncService) upsertPokemonDetail(
-	ctx context.Context,
+type resolvedUsageDetail struct {
+	moves     []store.ChampionsUsageMoveModel
+	items     []store.ChampionsUsageItemModel
+	abilities []store.ChampionsUsageAbilityModel
+	natures   []store.ChampionsUsageNatureModel
+	partners  []store.ChampionsUsagePartnerModel
+	evs       []store.ChampionsUsageEvSpreadModel
+}
+
+func resolvePokemonDetail(
 	resolver *usageResolver,
 	usagePokemonID int,
 	detail UsagePokemonDetail,
-) (map[string]int, error) {
-	moves := make([]store.ChampionsUsageMoveModel, 0, len(detail.Moves))
+	unmatched *usageUnmatchedCollector,
+) resolvedUsageDetail {
+	out := resolvedUsageDetail{
+		moves:     make([]store.ChampionsUsageMoveModel, 0, len(detail.Moves)),
+		items:     make([]store.ChampionsUsageItemModel, 0, len(detail.Items)),
+		abilities: make([]store.ChampionsUsageAbilityModel, 0, len(detail.Abilities)),
+		natures:   make([]store.ChampionsUsageNatureModel, 0, len(detail.Natures)),
+		partners:  make([]store.ChampionsUsagePartnerModel, 0, len(detail.Partners)),
+		evs:       make([]store.ChampionsUsageEvSpreadModel, 0, len(detail.EvSpreads)),
+	}
+
+	seenMoves := make(map[int]bool, len(detail.Moves))
 	for _, e := range detail.Moves {
-		cid, nameZh := resolver.ResolveCatalogName("moves", e.NameZh)
-		moves = append(moves, store.ChampionsUsageMoveModel{
-			UsagePokemonID: usagePokemonID,
-			MoveID:         cid,
-			MoveNameZh:     nameZh,
-			Rank:           e.Rank,
-			Percentage:     e.Percentage,
-		})
-	}
-
-	items := make([]store.ChampionsUsageItemModel, 0, len(detail.Items))
-	for _, e := range detail.Items {
-		cid, nameZh := resolver.ResolveCatalogName("items", e.NameZh)
-		items = append(items, store.ChampionsUsageItemModel{
-			UsagePokemonID: usagePokemonID,
-			ItemID:         cid,
-			ItemNameZh:     nameZh,
-			Rank:           e.Rank,
-			Percentage:     e.Percentage,
-		})
-	}
-
-	abilities := make([]store.ChampionsUsageAbilityModel, 0, len(detail.Abilities))
-	for _, e := range detail.Abilities {
-		cid, nameZh := resolver.ResolveCatalogName("abilities", e.NameZh)
-		abilities = append(abilities, store.ChampionsUsageAbilityModel{
-			UsagePokemonID: usagePokemonID,
-			AbilityID:      cid,
-			AbilityNameZh:  nameZh,
-			Rank:           e.Rank,
-			Percentage:     e.Percentage,
-		})
-	}
-
-	natures := make([]store.ChampionsUsageNatureModel, 0, len(detail.Natures))
-	for _, e := range detail.Natures {
-		nid := ResolveNatureID(e.NameZh)
-		if nid == nil {
+		cid, _ := resolver.ResolveCatalogName("moves", e.Name)
+		if cid == nil {
+			if unmatched != nil {
+				unmatched.addMove(e.Name)
+			}
 			continue
 		}
-		natures = append(natures, store.ChampionsUsageNatureModel{
+		if seenMoves[*cid] {
+			continue
+		}
+		seenMoves[*cid] = true
+		out.moves = append(out.moves, store.ChampionsUsageMoveModel{
+			UsagePokemonID: usagePokemonID,
+			MoveID:         *cid,
+			Rank:           e.Rank,
+			Percentage:     e.Percentage,
+		})
+	}
+
+	seenItems := make(map[int]bool, len(detail.Items))
+	for _, e := range detail.Items {
+		cid, _ := resolver.ResolveCatalogName("items", e.Name)
+		if cid == nil {
+			if unmatched != nil {
+				unmatched.addItem(e.Name)
+			}
+			continue
+		}
+		if seenItems[*cid] {
+			continue
+		}
+		seenItems[*cid] = true
+		out.items = append(out.items, store.ChampionsUsageItemModel{
+			UsagePokemonID: usagePokemonID,
+			ItemID:         *cid,
+			Rank:           e.Rank,
+			Percentage:     e.Percentage,
+		})
+	}
+
+	seenAbilities := make(map[int]bool, len(detail.Abilities))
+	for _, e := range detail.Abilities {
+		cid, _ := resolver.ResolveCatalogName("abilities", e.Name)
+		if cid == nil {
+			if unmatched != nil {
+				unmatched.addAbility(e.Name)
+			}
+			continue
+		}
+		if seenAbilities[*cid] {
+			continue
+		}
+		seenAbilities[*cid] = true
+		out.abilities = append(out.abilities, store.ChampionsUsageAbilityModel{
+			UsagePokemonID: usagePokemonID,
+			AbilityID:      *cid,
+			Rank:           e.Rank,
+			Percentage:     e.Percentage,
+		})
+	}
+
+	seenNatures := make(map[int]bool, len(detail.Natures))
+	for _, e := range detail.Natures {
+		nid := ResolveNatureID(e.Name)
+		if nid == nil {
+			if unmatched != nil {
+				unmatched.addNature(e.Name)
+			}
+			continue
+		}
+		if seenNatures[*nid] {
+			continue
+		}
+		seenNatures[*nid] = true
+		out.natures = append(out.natures, store.ChampionsUsageNatureModel{
 			UsagePokemonID: usagePokemonID,
 			NatureID:       *nid,
 			Rank:           e.Rank,
@@ -686,21 +862,32 @@ func (s *UsageSyncService) upsertPokemonDetail(
 		})
 	}
 
-	partners := make([]store.ChampionsUsagePartnerModel, 0, len(detail.Partners))
+	seenPartners := make(map[int]bool, len(detail.Partners))
 	for _, e := range detail.Partners {
-		pid, fid := resolver.LookupPartner(e.Slug, e.NameZh)
-		partners = append(partners, store.ChampionsUsagePartnerModel{
+		pid, fid := resolver.LookupPartner(e.Slug, e.NameJa)
+		if pid != nil && fid == nil {
+			fid = resolver.defaultFormID(*pid)
+		}
+		if pid == nil || fid == nil {
+			if unmatched != nil {
+				unmatched.addPartner(formatUnmatchedPokemonLabel(e.Slug, e.NameJa))
+			}
+			continue
+		}
+		if seenPartners[*fid] {
+			continue
+		}
+		seenPartners[*fid] = true
+		out.partners = append(out.partners, store.ChampionsUsagePartnerModel{
 			UsagePokemonID:   usagePokemonID,
-			PartnerPokemonID: pid,
-			PartnerFormID:    fid,
-			PartnerSlug:      e.Slug,
+			PartnerPokemonID: *pid,
+			PartnerFormID:    *fid,
 			Rank:             e.Rank,
 		})
 	}
 
-	evs := make([]store.ChampionsUsageEvSpreadModel, 0, len(detail.EvSpreads))
 	for _, e := range detail.EvSpreads {
-		evs = append(evs, store.ChampionsUsageEvSpreadModel{
+		out.evs = append(out.evs, store.ChampionsUsageEvSpreadModel{
 			UsagePokemonID: usagePokemonID,
 			Rank:           e.Rank,
 			Percentage:     e.Percentage,
@@ -713,171 +900,39 @@ func (s *UsageSyncService) upsertPokemonDetail(
 		})
 	}
 
+	return out
+}
+
+func (s *UsageSyncService) upsertPokemonDetail(
+	ctx context.Context,
+	resolver *usageResolver,
+	usagePokemonID int,
+	detail UsagePokemonDetail,
+	unmatched *usageUnmatchedCollector,
+) (map[string]int, error) {
+	resolved := resolvePokemonDetail(resolver, usagePokemonID, detail, unmatched)
+
 	stats := make(map[string]int, 6)
 	err := s.repo.WithTx(ctx, func(tx UsageSyncRepo) error {
 		var txErr error
-		if stats["moves"], txErr = tx.UpsertAndPruneUsageMoves(ctx, usagePokemonID, moves); txErr != nil {
+		if stats["moves"], txErr = tx.UpsertAndPruneUsageMoves(ctx, usagePokemonID, resolved.moves); txErr != nil {
 			return txErr
 		}
-		if stats["items"], txErr = tx.UpsertAndPruneUsageItems(ctx, usagePokemonID, items); txErr != nil {
+		if stats["items"], txErr = tx.UpsertAndPruneUsageItems(ctx, usagePokemonID, resolved.items); txErr != nil {
 			return txErr
 		}
-		if stats["abilities"], txErr = tx.UpsertAndPruneUsageAbilities(ctx, usagePokemonID, abilities); txErr != nil {
+		if stats["abilities"], txErr = tx.UpsertAndPruneUsageAbilities(ctx, usagePokemonID, resolved.abilities); txErr != nil {
 			return txErr
 		}
-		if stats["natures"], txErr = tx.UpsertAndPruneUsageNatures(ctx, usagePokemonID, natures); txErr != nil {
+		if stats["natures"], txErr = tx.UpsertAndPruneUsageNatures(ctx, usagePokemonID, resolved.natures); txErr != nil {
 			return txErr
 		}
-		if stats["partners"], txErr = tx.UpsertAndPruneUsagePartners(ctx, usagePokemonID, partners); txErr != nil {
+		if stats["partners"], txErr = tx.UpsertAndPruneUsagePartners(ctx, usagePokemonID, resolved.partners); txErr != nil {
 			return txErr
 		}
-		if stats["ev_spreads"], txErr = tx.UpsertAndPruneUsageEvSpreads(ctx, usagePokemonID, evs); txErr != nil {
+		if stats["ev_spreads"], txErr = tx.UpsertAndPruneUsageEvSpreads(ctx, usagePokemonID, resolved.evs); txErr != nil {
 			return txErr
 		}
-		return nil
-	})
-	return stats, err
-}
-
-// Relink backfills missing pokemon/form/move/item/ability IDs in usage tables
-// and deduplicates Japanese/Chinese synonym rows.
-func (s *UsageSyncService) Relink(ctx context.Context) (UsageRelinkStats, error) {
-	if s.repo == nil {
-		return UsageRelinkStats{}, fmt.Errorf("usage sync repository is not configured")
-	}
-	resolver, err := loadUsageResolver(ctx, s.repo)
-	if err != nil {
-		return UsageRelinkStats{}, err
-	}
-	return s.relinkWithResolver(ctx, resolver)
-}
-
-func (s *UsageSyncService) relinkWithResolver(ctx context.Context, resolver *usageResolver) (UsageRelinkStats, error) {
-	var stats UsageRelinkStats
-	err := s.repo.WithTx(ctx, func(tx UsageSyncRepo) error {
-		// 1. champions_usage_pokemon
-		upRows, err := tx.ListAllChampionsUsagePokemon(ctx)
-		if err != nil {
-			return err
-		}
-		for _, r := range upRows {
-			pid, fid := resolver.LookupBySlug(r.PokemonSlug)
-			if pid == nil {
-				continue
-			}
-			if !sameIntPtr(r.PokemonID, pid) || !sameIntPtr(r.FormID, fid) {
-				if err := tx.UpdateChampionsUsagePokemonLinks(ctx, r.ID, *pid, fid); err != nil {
-					return err
-				}
-				stats.Pokemon++
-			}
-		}
-
-		// 2. champions_usage_partners
-		ptRows, err := tx.ListAllChampionsUsagePartners(ctx)
-		if err != nil {
-			return err
-		}
-		for _, r := range ptRows {
-			pid, fid := resolver.LookupPartner(r.PartnerSlug, r.PartnerSlug)
-			if pid == nil {
-				continue
-			}
-			if !sameIntPtr(r.PartnerPokemonID, pid) || !sameIntPtr(r.PartnerFormID, fid) {
-				if err := tx.UpdateChampionsUsagePartnerLinks(ctx, r.ID, *pid, fid); err != nil {
-					return err
-				}
-				stats.Partners++
-			}
-		}
-
-		// 3. champions_usage_moves
-		mvRows, err := tx.ListAllChampionsUsageMoves(ctx)
-		if err != nil {
-			return err
-		}
-		for _, r := range mvRows {
-			newID, newZh := resolver.ResolveCatalogName("moves", r.MoveNameZh)
-			if newID == nil || (sameIntPtr(r.MoveID, newID) && newZh == r.MoveNameZh) {
-				continue
-			}
-			if newZh != r.MoveNameZh {
-				dup, err := tx.ExistsUsageMoveByName(ctx, r.UsagePokemonID, newZh, r.ID)
-				if err != nil {
-					return err
-				}
-				if dup {
-					if err := tx.DeleteUsageMoveByID(ctx, r.ID); err != nil {
-						return err
-					}
-					stats.DeletedDupes++
-					continue
-				}
-			}
-			if err := tx.UpdateUsageMoveLink(ctx, r.ID, *newID, newZh); err != nil {
-				return err
-			}
-			stats.Moves++
-		}
-
-		// 4. champions_usage_items
-		itRows, err := tx.ListAllChampionsUsageItems(ctx)
-		if err != nil {
-			return err
-		}
-		for _, r := range itRows {
-			newID, newZh := resolver.ResolveCatalogName("items", r.ItemNameZh)
-			if newID == nil || (sameIntPtr(r.ItemID, newID) && newZh == r.ItemNameZh) {
-				continue
-			}
-			if newZh != r.ItemNameZh {
-				dup, err := tx.ExistsUsageItemByName(ctx, r.UsagePokemonID, newZh, r.ID)
-				if err != nil {
-					return err
-				}
-				if dup {
-					if err := tx.DeleteUsageItemByID(ctx, r.ID); err != nil {
-						return err
-					}
-					stats.DeletedDupes++
-					continue
-				}
-			}
-			if err := tx.UpdateUsageItemLink(ctx, r.ID, *newID, newZh); err != nil {
-				return err
-			}
-			stats.Items++
-		}
-
-		// 5. champions_usage_abilities
-		abRows, err := tx.ListAllChampionsUsageAbilities(ctx)
-		if err != nil {
-			return err
-		}
-		for _, r := range abRows {
-			newID, newZh := resolver.ResolveCatalogName("abilities", r.AbilityNameZh)
-			if newID == nil || (sameIntPtr(r.AbilityID, newID) && newZh == r.AbilityNameZh) {
-				continue
-			}
-			if newZh != r.AbilityNameZh {
-				dup, err := tx.ExistsUsageAbilityByName(ctx, r.UsagePokemonID, newZh, r.ID)
-				if err != nil {
-					return err
-				}
-				if dup {
-					if err := tx.DeleteUsageAbilityByID(ctx, r.ID); err != nil {
-						return err
-					}
-					stats.DeletedDupes++
-					continue
-				}
-			}
-			if err := tx.UpdateUsageAbilityLink(ctx, r.ID, *newID, newZh); err != nil {
-				return err
-			}
-			stats.Abilities++
-		}
-
 		return nil
 	})
 	return stats, err

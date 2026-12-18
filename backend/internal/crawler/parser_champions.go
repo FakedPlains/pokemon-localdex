@@ -52,16 +52,6 @@ type ChampionsItemEntry struct {
 	SortOrder     int
 }
 
-// ChampionsPayload bundles all parsed Champions pages for upsert.
-type ChampionsPayload struct {
-	Seasons           []ChampionsSeason
-	Regulations       []ChampionsRegulation
-	Items             []ChampionsItemEntry
-	SeasonsSource     *RawPage
-	RegulationsSource *RawPage
-	ItemsSource       *RawPage
-}
-
 var (
 	reSeasonCode     = regexp.MustCompile(`(?i)([A-Z]-\d+|S\d+|第\s*\d+\s*赛季)`)
 	reRegHeading     = regexp.MustCompile(`(?i)赛制\s*([A-Z]-[A-Z0-9]+|[A-Z0-9-]+)`)
@@ -490,24 +480,6 @@ func ParseChampionsItemsPage(html string) []ChampionsItemEntry {
 	}
 
 	return items
-}
-
-// NormalizeChampionsPages bundles all three parsed Champions pages.
-func NormalizeChampionsPages(seasonsPage, regulationsPage, itemsPage *RawPage) ChampionsPayload {
-	var payload ChampionsPayload
-	if seasonsPage != nil {
-		payload.Seasons = ParseChampionsSeasonsPage(seasonsPage.HTML)
-		payload.SeasonsSource = seasonsPage
-	}
-	if regulationsPage != nil {
-		payload.Regulations = ParseChampionsRegulationsPage(regulationsPage.HTML)
-		payload.RegulationsSource = regulationsPage
-	}
-	if itemsPage != nil {
-		payload.Items = ParseChampionsItemsPage(itemsPage.HTML)
-		payload.ItemsSource = itemsPage
-	}
-	return payload
 }
 
 func splitMSPCode(msp string) (*int, string) {

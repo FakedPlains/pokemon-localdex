@@ -65,7 +65,7 @@ pokemon-localdex/
 │   └── shared-types/                    共享 TypeScript 类型与常量（@pokemon-localdex/store-types）
 │
 ├── deploy/                              生产部署脚本与配置（deploy.sh / Caddyfile / nginx.conf / systemd）
-├── scripts/                             辅助工具脚本（build-smogon-bundle.mjs / fill-form-names.mjs / 历史 seed SQL）
+├── scripts/                             辅助工具脚本（ensure-db-tunnel.sh / build-smogon-bundle.mjs）
 ├── docs/                                结构化项目文档（见 docs/README.md）
 ├── Makefile                             根目录开发/构建/测试/迁移/Docker 快捷入口
 ├── docker-compose.yml                   独立服务器编排（db + api + web + 可选 caddy profile）
@@ -80,8 +80,9 @@ pokemon-localdex/
 
 基于 **Cobra + Colly + goquery** 的纯 Go 爬虫，按四层解耦：
 - **基础工具层**：`constants.go`、`text.go`、`urls.go`、`form_rules.go`、`fetcher.go`（缓存优先、限速、curl 降级、`variant=zh-hans` + OpenCC 兜底）。
-- **解析层**（`parser_*.go`）：纯 HTML / RSC payload 解析，只产出 Go 结构体，**不接触数据库**。
-- **写库层**（`db.go`、`pg_driver.go`、`upsert_*.go`、`form_items.go`）：通过 `pgx-rebind` 支持 PostgreSQL 与 SQLite 双写，严格遵守 **DML-only 增量 upsert**，**不解析 HTML、不执行 DDL**。
+- **解析层**（`parser_*.go`）：纯 HTML / JSON payload 解析，只产出 Go 结构体，**不接触数据库**。
+- **写库层**（`db.go`、`pg_driver.go`、`upsert_*.go`、`form_items.go`）：图鉴与目录数据通过 `pgx-rebind` 做 **DML-only 增量 upsert**，**不解析 HTML、不执行 DDL**。Champions 赛制与使用率的写库在 `service.ChampionsSync` / `service.UsageSync`。
+- **数据源适配**（`snapshot_client.go`、`source/wiki52poke`、`source/pokechamdb`）：抓取并解析 Champions 页面与 pokechamdb snapshot，实现 `service.ChampionsSource` / `service.UsageSource`。
 - **CLI 调度层**（`backend/cmd/crawler/main.go`）：组装管道，共提供 12 个子命令。
 
 详见 [`crawler.md`](./crawler.md)。

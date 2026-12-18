@@ -15,15 +15,14 @@ import (
 // ── GORM Table Models: Champions Ranked Usage ──
 
 type ChampionsUsagePokemonModel struct {
-	ID          int       `gorm:"column:id;primaryKey"`
-	SeasonID    int       `gorm:"column:season_id"`
-	Format      string    `gorm:"column:format"`
-	EventID     string    `gorm:"column:event_id"`
-	PokemonID   *int      `gorm:"column:pokemon_id"`
-	FormID      *int      `gorm:"column:form_id"`
-	PokemonSlug string    `gorm:"column:pokemon_slug"`
-	Rank        int       `gorm:"column:rank"`
-	FetchedAt   time.Time `gorm:"column:fetched_at;type:timestamptz"`
+	ID        int       `gorm:"column:id;primaryKey"`
+	SeasonID  int       `gorm:"column:season_id"`
+	Format    string    `gorm:"column:format"`
+	EventID   string    `gorm:"column:event_id"`
+	PokemonID int       `gorm:"column:pokemon_id"`
+	FormID    int       `gorm:"column:form_id"`
+	Rank      int       `gorm:"column:rank"`
+	FetchedAt time.Time `gorm:"column:fetched_at;type:timestamptz"`
 }
 
 func (ChampionsUsagePokemonModel) TableName() string { return "champions_usage_pokemon" }
@@ -40,8 +39,7 @@ func (ChampionsUsageRankDailyModel) TableName() string { return "champions_usage
 type ChampionsUsageAbilityModel struct {
 	ID             int     `gorm:"column:id;primaryKey"`
 	UsagePokemonID int     `gorm:"column:usage_pokemon_id"`
-	AbilityID      *int    `gorm:"column:ability_id"`
-	AbilityNameZh  string  `gorm:"column:ability_name_zh"`
+	AbilityID      int     `gorm:"column:ability_id"`
 	Rank           int     `gorm:"column:rank"`
 	Percentage     float64 `gorm:"column:percentage"`
 }
@@ -51,8 +49,7 @@ func (ChampionsUsageAbilityModel) TableName() string { return "champions_usage_a
 type ChampionsUsageItemModel struct {
 	ID             int     `gorm:"column:id;primaryKey"`
 	UsagePokemonID int     `gorm:"column:usage_pokemon_id"`
-	ItemID         *int    `gorm:"column:item_id"`
-	ItemNameZh     string  `gorm:"column:item_name_zh"`
+	ItemID         int     `gorm:"column:item_id"`
 	Rank           int     `gorm:"column:rank"`
 	Percentage     float64 `gorm:"column:percentage"`
 }
@@ -72,8 +69,7 @@ func (ChampionsUsageNatureModel) TableName() string { return "champions_usage_na
 type ChampionsUsageMoveModel struct {
 	ID             int     `gorm:"column:id;primaryKey"`
 	UsagePokemonID int     `gorm:"column:usage_pokemon_id"`
-	MoveID         *int    `gorm:"column:move_id"`
-	MoveNameZh     string  `gorm:"column:move_name_zh"`
+	MoveID         int     `gorm:"column:move_id"`
 	Rank           int     `gorm:"column:rank"`
 	Percentage     float64 `gorm:"column:percentage"`
 }
@@ -96,12 +92,11 @@ type ChampionsUsageEvSpreadModel struct {
 func (ChampionsUsageEvSpreadModel) TableName() string { return "champions_usage_ev_spreads" }
 
 type ChampionsUsagePartnerModel struct {
-	ID               int    `gorm:"column:id;primaryKey"`
-	UsagePokemonID   int    `gorm:"column:usage_pokemon_id"`
-	PartnerPokemonID *int   `gorm:"column:partner_pokemon_id"`
-	PartnerFormID    *int   `gorm:"column:partner_form_id"`
-	PartnerSlug      string `gorm:"column:partner_slug"`
-	Rank             int    `gorm:"column:rank"`
+	ID               int `gorm:"column:id;primaryKey"`
+	UsagePokemonID   int `gorm:"column:usage_pokemon_id"`
+	PartnerPokemonID int `gorm:"column:partner_pokemon_id"`
+	PartnerFormID    int `gorm:"column:partner_form_id"`
+	Rank             int `gorm:"column:rank"`
 }
 
 func (ChampionsUsagePartnerModel) TableName() string { return "champions_usage_partners" }
@@ -243,7 +238,7 @@ func (s *Store) ListChampionsUsageRankDailyByUsageIDsAndDates(ctx context.Contex
 	return out, nil
 }
 
-// ── Single-Table Writes & Sync/Relink Operations ──
+// ── Single-Table Writes & Sync Operations ──
 
 func (s *Store) UpsertChampionsUsagePokemon(ctx context.Context, row *ChampionsUsagePokemonModel) (int, error) {
 	if row.FetchedAt.IsZero() {
@@ -258,14 +253,9 @@ func (s *Store) UpsertChampionsUsagePokemon(ctx context.Context, row *ChampionsU
 					{Name: "season_id"},
 					{Name: "format"},
 					{Name: "event_id"},
-					{Name: "pokemon_slug"},
+					{Name: "form_id"},
 				},
-				DoUpdates: clause.Assignments(map[string]any{
-					"pokemon_id": gorm.Expr("COALESCE(EXCLUDED.pokemon_id, champions_usage_pokemon.pokemon_id)"),
-					"form_id":    gorm.Expr("COALESCE(EXCLUDED.form_id, champions_usage_pokemon.form_id)"),
-					"rank":       gorm.Expr("EXCLUDED.rank"),
-					"fetched_at": gorm.Expr("EXCLUDED.fetched_at"),
-				}),
+				DoUpdates: clause.AssignmentColumns([]string{"pokemon_id", "rank", "fetched_at"}),
 			},
 			clause.Returning{Columns: []clause.Column{{Name: "id"}}},
 		).
@@ -327,102 +317,123 @@ func (s *Store) UpsertAndPruneUsageMoves(ctx context.Context, parentID int, rows
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	keep := make([]string, 0, len(rows))
+	seen := make(map[int]bool, len(rows))
+	keep := make([]int, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
+		if r.MoveID <= 0 || seen[r.MoveID] {
+			continue
+		}
+		seen[r.MoveID] = true
+		r.ID = 0
 		r.UsagePokemonID = parentID
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "usage_pokemon_id"}, {Name: "move_name_zh"}},
-				DoUpdates: clause.Assignments(map[string]any{
-					"move_id":    gorm.Expr("COALESCE(EXCLUDED.move_id, champions_usage_moves.move_id)"),
-					"rank":       gorm.Expr("EXCLUDED.rank"),
-					"percentage": gorm.Expr("EXCLUDED.percentage"),
-				}),
+				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "move_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"rank", "percentage"}),
 			}).
 			Create(&r).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.MoveNameZh)
+		keep = append(keep, r.MoveID)
+	}
+	if len(keep) == 0 {
+		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
-		Where("usage_pokemon_id = ? AND move_name_zh NOT IN ?", parentID, keep).
+		Where("usage_pokemon_id = ? AND move_id NOT IN ?", parentID, keep).
 		Delete(&ChampionsUsageMoveModel{}).Error; err != nil {
 		return 0, err
 	}
-	return len(rows), nil
+	return len(keep), nil
 }
 
 func (s *Store) UpsertAndPruneUsageItems(ctx context.Context, parentID int, rows []ChampionsUsageItemModel) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	keep := make([]string, 0, len(rows))
+	seen := make(map[int]bool, len(rows))
+	keep := make([]int, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
+		if r.ItemID <= 0 || seen[r.ItemID] {
+			continue
+		}
+		seen[r.ItemID] = true
+		r.ID = 0
 		r.UsagePokemonID = parentID
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "usage_pokemon_id"}, {Name: "item_name_zh"}},
-				DoUpdates: clause.Assignments(map[string]any{
-					"item_id":    gorm.Expr("COALESCE(EXCLUDED.item_id, champions_usage_items.item_id)"),
-					"rank":       gorm.Expr("EXCLUDED.rank"),
-					"percentage": gorm.Expr("EXCLUDED.percentage"),
-				}),
+				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "item_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"rank", "percentage"}),
 			}).
 			Create(&r).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.ItemNameZh)
+		keep = append(keep, r.ItemID)
+	}
+	if len(keep) == 0 {
+		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
-		Where("usage_pokemon_id = ? AND item_name_zh NOT IN ?", parentID, keep).
+		Where("usage_pokemon_id = ? AND item_id NOT IN ?", parentID, keep).
 		Delete(&ChampionsUsageItemModel{}).Error; err != nil {
 		return 0, err
 	}
-	return len(rows), nil
+	return len(keep), nil
 }
 
 func (s *Store) UpsertAndPruneUsageAbilities(ctx context.Context, parentID int, rows []ChampionsUsageAbilityModel) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	keep := make([]string, 0, len(rows))
+	seen := make(map[int]bool, len(rows))
+	keep := make([]int, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
+		if r.AbilityID <= 0 || seen[r.AbilityID] {
+			continue
+		}
+		seen[r.AbilityID] = true
+		r.ID = 0
 		r.UsagePokemonID = parentID
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "usage_pokemon_id"}, {Name: "ability_name_zh"}},
-				DoUpdates: clause.Assignments(map[string]any{
-					"ability_id": gorm.Expr("COALESCE(EXCLUDED.ability_id, champions_usage_abilities.ability_id)"),
-					"rank":       gorm.Expr("EXCLUDED.rank"),
-					"percentage": gorm.Expr("EXCLUDED.percentage"),
-				}),
+				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "ability_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"rank", "percentage"}),
 			}).
 			Create(&r).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.AbilityNameZh)
+		keep = append(keep, r.AbilityID)
+	}
+	if len(keep) == 0 {
+		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
-		Where("usage_pokemon_id = ? AND ability_name_zh NOT IN ?", parentID, keep).
+		Where("usage_pokemon_id = ? AND ability_id NOT IN ?", parentID, keep).
 		Delete(&ChampionsUsageAbilityModel{}).Error; err != nil {
 		return 0, err
 	}
-	return len(rows), nil
+	return len(keep), nil
 }
 
 func (s *Store) UpsertAndPruneUsageNatures(ctx context.Context, parentID int, rows []ChampionsUsageNatureModel) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
+	seen := make(map[int]bool, len(rows))
 	keep := make([]int, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
+		if r.NatureID <= 0 || seen[r.NatureID] {
+			continue
+		}
+		seen[r.NatureID] = true
+		r.ID = 0
 		r.UsagePokemonID = parentID
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
@@ -435,43 +446,51 @@ func (s *Store) UpsertAndPruneUsageNatures(ctx context.Context, parentID int, ro
 		}
 		keep = append(keep, r.NatureID)
 	}
+	if len(keep) == 0 {
+		return 0, nil
+	}
 	if err := s.gdb.WithContext(ctx).
 		Where("usage_pokemon_id = ? AND nature_id NOT IN ?", parentID, keep).
 		Delete(&ChampionsUsageNatureModel{}).Error; err != nil {
 		return 0, err
 	}
-	return len(rows), nil
+	return len(keep), nil
 }
 
 func (s *Store) UpsertAndPruneUsagePartners(ctx context.Context, parentID int, rows []ChampionsUsagePartnerModel) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	keep := make([]string, 0, len(rows))
+	seen := make(map[int]bool, len(rows))
+	keep := make([]int, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
+		if r.PartnerPokemonID <= 0 || r.PartnerFormID <= 0 || seen[r.PartnerFormID] {
+			continue
+		}
+		seen[r.PartnerFormID] = true
+		r.ID = 0
 		r.UsagePokemonID = parentID
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "usage_pokemon_id"}, {Name: "partner_slug"}},
-				DoUpdates: clause.Assignments(map[string]any{
-					"partner_pokemon_id": gorm.Expr("COALESCE(EXCLUDED.partner_pokemon_id, champions_usage_partners.partner_pokemon_id)"),
-					"partner_form_id":    gorm.Expr("COALESCE(EXCLUDED.partner_form_id, champions_usage_partners.partner_form_id)"),
-					"rank":               gorm.Expr("EXCLUDED.rank"),
-				}),
+				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "partner_form_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"partner_pokemon_id", "rank"}),
 			}).
 			Create(&r).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.PartnerSlug)
+		keep = append(keep, r.PartnerFormID)
+	}
+	if len(keep) == 0 {
+		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
-		Where("usage_pokemon_id = ? AND partner_slug NOT IN ?", parentID, keep).
+		Where("usage_pokemon_id = ? AND partner_form_id NOT IN ?", parentID, keep).
 		Delete(&ChampionsUsagePartnerModel{}).Error; err != nil {
 		return 0, err
 	}
-	return len(rows), nil
+	return len(keep), nil
 }
 
 func (s *Store) UpsertAndPruneUsageEvSpreads(ctx context.Context, parentID int, rows []ChampionsUsageEvSpreadModel) (int, error) {
@@ -481,6 +500,7 @@ func (s *Store) UpsertAndPruneUsageEvSpreads(ctx context.Context, parentID int, 
 	keep := make(map[string]bool, len(rows))
 	for i := range rows {
 		r := rows[i]
+		r.ID = 0
 		r.UsagePokemonID = parentID
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
@@ -518,120 +538,4 @@ func (s *Store) UpsertAndPruneUsageEvSpreads(ctx context.Context, parentID int, 
 		}
 	}
 	return len(rows), nil
-}
-
-// ── Single-Table Relink Helpers ──
-
-func (s *Store) ListAllChampionsUsagePokemon(ctx context.Context) ([]ChampionsUsagePokemonModel, error) {
-	var rows []ChampionsUsagePokemonModel
-	err := s.gdb.WithContext(ctx).
-		Select("id", "pokemon_slug", "pokemon_id", "form_id").
-		Find(&rows).Error
-	return rows, err
-}
-
-func (s *Store) UpdateChampionsUsagePokemonLinks(ctx context.Context, id, pokemonID int, formID *int) error {
-	return s.gdb.WithContext(ctx).
-		Model(&ChampionsUsagePokemonModel{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"pokemon_id": pokemonID, "form_id": formID}).Error
-}
-
-func (s *Store) ListAllChampionsUsagePartners(ctx context.Context) ([]ChampionsUsagePartnerModel, error) {
-	var rows []ChampionsUsagePartnerModel
-	err := s.gdb.WithContext(ctx).
-		Select("id", "partner_slug", "partner_pokemon_id", "partner_form_id").
-		Find(&rows).Error
-	return rows, err
-}
-
-func (s *Store) UpdateChampionsUsagePartnerLinks(ctx context.Context, id, pokemonID int, formID *int) error {
-	return s.gdb.WithContext(ctx).
-		Model(&ChampionsUsagePartnerModel{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"partner_pokemon_id": pokemonID, "partner_form_id": formID}).Error
-}
-
-func (s *Store) ListAllChampionsUsageMoves(ctx context.Context) ([]ChampionsUsageMoveModel, error) {
-	var rows []ChampionsUsageMoveModel
-	err := s.gdb.WithContext(ctx).
-		Select("id", "usage_pokemon_id", "move_id", "move_name_zh").
-		Find(&rows).Error
-	return rows, err
-}
-
-func (s *Store) ExistsUsageMoveByName(ctx context.Context, parentID int, nameZh string, excludeID int) (bool, error) {
-	var cnt int64
-	err := s.gdb.WithContext(ctx).
-		Model(&ChampionsUsageMoveModel{}).
-		Where("usage_pokemon_id = ? AND move_name_zh = ? AND id != ?", parentID, nameZh, excludeID).
-		Count(&cnt).Error
-	return cnt > 0, err
-}
-
-func (s *Store) UpdateUsageMoveLink(ctx context.Context, id, moveID int, nameZh string) error {
-	return s.gdb.WithContext(ctx).
-		Model(&ChampionsUsageMoveModel{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"move_id": moveID, "move_name_zh": nameZh}).Error
-}
-
-func (s *Store) DeleteUsageMoveByID(ctx context.Context, id int) error {
-	return s.gdb.WithContext(ctx).Where("id = ?", id).Delete(&ChampionsUsageMoveModel{}).Error
-}
-
-func (s *Store) ListAllChampionsUsageItems(ctx context.Context) ([]ChampionsUsageItemModel, error) {
-	var rows []ChampionsUsageItemModel
-	err := s.gdb.WithContext(ctx).
-		Select("id", "usage_pokemon_id", "item_id", "item_name_zh").
-		Find(&rows).Error
-	return rows, err
-}
-
-func (s *Store) ExistsUsageItemByName(ctx context.Context, parentID int, nameZh string, excludeID int) (bool, error) {
-	var cnt int64
-	err := s.gdb.WithContext(ctx).
-		Model(&ChampionsUsageItemModel{}).
-		Where("usage_pokemon_id = ? AND item_name_zh = ? AND id != ?", parentID, nameZh, excludeID).
-		Count(&cnt).Error
-	return cnt > 0, err
-}
-
-func (s *Store) UpdateUsageItemLink(ctx context.Context, id, itemID int, nameZh string) error {
-	return s.gdb.WithContext(ctx).
-		Model(&ChampionsUsageItemModel{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"item_id": itemID, "item_name_zh": nameZh}).Error
-}
-
-func (s *Store) DeleteUsageItemByID(ctx context.Context, id int) error {
-	return s.gdb.WithContext(ctx).Where("id = ?", id).Delete(&ChampionsUsageItemModel{}).Error
-}
-
-func (s *Store) ListAllChampionsUsageAbilities(ctx context.Context) ([]ChampionsUsageAbilityModel, error) {
-	var rows []ChampionsUsageAbilityModel
-	err := s.gdb.WithContext(ctx).
-		Select("id", "usage_pokemon_id", "ability_id", "ability_name_zh").
-		Find(&rows).Error
-	return rows, err
-}
-
-func (s *Store) ExistsUsageAbilityByName(ctx context.Context, parentID int, nameZh string, excludeID int) (bool, error) {
-	var cnt int64
-	err := s.gdb.WithContext(ctx).
-		Model(&ChampionsUsageAbilityModel{}).
-		Where("usage_pokemon_id = ? AND ability_name_zh = ? AND id != ?", parentID, nameZh, excludeID).
-		Count(&cnt).Error
-	return cnt > 0, err
-}
-
-func (s *Store) UpdateUsageAbilityLink(ctx context.Context, id, abilityID int, nameZh string) error {
-	return s.gdb.WithContext(ctx).
-		Model(&ChampionsUsageAbilityModel{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"ability_id": abilityID, "ability_name_zh": nameZh}).Error
-}
-
-func (s *Store) DeleteUsageAbilityByID(ctx context.Context, id int) error {
-	return s.gdb.WithContext(ctx).Where("id = ?", id).Delete(&ChampionsUsageAbilityModel{}).Error
 }

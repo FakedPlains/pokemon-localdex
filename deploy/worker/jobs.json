@@ -1,11 +1,20 @@
 {
   "jobs": {
-    "champions-sync": {
+    "champions-season-sync": {
       "enabled": true,
       "schedule": "30 3 * * *",
       "runOnStart": false,
       "params": {
-        "scopes": "seasons,regulations,items",
+        "leadDays": 3,
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "champions-regulation-sync": {
+      "enabled": false,
+      "schedule": "0 3 * * *",
+      "runOnStart": false,
+      "params": {
         "leadDays": 3,
         "interval": 1.5,
         "refreshRaw": true
@@ -18,7 +27,7 @@
       "params": {
         "season": "latest",
         "formats": "single,double",
-        "interval": 4.0,
+        "interval": 2.0,
         "refreshRaw": true
       }
     }

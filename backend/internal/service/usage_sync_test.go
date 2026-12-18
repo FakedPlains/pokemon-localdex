@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +24,7 @@ func TestParseUsageFormats(t *testing.T) {
 		{"all", []string{"single", "double"}},
 		{"single", []string{"single"}},
 		{"double, single, double", []string{"double", "single"}},
-		{"tournament", []string{"tournament"}},
+		{"tournament", nil},
 		{"bogus", nil},
 	}
 	for _, tc := range cases {
@@ -192,15 +194,10 @@ func (m *mockUsageRepo) UpsertChampionsUsagePokemon(_ context.Context, row *stor
 		if existing.SeasonID == row.SeasonID &&
 			existing.Format == row.Format &&
 			existing.EventID == row.EventID &&
-			existing.PokemonSlug == row.PokemonSlug {
+			existing.FormID == row.FormID {
+			existing.PokemonID = row.PokemonID
 			existing.Rank = row.Rank
 			existing.FetchedAt = row.FetchedAt
-			if row.PokemonID != nil {
-				existing.PokemonID = row.PokemonID
-			}
-			if row.FormID != nil {
-				existing.FormID = row.FormID
-			}
 			return existing.ID, nil
 		}
 	}
@@ -283,158 +280,50 @@ func (m *mockUsageRepo) UpsertAndPruneUsageEvSpreads(_ context.Context, parentID
 	}
 	return len(rows), nil
 }
-func (m *mockUsageRepo) ListAllChampionsUsagePokemon(_ context.Context) ([]store.ChampionsUsagePokemonModel, error) {
-	return m.usagePokemon, nil
-}
-func (m *mockUsageRepo) UpdateChampionsUsagePokemonLinks(_ context.Context, id, pokemonID int, formID *int) error {
-	for i := range m.usagePokemon {
-		if m.usagePokemon[i].ID == id {
-			m.usagePokemon[i].PokemonID = intPtr(pokemonID)
-			m.usagePokemon[i].FormID = formID
-		}
-	}
-	return nil
-}
-func (m *mockUsageRepo) ListAllChampionsUsagePartners(_ context.Context) ([]store.ChampionsUsagePartnerModel, error) {
-	return m.usagePartners, nil
-}
-func (m *mockUsageRepo) UpdateChampionsUsagePartnerLinks(_ context.Context, id, pokemonID int, formID *int) error {
-	for i := range m.usagePartners {
-		if m.usagePartners[i].ID == id {
-			m.usagePartners[i].PartnerPokemonID = intPtr(pokemonID)
-			m.usagePartners[i].PartnerFormID = formID
-		}
-	}
-	return nil
-}
-func (m *mockUsageRepo) ListAllChampionsUsageMoves(_ context.Context) ([]store.ChampionsUsageMoveModel, error) {
-	return m.usageMoves, nil
-}
-func (m *mockUsageRepo) ExistsUsageMoveByName(_ context.Context, parentID int, nameZh string, excludeID int) (bool, error) {
-	for _, r := range m.usageMoves {
-		if r.UsagePokemonID == parentID && r.MoveNameZh == nameZh && r.ID != excludeID {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-func (m *mockUsageRepo) UpdateUsageMoveLink(_ context.Context, id, moveID int, nameZh string) error {
-	for i := range m.usageMoves {
-		if m.usageMoves[i].ID == id {
-			m.usageMoves[i].MoveID = intPtr(moveID)
-			m.usageMoves[i].MoveNameZh = nameZh
-		}
-	}
-	return nil
-}
-func (m *mockUsageRepo) DeleteUsageMoveByID(_ context.Context, id int) error {
-	out := m.usageMoves[:0]
-	for _, r := range m.usageMoves {
-		if r.ID != id {
-			out = append(out, r)
-		}
-	}
-	m.usageMoves = out
-	return nil
-}
-func (m *mockUsageRepo) ListAllChampionsUsageItems(_ context.Context) ([]store.ChampionsUsageItemModel, error) {
-	return m.usageItems, nil
-}
-func (m *mockUsageRepo) ExistsUsageItemByName(_ context.Context, parentID int, nameZh string, excludeID int) (bool, error) {
-	for _, r := range m.usageItems {
-		if r.UsagePokemonID == parentID && r.ItemNameZh == nameZh && r.ID != excludeID {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-func (m *mockUsageRepo) UpdateUsageItemLink(_ context.Context, id, itemID int, nameZh string) error {
-	for i := range m.usageItems {
-		if m.usageItems[i].ID == id {
-			m.usageItems[i].ItemID = intPtr(itemID)
-			m.usageItems[i].ItemNameZh = nameZh
-		}
-	}
-	return nil
-}
-func (m *mockUsageRepo) DeleteUsageItemByID(_ context.Context, id int) error {
-	out := m.usageItems[:0]
-	for _, r := range m.usageItems {
-		if r.ID != id {
-			out = append(out, r)
-		}
-	}
-	m.usageItems = out
-	return nil
-}
-func (m *mockUsageRepo) ListAllChampionsUsageAbilities(_ context.Context) ([]store.ChampionsUsageAbilityModel, error) {
-	return m.usageAbilities, nil
-}
-func (m *mockUsageRepo) ExistsUsageAbilityByName(_ context.Context, parentID int, nameZh string, excludeID int) (bool, error) {
-	for _, r := range m.usageAbilities {
-		if r.UsagePokemonID == parentID && r.AbilityNameZh == nameZh && r.ID != excludeID {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-func (m *mockUsageRepo) UpdateUsageAbilityLink(_ context.Context, id, abilityID int, nameZh string) error {
-	for i := range m.usageAbilities {
-		if m.usageAbilities[i].ID == id {
-			m.usageAbilities[i].AbilityID = intPtr(abilityID)
-			m.usageAbilities[i].AbilityNameZh = nameZh
-		}
-	}
-	return nil
-}
-func (m *mockUsageRepo) DeleteUsageAbilityByID(_ context.Context, id int) error {
-	out := m.usageAbilities[:0]
-	for _, r := range m.usageAbilities {
-		if r.ID != id {
-			out = append(out, r)
-		}
-	}
-	m.usageAbilities = out
-	return nil
-}
 
 type mockUsageSource struct {
-	listFn   func(ctx context.Context, season, format, eventID string) (*UsageListSnapshot, error)
-	detailFn func(ctx context.Context, slug, season, format, eventID string, jaToSlug map[string]string) (*UsagePokemonDetail, error)
+	listFn   func(ctx context.Context, season, format string) (*UsageListSnapshot, error)
+	detailFn func(ctx context.Context, slug, season, format string, jaToSlug map[string]string) (*UsagePokemonDetail, error)
 }
 
-func (s *mockUsageSource) FetchUsageList(ctx context.Context, season, format, eventID string) (*UsageListSnapshot, error) {
-	return s.listFn(ctx, season, format, eventID)
+func (s *mockUsageSource) FetchUsageList(ctx context.Context, season, format string) (*UsageListSnapshot, error) {
+	return s.listFn(ctx, season, format)
 }
-func (s *mockUsageSource) FetchPokemonDetail(ctx context.Context, slug, season, format, eventID string, jaToSlug map[string]string) (*UsagePokemonDetail, error) {
-	return s.detailFn(ctx, slug, season, format, eventID, jaToSlug)
+func (s *mockUsageSource) FetchPokemonDetail(ctx context.Context, slug, season, format string, jaToSlug map[string]string) (*UsagePokemonDetail, error) {
+	return s.detailFn(ctx, slug, season, format, jaToSlug)
 }
 
 func TestUsageSyncServiceSyncAndDegrade(t *testing.T) {
 	repo := &mockUsageRepo{
 		season: &store.ChampionsSeasonModel{ID: 7, SeasonCode: "M-7"},
-		pokes:  []store.PokemonModel{{ID: 25, NameZh: "皮卡丘"}},
-		forms:  []store.PokemonFormModel{{ID: 250, PokemonID: 25, FormType: "default", NameZh: "皮卡丘", NameEn: strPtr("Pikachu"), IsDefault: 1}},
-		moves:  []store.MoveModel{{ID: 85, NameZh: "十万伏特", NameJa: strPtr("１０まんボルト")}},
+		pokes: []store.PokemonModel{
+			{ID: 25, NameZh: "皮卡丘"},
+			{ID: 132, NameZh: "百变怪"},
+		},
+		forms: []store.PokemonFormModel{
+			{ID: 250, PokemonID: 25, FormType: "default", NameZh: "皮卡丘", NameEn: strPtr("Pikachu"), IsDefault: 1},
+			{ID: 1320, PokemonID: 132, FormType: "default", NameZh: "百变怪", NameEn: strPtr("Ditto"), IsDefault: 1},
+		},
+		moves: []store.MoveModel{{ID: 85, NameZh: "十万伏特", NameJa: strPtr("１０まんボルト")}},
 	}
 	src := &mockUsageSource{
-		listFn: func(_ context.Context, season, format, _ string) (*UsageListSnapshot, error) {
+		listFn: func(_ context.Context, season, format string) (*UsageListSnapshot, error) {
 			return &UsageListSnapshot{
 				FetchedAt: "2026-12-10T04:00:00Z",
 				Entries: []UsagePokemonEntry{
-					{Slug: "pikachu", Rank: 1, NameZh: "皮卡丘", NameJa: "ピカチュウ"},
-					{Slug: "broken-mon", Rank: 2, NameZh: "故障兽"},
+					{Slug: "pikachu", Rank: 1, NameJa: "ピカチュウ"},
+					{Slug: "ditto", Rank: 2, NameJa: "メタモン"},
 				},
 			}, nil
 		},
-		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
-			if slug == "broken-mon" {
+		detailFn: func(_ context.Context, slug, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+			if slug == "ditto" {
 				return nil, errors.New("upstream 502")
 			}
 			return &UsagePokemonDetail{
 				Slug:    slug,
-				Moves:   []UsageNamedEntry{{NameZh: "10まんボルト", Rank: 1, Percentage: 88.5}},
-				Natures: []UsageNamedEntry{{NameZh: "いじっぱり", Rank: 1, Percentage: 60.0}},
+				Moves:   []UsageNamedEntry{{Name: "10まんボルト", Rank: 1, Percentage: 88.5}},
+				Natures: []UsageNamedEntry{{Name: "いじっぱり", Rank: 1, Percentage: 60.0}},
 			}, nil
 		},
 	}
@@ -449,15 +338,15 @@ func TestUsageSyncServiceSyncAndDegrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync returned unexpected error: %v", err)
 	}
-	if summary.SeasonCode != "M-7" || len(summary.Results) != 2 {
+	if len(summary) != 1 || summary[0].SeasonCode != "M-7" || len(summary[0].Results) != 2 {
 		t.Fatalf("unexpected summary: %+v", summary)
 	}
-	for _, r := range summary.Results {
+	for _, r := range summary[0].Results {
 		if r.PokemonCount != 2 || r.DetailOK != 1 || r.DetailErrors != 1 {
 			t.Errorf("unexpected format stat: %+v", r)
 		}
 	}
-	if len(repo.usageMoves) != 2 || repo.usageMoves[0].MoveID == nil || *repo.usageMoves[0].MoveID != 85 || repo.usageMoves[0].MoveNameZh != "十万伏特" {
+	if len(repo.usageMoves) != 2 || repo.usageMoves[0].MoveID != 85 {
 		t.Fatalf("unexpected usageMoves: %+v", repo.usageMoves)
 	}
 	if len(repo.usageNatures) != 2 || repo.usageNatures[0].NatureID != 3 {
@@ -488,13 +377,13 @@ func TestUsageSyncServiceDailyRankIdempotentAndMultiDay(t *testing.T) {
 	var curRank int
 	var curFetchedAt string
 	src := &mockUsageSource{
-		listFn: func(_ context.Context, _, _, _ string) (*UsageListSnapshot, error) {
+		listFn: func(_ context.Context, _, _ string) (*UsageListSnapshot, error) {
 			return &UsageListSnapshot{
 				FetchedAt: curFetchedAt,
-				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: curRank, NameZh: "皮卡丘"}},
+				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: curRank, NameJa: "ピカチュウ"}},
 			}, nil
 		},
-		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+		detailFn: func(_ context.Context, slug, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
 			return &UsagePokemonDetail{Slug: slug}, nil
 		},
 	}
@@ -549,12 +438,12 @@ func TestUsageSyncServiceDryRunAndCancel(t *testing.T) {
 		season: &store.ChampionsSeasonModel{ID: 8, SeasonCode: "M-8"},
 	}
 	src := &mockUsageSource{
-		listFn: func(_ context.Context, _, _, _ string) (*UsageListSnapshot, error) {
+		listFn: func(_ context.Context, _, _ string) (*UsageListSnapshot, error) {
 			return &UsageListSnapshot{
-				Entries: []UsagePokemonEntry{{Slug: "pikachu", Rank: 1, NameZh: "皮卡丘"}},
+				Entries: []UsagePokemonEntry{{Slug: "pikachu", Rank: 1, NameJa: "ピカチュウ"}},
 			}, nil
 		},
-		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+		detailFn: func(_ context.Context, slug, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
 			return &UsagePokemonDetail{Slug: slug}, nil
 		},
 	}
@@ -578,105 +467,163 @@ func TestUsageSyncServiceDryRunAndCancel(t *testing.T) {
 	}
 }
 
-func TestUsageSyncServiceRelinkDeduplicatesSynonyms(t *testing.T) {
-	repo := &mockUsageRepo{
-		pokes: []store.PokemonModel{{ID: 25, NameZh: "皮卡丘"}},
-		forms: []store.PokemonFormModel{{ID: 250, PokemonID: 25, FormType: "default", NameZh: "皮卡丘", NameEn: strPtr("Pikachu"), IsDefault: 1}},
-		moves: []store.MoveModel{{ID: 85, NameZh: "十万伏特", NameJa: strPtr("１０まんボルト")}},
-		usagePokemon: []store.ChampionsUsagePokemonModel{
-			{ID: 1, PokemonSlug: "pikachu", PokemonID: nil, FormID: nil},
+func TestUsageSyncPureIDSkipsAndRecordsUnmatched(t *testing.T) {
+	newRepo := func() *mockUsageRepo {
+		return &mockUsageRepo{
+			season: &store.ChampionsSeasonModel{ID: 8, SeasonCode: "M-8"},
+			pokes: []store.PokemonModel{
+				{ID: 25, NameZh: "皮卡丘"},
+				{ID: 876, NameZh: "爱管侍"},
+			},
+			forms: []store.PokemonFormModel{
+				{ID: 250, PokemonID: 25, FormType: "default", NameZh: "皮卡丘", NameEn: strPtr("Pikachu"), IsDefault: 1},
+				{ID: 8762, PokemonID: 876, FormType: "female", NameZh: "爱管侍(雌性的样子)", NameEn: strPtr("Indeedee-F"), IsDefault: 0},
+			},
+			moves:     []store.MoveModel{{ID: 85, NameZh: "十万伏特", NameJa: strPtr("１０まんボルト")}},
+			items:     []store.ItemModel{{ID: 300, NameZh: "气势披带", NameJa: strPtr("きあいのタスキ")}},
+			abilities: []store.AbilityModel{{ID: 31, NameZh: "避雷针", NameJa: strPtr("ひらいしん")}},
+		}
+	}
+
+	var detailSlugs []string
+	src := &mockUsageSource{
+		listFn: func(_ context.Context, _, _ string) (*UsageListSnapshot, error) {
+			return &UsageListSnapshot{
+				FetchedAt: "2026-12-16T04:00:00+08:00",
+				Entries: []UsagePokemonEntry{
+					{Slug: "pikachu", Rank: 1, NameJa: "ピカチュウ"},
+					{Slug: "Pikachu", Rank: 2, NameJa: "ピカチュウ"}, // same slug, case-insensitive -> same form_id=250
+					{Slug: "mystery-mon", Rank: 3, NameJa: "神秘兽"},
+				},
+			}, nil
 		},
-		usageMoves: []store.ChampionsUsageMoveModel{
-			{ID: 10, UsagePokemonID: 1, MoveID: intPtr(85), MoveNameZh: "十万伏特"},
-			{ID: 11, UsagePokemonID: 1, MoveID: nil, MoveNameZh: "10まんボルト"}, // duplicate Japanese synonym
+		detailFn: func(_ context.Context, slug, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+			detailSlugs = append(detailSlugs, slug)
+			return &UsagePokemonDetail{
+				Slug: slug,
+				Moves: []UsageNamedEntry{
+					{Name: "十万伏特", Rank: 1, Percentage: 60},
+					{Name: "10まんボルト", Rank: 2, Percentage: 40}, // synonym of move_id=85 -> deduplicated
+					{Name: "未知新招式", Rank: 3, Percentage: 10},
+				},
+				Items: []UsageNamedEntry{
+					{Name: "气势披带", Rank: 1, Percentage: 50},
+					{Name: "未知新道具", Rank: 2, Percentage: 15},
+				},
+				Abilities: []UsageNamedEntry{
+					{Name: "ひらいしん", Rank: 1, Percentage: 80},
+					{Name: "未知新特性", Rank: 2, Percentage: 5},
+				},
+				Natures: []UsageNamedEntry{
+					{Name: "胆小", Rank: 1, Percentage: 70},
+					{Name: "未知性格", Rank: 2, Percentage: 5},
+				},
+				Partners: []UsagePartnerEntry{
+					{Slug: "indeedee-female", NameJa: "爱管侍(雌性的样子)", Rank: 1},
+					{Slug: "unknown-mate", NameJa: "未知队友", Rank: 2},
+				},
+			}, nil
 		},
 	}
 
-	svc := NewUsageSyncWithRepo(repo, nil)
-	stats, err := svc.Relink(context.Background())
+	// 1. Live sync writes pure-ID rows only, skips & records unmatched entries
+	repo := newRepo()
+	var logs []string
+	svc := NewUsageSyncWithRepo(repo, src)
+	svc.logf = func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}
+
+	sum, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-8", Formats: "double"})
 	if err != nil {
-		t.Fatalf("Relink failed: %v", err)
+		t.Fatalf("Sync failed: %v", err)
 	}
-	if stats.Pokemon != 1 || stats.DeletedDupes != 1 {
-		t.Fatalf("unexpected relink stats: %+v", stats)
+	if len(detailSlugs) != 1 || detailSlugs[0] != "pikachu" {
+		t.Fatalf("expected detail fetched only for matched deduplicated pokemon, got %v", detailSlugs)
 	}
-	if repo.usagePokemon[0].PokemonID == nil || *repo.usagePokemon[0].PokemonID != 25 || *repo.usagePokemon[0].FormID != 250 {
-		t.Fatalf("pokemon links not updated: %+v", repo.usagePokemon[0])
+	if len(repo.usagePokemon) != 1 || repo.usagePokemon[0].PokemonID != 25 || repo.usagePokemon[0].FormID != 250 {
+		t.Fatalf("unexpected usagePokemon: %+v", repo.usagePokemon)
 	}
-	if len(repo.usageMoves) != 1 || repo.usageMoves[0].ID != 10 {
-		t.Fatalf("expected duplicate move row deleted, remaining: %+v", repo.usageMoves)
+	if len(repo.usageRankDaily) != 1 {
+		t.Fatalf("expected 1 daily rank row, got %d", len(repo.usageRankDaily))
+	}
+	if len(repo.usageMoves) != 1 || repo.usageMoves[0].MoveID != 85 {
+		t.Fatalf("expected 1 deduplicated move row (id=85), got %+v", repo.usageMoves)
+	}
+	if len(repo.usageItems) != 1 || repo.usageItems[0].ItemID != 300 {
+		t.Fatalf("expected 1 matched item row (id=300), got %+v", repo.usageItems)
+	}
+	if len(repo.usageAbilities) != 1 || repo.usageAbilities[0].AbilityID != 31 {
+		t.Fatalf("expected 1 matched ability row (id=31), got %+v", repo.usageAbilities)
+	}
+	if len(repo.usageNatures) != 1 || repo.usageNatures[0].NatureID != 11 {
+		t.Fatalf("expected 1 matched nature row (id=11), got %+v", repo.usageNatures)
+	}
+	if len(repo.usagePartners) != 1 || repo.usagePartners[0].PartnerPokemonID != 876 || repo.usagePartners[0].PartnerFormID != 8762 {
+		t.Fatalf("expected 1 matched partner row (876/8762), got %+v", repo.usagePartners)
+	}
+
+	if len(sum) != 1 || len(sum[0].Results) != 1 || sum[0].Results[0].SkippedPokemon != 1 || sum[0].Results[0].Unmatched == nil || sum[0].Results[0].Unmatched.Total() != 6 {
+		t.Fatalf("expected 6 unmatched entries across all categories, got %+v", sum)
+	}
+	unmatched := sum[0].Results[0].Unmatched
+	if unmatched.Pokemon[0] != "mystery-mon (神秘兽)" ||
+		unmatched.Partners[0] != "unknown-mate (未知队友)" ||
+		unmatched.Moves[0] != "未知新招式" ||
+		unmatched.Items[0] != "未知新道具" ||
+		unmatched.Abilities[0] != "未知新特性" ||
+		unmatched.Natures[0] != "未知性格" {
+		t.Fatalf("unexpected unmatched summary contents: %+v", unmatched)
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "Run unmatched summary") {
+		t.Fatalf("expected unmatched summary log line, got logs=%v", logs)
+	}
+
+	// 2. DryRun also collects unmatched entries without persisting any rows
+	dryRepo := newRepo()
+	drySvc := NewUsageSyncWithRepo(dryRepo, src)
+	drySvc.logf = func(string, ...any) {}
+	drySum, err := drySvc.Sync(context.Background(), UsageSyncRequest{Season: "M-8", Formats: "double", DryRun: true})
+	if err != nil {
+		t.Fatalf("DryRun Sync failed: %v", err)
+	}
+	if len(dryRepo.usagePokemon) != 0 || len(drySum) != 1 || len(drySum[0].Results) != 1 || drySum[0].Results[0].Unmatched == nil || drySum[0].Results[0].Unmatched.Total() != 6 {
+		t.Fatalf("expected DryRun to collect 6 unmatched with 0 writes, got rows=%d seasons=%+v", len(dryRepo.usagePokemon), drySum)
 	}
 }
 
-func TestUsageSyncSnapshotDateOverrideAndValidation(t *testing.T) {
-	repo := &mockUsageRepo{
+func TestUsageSyncRejectsUnknownFormat(t *testing.T) {
+	svc := NewUsageSyncWithRepo(&mockUsageRepo{
 		season: &store.ChampionsSeasonModel{ID: 9, SeasonCode: "M-9"},
-	}
-	src := &mockUsageSource{
-		listFn: func(_ context.Context, _, _, _ string) (*UsageListSnapshot, error) {
-			return &UsageListSnapshot{
-				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: 4, NameZh: "皮卡丘"}},
-				FetchedAt: "2026-12-15T04:00:00+08:00",
-			}, nil
-		},
-		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
-			return &UsagePokemonDetail{Slug: slug}, nil
-		},
-	}
-
-	svc := NewUsageSyncWithRepo(repo, src)
+	}, &mockUsageSource{})
 	svc.logf = func(string, ...any) {}
 
-	// Invalid snapshotDate fails before calling upstream source
-	if _, err := svc.Sync(context.Background(), UsageSyncRequest{
-		Season:       "M-9",
-		Formats:      "double",
-		SnapshotDate: "12-10-2026",
-	}); err == nil {
-		t.Fatal("expected error for invalid SnapshotDate")
-	}
-
-	// Mixed invalid format token fails strictly
 	if _, err := svc.Sync(context.Background(), UsageSyncRequest{
 		Season:  "M-9",
 		Formats: "single,bogus",
 	}); err == nil {
 		t.Fatal("expected error for unknown format token")
 	}
-
-	// Explicit SnapshotDate overrides T-1 (2026-12-14 -> 2026-12-10)
-	summary, err := svc.Sync(context.Background(), UsageSyncRequest{
-		Season:       "M-9",
-		Formats:      "double",
-		SnapshotDate: "2026-12-10",
-	})
-	if err != nil {
-		t.Fatalf("Sync with explicit SnapshotDate failed: %v", err)
-	}
-	if summary.SnapshotDate != "2026-12-10" {
-		t.Fatalf("summary.SnapshotDate = %q, want 2026-12-10", summary.SnapshotDate)
-	}
-	if len(repo.usageRankDaily) != 1 || utils.FormatShanghaiDate(repo.usageRankDaily[0].SnapshotDate) != "2026-12-10" {
-		t.Fatalf("expected daily snapshot_date=2026-12-10, got %+v", repo.usageRankDaily)
-	}
 }
 
 func TestUsageSyncSnapshotDateFromUpdatedAt(t *testing.T) {
 	repo := &mockUsageRepo{
 		season: &store.ChampionsSeasonModel{ID: 9, SeasonCode: "M-9"},
+		pokes:  []store.PokemonModel{{ID: 25, NameZh: "皮卡丘"}},
+		forms:  []store.PokemonFormModel{{ID: 250, PokemonID: 25, FormType: "default", NameZh: "皮卡丘", NameEn: strPtr("Pikachu"), IsDefault: 1}},
 	}
 
 	var curUpdatedAt, curFetchedAt string
 	var curRank int
 	src := &mockUsageSource{
-		listFn: func(_ context.Context, _, _, _ string) (*UsageListSnapshot, error) {
+		listFn: func(_ context.Context, _, _ string) (*UsageListSnapshot, error) {
 			return &UsageListSnapshot{
-				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: curRank, NameZh: "皮卡丘"}},
+				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: curRank, NameJa: "ピカチュウ"}},
 				FetchedAt: curFetchedAt,
 				UpdatedAt: curUpdatedAt,
 			}, nil
 		},
-		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+		detailFn: func(_ context.Context, slug, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
 			return &UsagePokemonDetail{Slug: slug}, nil
 		},
 	}
@@ -693,7 +640,7 @@ func TestUsageSyncSnapshotDateFromUpdatedAt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run 1 sync: %v", err)
 	}
-	if sum.SnapshotDate != "2026-12-15" || sum.UpdatedAt != "2026-12-15T04:00:00+08:00" {
+	if len(sum) != 1 || sum[0].SnapshotDate != "2026-12-15" || sum[0].UpdatedAt != "2026-12-15T04:00:00+08:00" {
 		t.Fatalf("unexpected summary after run 1: %+v", sum)
 	}
 	if len(repo.usageRankDaily) != 1 ||
@@ -726,14 +673,6 @@ func TestUsageSyncSnapshotDateFromUpdatedAt(t *testing.T) {
 	if len(repo.usageRankDaily) != 2 || utils.FormatShanghaiDate(repo.usageRankDaily[1].SnapshotDate) != "2026-12-16" {
 		t.Fatalf("expected 2nd row with Shanghai date 2026-12-16 from +09:00 updatedAt, got %+v", repo.usageRankDaily)
 	}
-
-	// Run 4: explicit SnapshotDate overrides updatedAt
-	if _, err := svc.Sync(context.Background(), UsageSyncRequest{Season: "M-9", Formats: "double", SnapshotDate: "2026-12-12"}); err != nil {
-		t.Fatalf("run 4 sync: %v", err)
-	}
-	if len(repo.usageRankDaily) != 3 || utils.FormatShanghaiDate(repo.usageRankDaily[2].SnapshotDate) != "2026-12-12" {
-		t.Fatalf("expected explicit snapshotDate override 2026-12-12, got %+v", repo.usageRankDaily)
-	}
 }
 
 func TestUsageSyncMultiSeasons(t *testing.T) {
@@ -755,19 +694,19 @@ func TestUsageSyncMultiSeasons(t *testing.T) {
 
 	var fetched []string
 	src := &mockUsageSource{
-		listFn: func(_ context.Context, season, format, _ string) (*UsageListSnapshot, error) {
+		listFn: func(_ context.Context, season, format string) (*UsageListSnapshot, error) {
 			fetched = append(fetched, season+":"+format)
 			updatedAt := "2026-12-01T12:00:00+08:00"
 			if season == "M-9" {
 				updatedAt = "2026-12-16T12:00:00+08:00"
 			}
 			return &UsageListSnapshot{
-				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: 1, NameZh: "皮卡丘"}},
+				Entries:   []UsagePokemonEntry{{Slug: "pikachu", Rank: 1, NameJa: "ピカチュウ"}},
 				FetchedAt: "2026-12-17T04:00:00+08:00",
 				UpdatedAt: updatedAt,
 			}, nil
 		},
-		detailFn: func(_ context.Context, slug, _, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
+		detailFn: func(_ context.Context, slug, _, _ string, _ map[string]string) (*UsagePokemonDetail, error) {
 			return &UsagePokemonDetail{Slug: slug}, nil
 		},
 	}
@@ -786,9 +725,9 @@ func TestUsageSyncMultiSeasons(t *testing.T) {
 	if len(fetched) != 2 || fetched[0] != "M-8:double" || fetched[1] != "M-9:double" {
 		t.Fatalf("expected deduplicated fetches [M-8:double M-9:double], got %v", fetched)
 	}
-	if len(sum.Seasons) != 2 || sum.Seasons[0].SeasonCode != "M-8" || sum.Seasons[0].SnapshotDate != "2026-12-01" ||
-		sum.Seasons[1].SeasonCode != "M-9" || sum.Seasons[1].SnapshotDate != "2026-12-16" {
-		t.Fatalf("unexpected multi-season summary: %+v", sum.Seasons)
+	if len(sum) != 2 || sum[0].SeasonCode != "M-8" || sum[0].SnapshotDate != "2026-12-01" ||
+		sum[1].SeasonCode != "M-9" || sum[1].SnapshotDate != "2026-12-16" {
+		t.Fatalf("unexpected multi-season summary: %+v", sum)
 	}
 	if len(repo.usagePokemon) != 2 || len(repo.usageRankDaily) != 2 {
 		t.Fatalf("expected 2 usage_pokemon and 2 daily rows across 2 seasons, got up=%d daily=%d",

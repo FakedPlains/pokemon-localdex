@@ -8,7 +8,7 @@
 
 ## 一、任务路由（先查再改）
 
-开始非平凡任务前，根据改动范围按需阅读对应权威文档（**禁止将 `docs/archive/` 下的旧文档当作当前架构依据**）：
+开始非平凡任务前，先按下方第三节第 7 条核对 backlog、按第 8 条查阅公共方法登记，再根据改动范围阅读对应权威文档（**禁止将 `docs/archive/` 下的旧文档当作当前架构依据**）：
 
 | 任务场景 | 必读文档 | 改动范围 | 必需验证 |
 | --- | --- | --- | --- |
@@ -72,7 +72,7 @@
 ### 4. 数据源与爬虫红线
 - 仅使用两个已接入数据源：**52Poké Wiki**（主数据）与 **pokechamdb.com**（Champions 使用率），不引入未审批第三方数据源或手写权威数据。
 - **DML-only 写库**：`backend/schema/` 是唯一 DDL 来源；爬虫写库层严禁 `CREATE/DROP/ALTER TABLE` 或清表，仅执行增量 upsert，严禁对需更新记录使用 `INSERT OR IGNORE`。
-- `upsertPokemonFormsTx` 保留已有非空 `name_en` 不被空值覆盖；修改 `backend/internal/crawler/form_name_rules.json` 时需同步验证 Go 爬虫与 `scripts/fill-form-names.mjs`。
+- `upsertPokemonFormsTx` 保留已有非空 `name_en` 不被空值覆盖；形态英文名与 `form_type` 规则以 `backend/internal/crawler/form_name_rules.json` 为唯一来源，由 Go 爬虫 `//go:embed` 读取。
 - 禁止随意运行全量爬虫 `go run ./cmd/crawler all`；开发验证优先使用 `--dry-run`、`--limit`、`--pokemon`、`--name`。
 
 ### 5. API、Web 与小程序红线
@@ -83,6 +83,16 @@
 ### 6. 文件与密钥安全红线
 - 严禁提交私密环境变量：`frontend/web/.env.local`、`frontend/miniprogram/.env`、`deploy/*/.env` 及含密钥的未跟踪 `.env` 文件。
 - 非明确要求，不得手改生成物与缓存：`frontend/dist/`、`frontend/miniprogram/dist/`、`frontend/node_modules/`、`backend/bin/`、`backend/data/raw/`、`data/cache/`。
+
+### 7. 接口文档与待办同步红线
+- **新增或修改 HTTP API**（路径、query/body、响应字段、状态码）时，同一改动内更新 [`docs/architecture/api.md`](docs/architecture/api.md) 的接口约定；新端点同时补 [`README.md`](README.md)「常用 API 端点」索引。只改内部实现、对外约定不变时不必扩写。
+- **新增或修改定时任务**（任务名、Cron、`params`、`lastRun.result`）或 Worker 探针约定时，同一改动内更新 [`docs/architecture/worker.md`](docs/architecture/worker.md)。
+- **新需求先对 backlog**：开始功能、缺陷、数据或架构改动前，阅读 [`docs/backlog/`](docs/backlog/) 下的有效文档（至少 [`INDEX.md`](docs/backlog/INDEX.md)，并打开其中链接到的明细）。与本次需求**一致**的未完成条目纳入本次一并完成，并同步勾选 `INDEX.md` 与对应明细。只是**相似或相关**、范围并不相同的条目，先询问用户是否一并完成；确认前只做用户明确要求的部分。主动认领待办时仍按 `BUG-*` → `FEAT-*` → `DATA-*` → `ARCH-*` 取最高优先级未完成项。
+
+### 8. 公共方法先查再写
+- **实现前先查**：写业务代码前先查 [`docs/rules/shared.md`](docs/rules/shared.md)，并在对应包内搜索已有函数。能复用的直接调用，不另写一份相同逻辑。
+- **新写即登记**：新增或修改跨调用方复用的通用方法（工具函数、批量映射、公共组件、共享常量）时，同一改动内在 `docs/rules/shared.md` 补上名称、路径和用途。只在单个函数内部使用的局部 helper 不必登记。
+- 签名或行为变了，同步改登记表里的那一行。方法删除后从表里去掉。
 
 ---
 
@@ -117,5 +127,5 @@ make build-smogon-bundle
 
 ## 五、后续工作与验证要求
 
-- **认领待办**：统一从 [`docs/backlog/INDEX.md`](docs/backlog/INDEX.md) 挑选最高优先级未完成任务（`BUG-*` → `FEAT-*` → `DATA-*` → `ARCH-*`），完成后勾选状态并同步对应明细文档。
+- **接口、待办与公共方法**：遵守第三节第 7、8 条。API / 定时任务的对外约定与文档同一改动落地；backlog 中与本次需求一致的条目一并完成并更新状态，相似条目先询问；实现前先查公共方法登记，新写的通用方法同一改动内登记。
 - **验证底线**：修改后必须运行对应模块的测试/构建命令；若因本地数据库、密钥、网络或工具缺失无法执行某项验证，必须在最终回复中**明确说明未验证范围与剩余风险**。

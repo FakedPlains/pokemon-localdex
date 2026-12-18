@@ -165,58 +165,80 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 
 ## 三、任务约定
 
-当前注册名：`champions-sync`、`usage-sync`。新增任务的方式是实现 `JobModule` 并在 `init` 里 `RegisterModule`，探针路径与 `jobs.json` 外壳不用改。
+任务名：`champions-season-sync`、`champions-regulation-sync`、`usage-sync`。`deploy/worker/jobs.json` 默认只启用 `champions-season-sync` 与 `usage-sync`。`champions-regulation-sync` 默认 `enabled: false`，关闭时不进入调度器，`/status` 和 `/trigger` 都没有它；Cron 预留为 `0 3 * * *`，打开后会早于 `30 3 * * *` 的赛季任务。新增任务的方式是实现 `JobModule` 并在 `init` 里 `RegisterModule`，探针路径与 `jobs.json` 外壳不用改。
 
-### 3.1 `champions-sync`
-
-从 52Poké Wiki 同步 Champions 赛季、赛制（含可用宝可梦）与对战道具。默认 Cron `30 3 * * *`（每天 03:30）。默认启用，默认不在启动时跑。
-
-环境变量 / CLI：
-
-| 项 | 环境变量 | CLI | 默认 |
-| --- | --- | --- | --- |
-| 启用 | `CHAMPIONS_SYNC_ENABLED` | `--champions-enabled` | `true` |
-| Cron | `CHAMPIONS_SYNC_SCHEDULE` | `--champions-schedule` | `30 3 * * *` |
-| 启动即跑 | `CHAMPIONS_SYNC_RUN_ON_START` | `--champions-run-on-start` | `false` |
-| 范围 | `CHAMPIONS_SYNC_SCOPES` | `--champions-scopes` | `seasons,regulations,items` |
-| 窗口提前天数 | `CHAMPIONS_SYNC_LEAD_DAYS` | `--champions-lead-days` | `3` |
-| 请求间隔（秒） | `CHAMPIONS_SYNC_INTERVAL` | `--champions-interval` | `1.5` |
-| 刷新原始快照 | `CHAMPIONS_SYNC_REFRESH_RAW` | `--champions-refresh-raw` | `true` |
-
-**params**（`jobs.json` 与 `POST /trigger/champions-sync` 相同）
+两个 Champions 任务共用下面的 params，范围由任务名固定，不能通过 `scopes` 改写。`ignoreWindow` 省略时：`manual` 触发视为 `true`，`cron` / `startup` 视为 `false`。原始快照目录都是 `<WORKER_RAW_DIR>/wiki52poke`。
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `scopes` | string | `seasons,regulations,items` | 逗号分隔：`seasons`、`regulations`、`items`，或 `all` |
-| `leadDays` | number | `3` | 距最近赛季/赛制 `end_at` 不足该天数时，Cron 才执行对应范围。取值 `1..60` |
-| `ignoreWindow` | boolean? | 见下 | `true` 时忽略时间窗口 |
+| `leadDays` | number | `3` | 距最近 `end_at` 不足该天数时，Cron 才执行。取值 `1..60` |
+| `ignoreWindow` | boolean? | 见上 | `true` 时忽略时间窗口 |
 | `force` | boolean | `false` | 对比结果无变化也写库 |
-| `allowShrink` | boolean | `false` | 允许可用池或道具池收缩超过 50% |
+| `allowShrink` | boolean | `false` | 仅 regulation 任务使用：允许可用池或道具池收缩超过 50% |
 | `dryRun` | boolean | `false` | 不写库 |
 | `refreshRaw` | boolean | `true` | 是否重新抓 Wiki 快照 |
 | `interval` | number | `1.5` | 请求间隔秒数，必须 `> 0` |
 
-`ignoreWindow` 省略时：`manual` 触发视为 `true`（手动触发不受窗口限制），`cron` / `startup` 视为 `false`。
+赛季任务和赛制任务各自返回自己的 `lastRun.result`，不再共用一份带 `scopes` 的汇总。
+
+### 3.1 `champions-season-sync`
+
+只同步 Champions 赛季。默认 Cron `30 3 * * *`（每天 03:30）。默认启用，默认不在启动时跑。不会因为赛季引用了库里没有的赛制而去抓 regulation。
+
+缺少关联赛制，或 `start_at`、`end_at`、`source_url`、`source_fetched_at` 缺失的赛季都不入库，统一记在 `lastRun.result.unresolvedSeasons`。`reason` 是逗号分隔的缺失字段名。补齐后重跑本任务即可写入。
+
+**`lastRun.result`：ChampionsSeasonSyncSummary**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `changed` | boolean | 是否发生写入 |
+| `skippedOutsideWindow` | boolean? | 在赛季窗口外 |
+| `skippedUnchanged` | boolean? | 数据无变化且未 `force` |
+| `dryRun` | boolean? | |
+| `window` | object | `leadDays`、`ignoreWindow`、`latestSeasonEndAt?`、`seasonWindowStart?`、`seasonsDue` |
+| `fetched` | number? | 上游赛季条数 |
+| `added` | string[]? | 新写入的赛季代码 |
+| `updated` | string[]? | 有变化的赛季代码 |
+| `unresolvedSeasons` | object[]? | 未入库的赛季。每项含 `seasonCode`、`regulationCode`、`reason`（`regulation_id`、`start_at`、`end_at`、`source_url`、`source_fetched_at`，可逗号组合） |
+
+| 项 | 环境变量 | CLI | 默认 |
+| --- | --- | --- | --- |
+| 启用 | `CHAMPIONS_SEASON_SYNC_ENABLED` | `--champions-season-enabled` | `true` |
+| Cron | `CHAMPIONS_SEASON_SYNC_SCHEDULE` | `--champions-season-schedule` | `30 3 * * *` |
+| 启动即跑 | `CHAMPIONS_SEASON_SYNC_RUN_ON_START` | `--champions-season-run-on-start` | `false` |
+| 窗口提前天数 | `CHAMPIONS_SEASON_SYNC_LEAD_DAYS` | `--champions-season-lead-days` | `3` |
+| 请求间隔（秒） | `CHAMPIONS_SEASON_SYNC_INTERVAL` | `--champions-season-interval` | `1.5` |
+| 刷新原始快照 | `CHAMPIONS_SEASON_SYNC_REFRESH_RAW` | `--champions-season-refresh-raw` | `true` |
+
+### 3.2 `champions-regulation-sync`
+
+同步赛制、可用宝可梦和主系列对战道具。默认 Cron `0 3 * * *`（每天 03:00，早于赛季任务）。默认关闭，默认不在启动时跑。`jobs.json` 里保持 `"enabled": false`，需要时再打开。这个任务不会读取或写入赛季。
 
 **`lastRun.result`：ChampionsSyncSummary**
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `changed` | boolean | 是否发生写入 |
-| `skippedOutsideWindow` | boolean? | 全部范围都在窗口外 |
-| `skippedUnchanged` | boolean? | 在窗口内但数据无变化且未 `force` |
+| `skippedOutsideWindow` | boolean? | 在赛制窗口外 |
+| `skippedUnchanged` | boolean? | 数据无变化且未 `force` |
 | `dryRun` | boolean? | |
-| `requestedScopes` | string[] | 请求的范围 |
-| `executedScopes` | string[]? | 实际执行的范围 |
-| `window` | object | `leadDays`、`ignoreWindow`、`latestSeasonEndAt?`、`seasonWindowStart?`、`seasonsDue`、`latestRegulationEndAt?`、`regulationWindowStart?`、`regulationsDue`、`triggeredByNewRegRef?` |
-| `seasons` | object? | `fetched`、`added?`、`updated?`、`unresolvedRegulations?`（字符串数组为赛季/赛制代码） |
-| `regulations` | object? | `fetched`、`added?`、`updated?`、`pokemonDiff?`（键为赛制代码，值为 `{ before, after }`） |
+| `requestedScopes` | string[] | 固定为 `regulations` 与 `items` |
+| `executedScopes` | string[]? | 实际抓取的范围 |
+| `window` | object | `leadDays`、`ignoreWindow`、`latestRegulationEndAt?`、`regulationWindowStart?`、`regulationsDue` |
+| `regulations` | object? | `fetched`、`added?`、`updated?`、`pokemonDiff?` |
 | `items` | object? | `fetched`、`linked`、`unmatched?` |
-| `unmatchedPokemon` | string[]? | 未能对上本地图鉴的名字 |
+| `unmatchedPokemon` | string[]? | 未能对上本地图鉴的宝可梦名 |
 
-原始快照目录：`<WORKER_RAW_DIR>/wiki52poke`。
+| 项 | 环境变量 | CLI | 默认 |
+| --- | --- | --- | --- |
+| 启用 | `CHAMPIONS_REGULATION_SYNC_ENABLED` | `--champions-regulation-enabled` | `false` |
+| Cron | `CHAMPIONS_REGULATION_SYNC_SCHEDULE` | `--champions-regulation-schedule` | `0 3 * * *` |
+| 启动即跑 | `CHAMPIONS_REGULATION_SYNC_RUN_ON_START` | `--champions-regulation-run-on-start` | `false` |
+| 窗口提前天数 | `CHAMPIONS_REGULATION_SYNC_LEAD_DAYS` | `--champions-regulation-lead-days` | `3` |
+| 请求间隔（秒） | `CHAMPIONS_REGULATION_SYNC_INTERVAL` | `--champions-regulation-interval` | `1.5` |
+| 刷新原始快照 | `CHAMPIONS_REGULATION_SYNC_REFRESH_RAW` | `--champions-regulation-refresh-raw` | `true` |
 
-### 3.2 `usage-sync`
+### 3.3 `usage-sync`
 
 从 pokechamdb.com 同步 Champions 使用率排名与配置。默认 Cron `0 4 * * *`（每天 04:00）。默认启用，默认不在启动时跑。
 
@@ -236,30 +258,20 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 | --- | --- | --- | --- |
 | `season` | string | `latest` | `latest`，或逗号分隔赛季代码如 `M-8,M-9`。`seasons` 非空时被忽略 |
 | `seasons` | string[]? | | 显式赛季列表，优先于 `season` |
-| `formats` | string | `single,double` | `single`、`double`、`tournament`、`all`（=`single,double`），可逗号组合 |
-| `eventId` | string | `""` | 上游活动 ID，一般留空 |
+| `formats` | string | `single,double` | `single`、`double`、`all`（=`single,double`），可逗号组合 |
 | `limit` | number | `0` | `>= 0`。`0` 表示不截断宝可梦数量 |
-| `pokemon` | string[] | `[]` | 只同步这些名字；空表示全部 |
+| `pokemon` | string[] | `[]` | 只同步这些 slug 或日文名；空表示全部 |
 | `dryRun` | boolean | `false` | |
 | `refreshRaw` | boolean | `true` | |
 | `interval` | number | `4` | 必须 `> 0` |
-| `snapshotDate` | string | `""` | `YYYY-MM-DD`（上海日历日）。空则优先用上游 `updatedAt`，否则用抓取时刻的前一天 |
 
-**`lastRun.result`：UsageRunSummary**
+**`lastRun.result`：`UsageSeasonSummary[]`**
 
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `seasonId` | number | 主赛季 ID（多赛季时为汇总入口） |
-| `seasonCode` | string | |
-| `snapshotDate` | string? | |
-| `updatedAt` | string? | |
-| `formats` | string[] | 本次赛制 |
-| `seasons` | UsageSeasonSummary[]? | 多赛季明细 |
-| `results` | UsageFormatStat[] | 各赛制计数 |
+每个元素是一个赛季。字段：`seasonId`、`seasonCode`、`snapshotDate?`、`updatedAt?`、`results`。
 
-**UsageSeasonSummary**：`seasonId`、`seasonCode`、`snapshotDate?`、`updatedAt?`、`results`。
+`snapshotDate` 和 `updatedAt` 取该赛季第一个赛制的值。各赛制自己的时间在 `results` 里。
 
-**UsageFormatStat**：`seasonId?`、`seasonCode?`、`format`、`snapshotDate?`、`updatedAt?`、`pokemonCount`、`detailOk`、`detailErrors`。
+**UsageFormatStat**：`format`、`snapshotDate?`、`updatedAt?`、`pokemonCount`、`skippedPokemon?`、`detailOk`、`detailErrors`、`unmatched?`。
 
 原始快照目录：`<WORKER_RAW_DIR>/pokechamdb`。
 

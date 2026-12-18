@@ -163,7 +163,7 @@ func (c *SnapshotClient) effectiveUserAgent() string {
 	if c.UserAgent != "" {
 		return c.UserAgent
 	}
-	return DefaultUserAgent
+	return BrowserUserAgent
 }
 
 func (c *SnapshotClient) fetchOnce(ctx context.Context, targetURL string) (string, int, error) {

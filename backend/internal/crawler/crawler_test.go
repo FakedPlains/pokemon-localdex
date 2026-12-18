@@ -278,7 +278,7 @@ func TestPokechamdbSnapshotParser(t *testing.T) {
 	})
 
 	detail := ParseUsageDetail(string(detailJSON), "rillaboom", "M-6", "double", map[string]string{"ボーマンダ": "salamence"})
-	if len(detail.Moves) != 1 || detail.Moves[0].NameZh != "グラススライダー" {
+	if len(detail.Moves) != 1 || detail.Moves[0].Name != "グラススライダー" {
 		t.Errorf("unexpected moves: %+v", detail.Moves)
 	}
 	if len(detail.EvSpreads) != 1 || detail.EvSpreads[0].HP != 32 || detail.EvSpreads[0].SpDef != 2 {
@@ -291,119 +291,6 @@ func TestPokechamdbSnapshotParser(t *testing.T) {
 	missing := ParseUsageDetail(string(detailJSON), "rillaboom", "M-3", "double", nil)
 	if len(missing.Moves) != 0 || len(missing.Partners) != 0 {
 		t.Errorf("expected empty detail for missing variant, got %+v", missing)
-	}
-}
-
-// --- Usage Lookup & Relink Tests (ported from test_usage_relink.py) ---
-
-func makeUsageTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-	db := openTestDBFromSchema(t)
-	_, err := db.Exec(`
-		INSERT INTO champions_seasons (id, season_code, regulation_code) VALUES (6, 'M-6', 'M-C');
-		INSERT INTO pokemon (id, name_zh, name_ja) VALUES
-			(681, '坚盾剑怪', 'ギルガルド'),
-			(866, '踏冰人偶', 'バリコオル'),
-			(83, '大葱鸭', 'カモネギ'),
-			(876, '爱管侍', 'イエッサン'),
-			(931, '怒鹦哥', 'イキリンコ');
-		INSERT INTO pokemon_forms (id, pokemon_id, form_type, name_en, name_zh, is_default) VALUES
-			(6811, 681, 'default', 'Aegislash-Shield', '坚盾剑怪', 1),
-			(6812, 681, 'blade', 'Aegislash-Blade', '坚盾剑怪(刀剑形态)', 0),
-			(8661, 866, 'default', 'Mr. Rime', '踏冰人偶', 1),
-			(831, 83, 'default', 'Farfetch’d', '大葱鸭', 1),
-			(8761, 876, 'male', 'Indeedee', '爱管侍', 1),
-			(8762, 876, 'female', 'Indeedee-F', '爱管侍(雌性的样子)', 0),
-			(9311, 931, 'yellow', 'Squawkabilly-Yellow', '怒鹦哥(黄色羽毛)', 0),
-			(9312, 931, 'default', 'Squawkabilly-Green', '怒鹦哥', 1);
-		INSERT INTO moves (id, name_zh, name_ja) VALUES
-			(1, 'DD金勾臂', 'ＤＤラリアット'),
-			(2, '十万马力', '１０まんばりき');
-		INSERT INTO items (id, name_zh, name_ja) VALUES
-			(10, '化石翼龙进化石', 'リプテラナイト'),
-			(11, '快龙进化石', 'カイリューナイト');
-		INSERT INTO abilities (id, name_zh, name_ja) VALUES
-			(20, '沙隐', 'すながくれ'),
-			(21, '重金属', 'ヘヴィメタル');
-	`)
-	if err != nil {
-		t.Fatalf("seed memory db: %v", err)
-	}
-	return db
-}
-
-func TestUsageLookupAndRelink(t *testing.T) {
-	db := makeUsageTestDB(t)
-	defer db.Close()
-
-	resolver := newUsageResolver(db)
-	tx, _ := db.Begin()
-	cases := []struct {
-		slug    string
-		wantPID int64
-		wantFID int64
-	}{
-		{"aegislash", 681, 6811},
-		{"mr-rime", 866, 8661},
-		{"farfetchd", 83, 831},
-		{"indeedee-female", 876, 8762},
-		{"squawkabilly-yellow-plumage", 931, 9311},
-	}
-	for _, tc := range cases {
-		pid, fid := resolver.LookupBySlug(tx, tc.slug)
-		if pid == nil || fid == nil || *pid != tc.wantPID || *fid != tc.wantFID {
-			t.Errorf("LookupBySlug(%q) = (%v, %v), want (%d, %d)", tc.slug, pid, fid, tc.wantPID, tc.wantFID)
-		}
-	}
-	tx.Rollback()
-
-	catCases := []struct {
-		table  string
-		in     string
-		wantID int64
-		wantZh string
-	}{
-		{"moves", "DDラリアット", 1, "DD金勾臂"},
-		{"moves", "10まんばりき", 2, "十万马力"},
-		{"items", "カイリュナイト", 11, "快龙进化石"},
-		{"items", "プテラナイト", 10, "化石翼龙进化石"},
-		{"abilities", "すなかくれ", 20, "沙隐"},
-		{"abilities", "ヘビーメタル", 21, "重金属"},
-	}
-	for _, tc := range catCases {
-		id, zh := resolver.ResolveCatalogName(tc.table, tc.in)
-		if id == nil || *id != tc.wantID || zh != tc.wantZh {
-			t.Errorf("ResolveCatalogName(%s, %q) = (%v, %q), want (%d, %q)", tc.table, tc.in, id, zh, tc.wantID, tc.wantZh)
-		}
-	}
-
-	// Test RelinkUsageRecords
-	_, err := db.Exec(`
-		INSERT INTO champions_usage_pokemon (id, season_id, format, pokemon_id, form_id, pokemon_slug, rank, fetched_at)
-		VALUES (1, 6, 'double', NULL, NULL, 'aegislash', 1, '2026-01-01');
-		INSERT INTO champions_usage_partners (id, usage_pokemon_id, partner_pokemon_id, partner_form_id, partner_slug, rank)
-		VALUES (1, 1, NULL, NULL, 'indeedee-female', 1);
-		INSERT INTO champions_usage_moves (id, usage_pokemon_id, move_id, move_name_zh, rank, percentage)
-		VALUES (1, 1, 2, '十万马力', 1, 50.0), (2, 1, NULL, '10まんばりき', 1, 50.0);
-		INSERT INTO champions_usage_abilities (id, usage_pokemon_id, ability_id, ability_name_zh, rank, percentage)
-		VALUES (1, 1, NULL, 'すなかくれ', 1, 99.0);
-	`)
-	if err != nil {
-		t.Fatalf("insert relink test rows: %v", err)
-	}
-
-	stats, err := RelinkUsageRecords(db)
-	if err != nil {
-		t.Fatalf("RelinkUsageRecords error: %v", err)
-	}
-	if stats["pokemon"] != 1 || stats["partners"] != 1 || stats["deleted_dupes"] != 1 || stats["abilities"] != 1 {
-		t.Errorf("unexpected relink stats: %+v", stats)
-	}
-
-	var moveCnt int
-	_ = db.QueryRow("SELECT COUNT(*) FROM champions_usage_moves").Scan(&moveCnt)
-	if moveCnt != 1 {
-		t.Errorf("expected duplicate ja move deleted, remaining count=%d", moveCnt)
 	}
 }
 
@@ -539,38 +426,6 @@ func TestRebindQuestionToDollar(t *testing.T) {
 	want := "SELECT id FROM pokemon WHERE name_zh = $1 AND note != 'why?''?' -- ignore ?\n AND dex_number = $2"
 	if got := rebindQuestionToDollar(in); got != want {
 		t.Errorf("rebind mismatch:\n got: %s\nwant: %s", got, want)
-	}
-}
-
-func TestResolveLatestChampionsSeason(t *testing.T) {
-	db := openTestDBFromSchema(t)
-
-	_, err := db.Exec(`
-		INSERT INTO champions_seasons (id, season_code, regulation_code, start_at, end_at) VALUES
-			(8, 'M-8', 'M-C', '2026-11-04 10:00:00+08:00', '2026-12-02 09:59:59+08:00'),
-			(9, 'M-9', 'M-D', '2026-12-02 10:00:00+08:00', '2027-01-06 09:59:59+08:00'),
-			(10, 'M-10', 'M-E', '2027-01-06 10:00:00+08:00', '2027-02-03 09:59:59+08:00');
-	`)
-	if err != nil {
-		t.Fatalf("seed seasons: %v", err)
-	}
-
-	// On 2026-12-09, M-9 is active and M-10 has not started yet -> pick M-9
-	id, code, err := ResolveLatestChampionsSeason(db, time.Date(2026, 12, 9, 4, 0, 0, 0, time.UTC))
-	if err != nil || id != 9 || code != "M-9" {
-		t.Fatalf("expected (9, M-9), got (%d, %q, %v)", id, code, err)
-	}
-
-	// On 2027-01-07, M-10 has started -> pick M-10
-	id, code, err = ResolveLatestChampionsSeason(db, time.Date(2027, 1, 7, 4, 0, 0, 0, time.UTC))
-	if err != nil || id != 10 || code != "M-10" {
-		t.Fatalf("expected (10, M-10), got (%d, %q, %v)", id, code, err)
-	}
-
-	// Before any season starts -> fallback to latest start_at (M-10)
-	id, code, err = ResolveLatestChampionsSeason(db, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))
-	if err != nil || id != 10 || code != "M-10" {
-		t.Fatalf("expected fallback (10, M-10), got (%d, %q, %v)", id, code, err)
 	}
 }
 

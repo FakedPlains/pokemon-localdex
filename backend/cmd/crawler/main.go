@@ -117,7 +117,7 @@ func newRootCmd() *cobra.Command {
 			switch cmd.Name() {
 			case "help", "completion":
 				return nil
-			case "champions", "usage", "usage-relink":
+			case "champions", "usage":
 				return app.openStore()
 			default:
 				return app.openDB()
@@ -145,7 +145,6 @@ func newRootCmd() *cobra.Command {
 		newChampionsCmd(app),
 		newFieldEffectsCmd(app),
 		newUsageCmd(app),
-		newUsageRelinkCmd(app),
 		newAllCmd(app),
 	)
 
@@ -331,30 +330,64 @@ func newChampionsCmd(app *appContext) *cobra.Command {
 				app.opts.refreshRaw,
 				time.Duration(intervalSec*float64(time.Second)),
 			)
-			svc := service.NewChampionsSync(app.store, src)
-			summary, err := svc.Sync(cmd.Context(), service.ChampionsSyncRequest{
-				Scopes:       scopes,
-				IgnoreWindow: true,
-				Force:        force,
-				AllowShrink:  allowShrink,
-				DryRun:       app.opts.dryRun,
-			})
+			selected, err := service.ValidateChampionsSyncScopes(scopes)
 			if err != nil {
 				return err
 			}
-			fmt.Printf("[champions] scopes=%v changed=%v skippedUnchanged=%v dryRun=%v\n",
-				summary.ExecutedScopes, summary.Changed, summary.SkippedUnchanged, summary.DryRun)
-			if summary.Seasons != nil {
-				fmt.Printf("  seasons: fetched=%d added=%v updated=%v unresolvedRegs=%v\n",
-					summary.Seasons.Fetched, summary.Seasons.Added, summary.Seasons.Updated, summary.Seasons.UnresolvedRegulations)
+			runSeasons, runRegulations, runItems := false, false, false
+			for _, scope := range selected {
+				switch scope {
+				case "seasons":
+					runSeasons = true
+				case "regulations":
+					runRegulations = true
+				case "items":
+					runItems = true
+				}
 			}
-			if summary.Regulations != nil {
-				fmt.Printf("  regulations: fetched=%d added=%v updated=%v pokemonDiff=%v\n",
-					summary.Regulations.Fetched, summary.Regulations.Added, summary.Regulations.Updated, summary.Regulations.PokemonDiff)
+			if runRegulations || runItems {
+				regScopes := make([]string, 0, 2)
+				if runRegulations {
+					regScopes = append(regScopes, "regulations")
+				}
+				if runItems {
+					regScopes = append(regScopes, "items")
+				}
+				summary, err := service.NewChampionsSync(app.store, src).Sync(cmd.Context(), service.ChampionsSyncRequest{
+					Scopes:       strings.Join(regScopes, ","),
+					IgnoreWindow: true,
+					Force:        force,
+					AllowShrink:  allowShrink,
+					DryRun:       app.opts.dryRun,
+				})
+				if err != nil {
+					return err
+				}
+				fmt.Printf("[champions] regulations scopes=%v changed=%v skippedUnchanged=%v dryRun=%v\n",
+					summary.ExecutedScopes, summary.Changed, summary.SkippedUnchanged, summary.DryRun)
+				if summary.Regulations != nil {
+					fmt.Printf("  regulations: fetched=%d added=%v updated=%v pokemonDiff=%v\n",
+						summary.Regulations.Fetched, summary.Regulations.Added, summary.Regulations.Updated, summary.Regulations.PokemonDiff)
+				}
+				if summary.Items != nil {
+					fmt.Printf("  items: fetched=%d linked=%d unmatched=%d\n",
+						summary.Items.Fetched, summary.Items.Linked, len(summary.Items.Unmatched))
+				}
+				if len(summary.UnmatchedPokemon) > 0 {
+					fmt.Printf("  unmatchedPokemon (%d): %v\n", len(summary.UnmatchedPokemon), summary.UnmatchedPokemon)
+				}
 			}
-			if summary.Items != nil {
-				fmt.Printf("  items: fetched=%d linked=%d unmatched=%d\n",
-					summary.Items.Fetched, summary.Items.Linked, len(summary.Items.Unmatched))
+			if runSeasons {
+				summary, err := service.NewChampionsSeasonSync(app.store, src).Sync(cmd.Context(), service.ChampionsSeasonSyncRequest{
+					IgnoreWindow: true,
+					Force:        force,
+					DryRun:       app.opts.dryRun,
+				})
+				if err != nil {
+					return err
+				}
+				fmt.Printf("[champions] seasons changed=%v skippedUnchanged=%v dryRun=%v fetched=%d added=%v updated=%v unresolvedSeasons=%v\n",
+					summary.Changed, summary.SkippedUnchanged, summary.DryRun, summary.Fetched, summary.Added, summary.Updated, summary.UnresolvedSeasons)
 			}
 			return nil
 		},
@@ -389,8 +422,6 @@ func newUsageCmd(app *appContext) *cobra.Command {
 	var (
 		season       string
 		battleFormat string
-		eventID      string
-		snapshotDate string
 		limit        int
 		intervalSec  float64
 		pokemon      []string
@@ -405,47 +436,37 @@ func newUsageCmd(app *appContext) *cobra.Command {
 				time.Duration(intervalSec*float64(time.Second)),
 			)
 			svc := service.NewUsageSync(app.store, src)
-			_, err := svc.Sync(cmd.Context(), service.UsageSyncRequest{
-				Season:       season,
-				Formats:      battleFormat,
-				EventID:      eventID,
-				Limit:        limit,
-				Pokemon:      pokemon,
-				DryRun:       app.opts.dryRun,
-				SnapshotDate: snapshotDate,
+			seasons, err := svc.Sync(cmd.Context(), service.UsageSyncRequest{
+				Season:  season,
+				Formats: battleFormat,
+				Limit:   limit,
+				Pokemon: pokemon,
+				DryRun:  app.opts.dryRun,
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			for _, season := range seasons {
+				for _, result := range season.Results {
+					if result.Unmatched == nil || result.Unmatched.Total() == 0 {
+						continue
+					}
+					fmt.Printf("[usage] unmatched skipped season=%s format=%s: pokemon=%v partners=%v moves=%v items=%v abilities=%v natures=%v\n",
+						season.SeasonCode, result.Format,
+						result.Unmatched.Pokemon, result.Unmatched.Partners, result.Unmatched.Moves,
+						result.Unmatched.Items, result.Unmatched.Abilities, result.Unmatched.Natures)
+				}
+			}
+			return nil
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&season, "season", "latest", "Season code(s) (e.g. M-9 or M-8,M-9) or 'latest' to auto-detect from champions_seasons")
-	f.StringVar(&battleFormat, "format", "all", "Battle format: single, double, all (single,double), or tournament")
-	f.StringVar(&eventID, "event-id", "", "Event ID (tournament format)")
-	f.StringVar(&snapshotDate, "snapshot-date", "", "Optional snapshot_date override (YYYY-MM-DD, Asia/Shanghai); defaults to upstream updatedAt")
+	f.StringVar(&battleFormat, "format", "all", "Battle format: single, double, or all (single,double)")
 	f.IntVar(&limit, "limit", 0, "Limit Pokemon count")
 	f.Float64Var(&intervalSec, "interval", 4.0, "Request interval in seconds")
 	f.StringSliceVar(&pokemon, "pokemon", nil, "Filter Pokemon slugs")
 	return cmd
-}
-
-func newUsageRelinkCmd(app *appContext) *cobra.Command {
-	return &cobra.Command{
-		Use:   "usage-relink",
-		Short: "Relink usage records to pokemon/move/item/ability IDs",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if app.opts.dryRun {
-				fmt.Println("[dry-run] Would relink usage pokemon/move/item/ability IDs.")
-				return nil
-			}
-			svc := service.NewUsageSync(app.store, nil)
-			stats, err := svc.Relink(cmd.Context())
-			if err != nil {
-				return err
-			}
-			fmt.Printf("Relinked usage IDs: %+v\n", stats)
-			return nil
-		},
-	}
 }
 
 func newAllCmd(app *appContext) *cobra.Command {
@@ -487,6 +508,13 @@ func newAllCmd(app *appContext) *cobra.Command {
 					1500*time.Millisecond,
 				)
 				if _, err := service.NewChampionsSync(app.store, src).Sync(cmd.Context(), service.ChampionsSyncRequest{
+					Scopes:       "regulations,items",
+					IgnoreWindow: true,
+					DryRun:       opts.dryRun,
+				}); err != nil {
+					return err
+				}
+				if _, err := service.NewChampionsSeasonSync(app.store, src).Sync(cmd.Context(), service.ChampionsSeasonSyncRequest{
 					IgnoreWindow: true,
 					DryRun:       opts.dryRun,
 				}); err != nil {

@@ -1,0 +1,284 @@
+# 公共方法登记
+
+> 实现代码前先查本表，并在对应包内搜索同名逻辑。能复用的直接调用。
+> 新增或修改跨调用方复用的通用方法时，同一改动内补上或改掉对应行。只在单个函数内部使用的局部 helper 不必登记。
+> 规则见 [`../../AGENTS.md`](../../AGENTS.md) 第三节第 8 条。
+
+各模型的 `List*` / `Find*` / `Upsert*` 是单表查询，写在 `backend/internal/store/` 对应文件里，由 `service` 调用。它们不是跨包工具，不在本表逐条展开。
+
+---
+
+## 一、后端通用工具（`backend/internal/utils`）
+
+全链路时间用上海时区。业务代码不要再 `time.Now()` 后自行 `In(shanghai)`，也不要自己拼 DSN 判断。
+
+| 名称 | 路径 | 说明 |
+| --- | --- | --- |
+| `InitShanghaiLocal` | `timezone.go` | 进程启动时把 `time.Local` 设为 `Asia/Shanghai` |
+| `NowShanghai` | `timezone.go` | 当前时刻，地点为上海 |
+| `ShanghaiDate` | `timezone.go` | 把任意时刻截成上海日历日的 00:00 |
+| `ShanghaiPrevDate` | `timezone.go` | 上海日历日的前一天 |
+| `FormatShanghaiDate` | `timezone.go` | 格式化为 `YYYY-MM-DD` |
+| `FormatShanghaiRFC3339` | `timezone.go` | 格式化为带上海偏移的 RFC3339 |
+| `FormatShanghaiRFC3339Ptr` | `timezone.go` | 同上；`nil` 或零值返回空字符串 |
+| `NormalizeTimePtrShanghai` | `timezone.go` | 指针时间归一到上海；空指针原样返回 |
+| `ParseTimestampShanghai` | `timezone.go` | 解析日期或时间字符串，结果落在上海时区 |
+| `IsPostgresDSN` | `dsn.go` | 判断字符串是否为 PostgreSQL URL 或 keyword DSN。`store.IsPostgresDSN`、`crawler.IsPostgresTarget` 都转调它 |
+| `RedactDSN` | `dsn.go` | 日志里打连接串前去掉密码 |
+
+数据库入口：`store.Open` 给 API / Worker；`crawler.OpenDB` 给爬虫 CLI。不要在业务包里直接 `sql.Open`。
+
+---
+
+## 二、Store 查询辅助（`backend/internal/store/store.go`）
+
+新的单表查询放在对应模型文件，批量 `IN` 与定位走下面几个，避免各文件再写一份分批和 `ORDER BY id` 计数。
+
+| 名称 | 说明 |
+| --- | --- |
+| `WithTx` | 开事务并把 `*Store` 传给回调；同步服务的写库都走它 |
+| `findByIDOrName` | 正整数主键优先，否则精确匹配 `name_zh`。招式、特性、道具详情用它 |
+| `positionByID` | 当前筛选、`ORDER BY id` 下的 **0 起算** 下标；不在结果集中返回 `nil` |
+| `chunkInts` | 把 ID 切片按块切开，默认块大小 500，供 `IN (...)` |
+| `uniqueInts` | ID 去重并保持首次出现顺序 |
+| `listGenerationRecords` | 按外键读 `*_generation_records`，招式、特性、道具、场地效果共用 |
+
+---
+
+## 三、Service 组装与同步（`backend/internal/service`）
+
+跨表数据在 service 内存里组装。已有的按 ID 批量映射不要在新接口里再查一遍。
+
+### 3.1 批量映射（`pokemon.go`、`service.go`）
+
+| 名称 | 说明 |
+| --- | --- |
+| `GetPokemonIdentity` | 只需物种 `id` 与 `nameZh` 时用，接受数字 ID 或中文名 |
+| `pokemonMapByID` | 物种基础行：图鉴号、中日英名、初登场世代 |
+| `formMapByID` | 按形态 ID 取形态行 |
+| `defaultFormMapByPokemon` | 每个物种的 `form_type = default` 形态 |
+| `currentFormStatsMap` | 形态当前世代种族值，值为 `StatBlock` |
+| `currentFormTypesMap` | 形态当前世代属性，值为中文属性名切片 |
+| `currentFormAbilitiesMap` | 形态当前世代特性名与隐藏特性 |
+| `officialImagesMap` | 形态官图 `ImageAsset` |
+| `abilityDescriptionsMap` | 特性 ID → 描述 |
+| `itemMapByID` | 道具 ID → 名称与图片 |
+| `gameVersionDisplayName` | 版本代码（如 `sv`）→ 中文名；未知代码原样返回 |
+| `derefStr` | `*string` 转字符串，`nil` 为空串 |
+| `buildSourceMetaPtr` | 三个来源字段都空时返回 `nil`，否则组装 `SourceMeta` |
+| `mapGenerationRecords` | Store 世代行 → API 的 `GenerationRecord`，并填版本中文名 |
+| `canonicalCatalogNumber` | 主键 `< 10000` 时作为图鉴编号；极巨招式等合成 ID 返回 `nil` |
+| `paginateSlice` | 对已在内存中的切片做 `offset`/`limit`，产出 `HasMore` |
+
+### 3.2 Champions 与使用率
+
+| 名称 | 路径 | 说明 |
+| --- | --- | --- |
+| `FormatChampionsPeriodText` | `champions.go` | 由 `start_at`/`end_at` 生成中文赛季区间；10:00 与 23:59 显示到日，其余显示到分钟 |
+| `ResolveNatureID` | `champions_usage.go` | 性格中文、英文或日文名 → 性格 ID |
+| `ParseUsageFormats` | `usage_sync.go` | 宽松解析 `single`/`double`/`tournament`/`all`；未知片段会被丢掉 |
+| `ValidateUsageFormats` | `usage_sync.go` | 同上，但未知片段返回错误。Worker 参数校验用这个 |
+| `ParseUsageSeasons` | `usage_sync.go` | 把逗号分隔的 `season` 与 `seasons` 数组合并成赛季代码列表；`seasons` 非空时优先 |
+| `ValidateChampionsSyncScopes` | `champions_sync.go` | 校验 `seasons`/`regulations`/`items`/`all`；空字符串视为全部 |
+
+---
+
+## 四、爬虫共用解析（`backend/internal/crawler`）
+
+Parser 之间共用文本、URL 和形态名规则。新解析逻辑先调用这些，不要在单个 parser 里再写一套清洗。
+
+### 4.1 文本（`text.go`）
+
+| 名称 | 说明 |
+| --- | --- |
+| `ToSimplified` | NFKC 之后用 OpenCC `t2s` 转简体 |
+| `NormalizeNFKC` | 只做 Unicode NFKC |
+| `CleanInlineText` | 压空白、去掉脚注和零宽字符，适合单元格 |
+| `CleanBlockText` | 保留段落换行，压缩连续空行，适合条目正文 |
+| `CleanWikiSummary` | 去掉「编辑」标记后再按行清洗 |
+| `Slugify` | 非字母数字换成连字符，供缓存文件名 |
+| `NormalizeTypeName` | 属性别名收成标准中文（如「格斗」） |
+| `ParseNullableInt` / `ParseNullableFloat` | 从带单位的字符串里抽出数字；抽不到返回 `nil` |
+| `ParseGenerationFromText` | 从「第×世代」或 `Gen N` 抽出世代数字 |
+| `ExtractGameVersionCode` | 从版本标题抽出 `sv`、`swsh` 等代码 |
+| `ToFullwidthAlnum` | 半角字母数字转全角，对齐 Wiki 标题 |
+| `EnKey` / `JaKey` | 英文、日文名归一成比较用键（去空格、撇号、标点） |
+
+### 4.2 页面 URL（`urls.go`）
+
+| 名称 | 说明 |
+| --- | --- |
+| `BuildWikiURL` | 条目标题 → 52Poké 页面 URL，带 `variant=zh-hans` |
+| `ResolveWikiHref` | 相对链接补成绝对 Wiki URL |
+| `BuildMovePageURL` / `BuildAbilityPageURL` / `BuildItemPageURL` | 三类条目页 |
+| `BuildLearnsetPageURL` | 物种招式表页；`generation = 99` 走 Champions |
+| `NormalizeMediaURL` | 协议相对或站内图片路径补成 `https` 绝对地址 |
+| `WithZhHansVariant` | 给 URL 加上简体变体参数 |
+
+### 4.3 形态名（`form_rules.go`，规则表 `form_name_rules.json`）
+
+| 名称 | 说明 |
+| --- | --- |
+| `NormalizeIdentifier` | 形态标识小写、去空白、NFKC |
+| `NormalizeFormMatch` | 去掉物种名、「的样子」「形态」和标点，供模糊对齐 |
+| `InferFormTypeFromLabel` | 中文形态标签 → 稳定 `form_type`（如 `mega-x`、`alola`、`gmax`） |
+| `ResolveFormNameEn` | 生成形态英文名；已有非空 `name_en` 不被空值覆盖 |
+| `DeriveFormType` | 由英文名与中文标签推导 `form_type`；默认形态固定 `default` |
+| `DeriveFormCategory` | `form_type` → `form_category` |
+| `CanonicalFormNameZh` | 默认形态用物种名，其余用展示名 |
+| `ChampionsFormCodeToFormType` | Champions 形态代码 → 本地 `form_type` |
+| `InferGenerationFromDex` | `constants.go`：按图鉴号估计初登场世代 |
+
+### 4.4 抓取与快照（`snapshot_client.go`、`fetcher.go`）
+
+| 名称 | 说明 |
+| --- | --- |
+| `NewPageFetcher` | Wiki 页面抓取：磁盘缓存、限速、404 与重试 |
+| `DecodeResponseBody` | 按 `Content-Encoding` 解 gzip / brotli / 明文 |
+| `ExtractHTMLTitle` | 从 HTML 取 `<title>` |
+
+---
+
+## 五、调度器与 Worker
+
+| 名称 | 路径 | 说明 |
+| --- | --- | --- |
+| `scheduler.DecodeParams` | `internal/scheduler/params.go` | 把 JSON 对象盖到已填好默认值的结构体上；未知字段、非对象、尾随内容都报错。`jobs.json` 与 `POST /trigger` 共用 |
+| `scheduler.TriggerFromContext` | `internal/scheduler/scheduler.go` | 读当前执行的触发源：`cron`、`startup`、`manual` |
+| `scheduler.Register` | `internal/scheduler/scheduler.go` | 注册一个带类型参数的周期任务 |
+| `worker.RegisterModule` | `internal/worker/module.go` | 在 `init` 里登记任务插件 |
+| `worker.ResolveJobParams` | `internal/worker/module.go` | 合并默认值、JSON、环境变量和 CLI flag |
+| `worker.LoadJobsConfig` | `internal/worker/module.go` | 读取并合并 `jobs.json` 与 `WORKER_JOBS_JSON` |
+
+伤害计算只有一个入口：`battle.CalculateDamage`。不要绕过它直接调 goja。
+
+---
+
+## 六、共享类型与常量（`frontend/shared-types/src`）
+
+Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、分类、天气、场地、克制和战斗效果枚举不要在页面里再写一份。
+
+### 6.1 函数
+
+| 名称 | 路径 | 说明 |
+| --- | --- | --- |
+| `normalizeTypeName` | `index.ts` | 属性字符串收成标准中文名 |
+| `typeLegacyId` | `index.ts` | 中文属性名 → 旧字符串 ID |
+| `splitTypeNames` | `index.ts` | 「火/飞行」或连续属性名拆成数组 |
+| `statBlockFromRow` | `index.ts` | 数据库行 → `StatBlock`；六维都空则 `undefined` |
+| `sourceFromRow` | `index.ts` | 数据库行 → `SourceMeta` |
+| `typeNameToId` / `typeIdToName` | `constants.ts` | 属性中文名与数字 ID 互转 |
+| `makeTypeBgColors` / `makeTypeBgColorsById` | `constants.ts` | 按透明度生成属性底色；`TYPE_BG_COLORS`（0.10）和 `TYPE_BG_COLORS_CARD`（0.18）是预置结果 |
+| `natureNameToId` / `natureIdToName` | `constants.ts` | 性格中文、英文、key 或数字 ↔ ID |
+| `calcTypeEffectiveness` | `constants.ts` | 招式属性对防御方一或两个属性的克制倍率，查 `TYPE_CHART` |
+
+### 6.2 常量表（按组使用，不要抄单值）
+
+| 组 | 路径 | 说明 |
+| --- | --- | --- |
+| `TYPE_DEFS` 及 `TYPE_OPTIONS` / `TYPE_CHART` / `TYPE_CHART_BY_ID` / `TYPE_COLORS` / `TYPE_ZH_TO_EN` | `constants.ts` | 18 属性的 ID、中英名、颜色、克制行 |
+| `STAT_DEFS` 及 `STAT_KEYS` / `STAT_LABELS` / `STAT_COLORS` | `constants.ts` | 六维 key、中文短名和颜色 |
+| `NATURE_DEFS` 及 `NATURE_OPTIONS` / `NATURE_EFFECTS` | `constants.ts` | 25 性格及加减维 |
+| `GENERATION_OPTIONS` / `GENERATIONS` / `GAME_VERSIONS` | `constants.ts` | 世代 1–9 与版本代码对照 |
+| `LEARN_METHOD_OPTIONS` | `constants.ts` | 升级、招式机、遗传等学习方式 |
+| `CATEGORY_OPTIONS` | `constants.ts` | 物理 / 特殊 / 变化的 ID 与颜色 |
+| `WEATHER_DEFS` / `TERRAIN_DEFS` 及对应 `*_UI_OPTIONS`、`*_PICKER_OPTIONS` | `constants.ts` | 天气、场地的计算用英文名和界面中文 |
+| `EFFECT_TYPE` / `TRIGGER` / `TARGET` / `MODIFIER_TYPE` / `BATTLE_STAT` / `MOVE_FLAG` / `MOVE_CATEGORY` | `battle-effects.ts` | 战斗效果整数枚举和中文标签 |
+| `FIELD_EFFECT_KIND` / `FIELD_EFFECT_SOURCE_TYPE` | `battle-effects.ts` | 场地效果大类与来源类型（特性 / 招式 / 道具） |
+
+---
+
+## 七、Web
+
+数据请求只走 `unifiedApi`。页面用 `useApi` / `useInfiniteApi`，不要在组件里直接 `fetch`。
+
+### 7.1 请求与图片
+
+| 名称 | 路径 | 说明 |
+| --- | --- | --- |
+| `unifiedApi` | `utils/api.ts` | 拼 `/api`、解析 `{ data }`、非 2xx 抛错。`api` 是同函数的旧名字 |
+| `useApi` | `hooks/useApi.ts` | 路径变化时请求一次，返回 `data` / `loading` / `error` |
+| `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动；`initialOffset == null` 时先不请求 |
+| `getApiBaseUrl` | `utils/runtimeConfig.ts` | 运行时 `runtime-config.js`，否则构建期 `VITE_API_BASE_URL`，默认同源 |
+| `proxyImageUrl` | `utils/imageProxy.ts` | 外链图片改写到 `/image-proxy` |
+
+### 7.2 展示、能力值与队伍
+
+| 名称 | 路径 | 说明 |
+| --- | --- | --- |
+| `resolvePokemonDisplayVariant` | `utils/helpers.ts` | 按形态和世代选出属性、种族值、特性、图片。页面不要自己挑 variant |
+| `buildPokemonFormOptions` / `buildPokemonGenerationOptions` | `utils/helpers.ts` | 详情页形态、世代下拉选项 |
+| `formatGenerationLabel` / `formatIntroducedGeneration` | `utils/helpers.ts` | 世代数字 →「第×世代」；99 为 Champions |
+| `parseExpandParam` | `utils/helpers.ts` | 读 Hash 路由上的展开参数 |
+| `normalizeTypeName` / `splitTypeNames` / `getTypeChips` | `utils/helpers.ts` | 属性清洗与芯片列表。归一优先用 shared-types 的同名函数 |
+| `getPokemonPreviewImage` | `utils/helpers.ts` | 列表或卡片用的官图 |
+| `describeLearnsetEntry` | `utils/helpers.ts` | 招式学习方式的一行说明（等级、招式机编号） |
+| `resolveMoveGenerationRecord` | `utils/helpers.ts` | 按世代取招式差异描述 |
+| `createDefaultStats` / `createDraftMember` | `utils/helpers.ts` | 新建个体值、努力值或队伍成员草稿 |
+| `calculateFinalStat` | `utils/statCalcModel.ts` | 按成员配置和种族值算一项最终能力 |
+| `calcClassicStat` / `calcChampionsStat` | `utils/statCalcModel.ts` | 经典 EV 公式与 Champions SP 公式 |
+| `calculateSpeedLine` | `utils/statCalcModel.ts` | 无投入、满速、极速三条速度 |
+| `convertEvsToSps` / `convertSpsToEvs` / `evToSp` / `spToEv` | `utils/statCalcModel.ts` | EV 与 SP 互转 |
+| `getNatureMultiplier` | `utils/statCalcModel.ts` | 性格对某一维的 0.9 / 1 / 1.1 |
+| `typeIconSrc` / `categoryIconSrc` | `utils/iconPaths.js` | 属性、分类图标路径 |
+| `parseShowdownText` | `utils/showdownFormat.ts` | Showdown / Pokepaste 文本 → 配置数组 |
+| `formatPokemonToShowdown` / `formatTeamToShowdown` | `utils/showdownFormat.ts` | 单只或整队导出 |
+| `createLocalBackupPayload` / `parseLocalBackupPayload` | `utils/showdownFormat.ts` | 盒子与队伍的 JSON 备份 |
+| `getBox` / `saveBoxConfig` / `getTeams` / `saveTeam` / `resolveTeamMembers` | `utils/teamStorage.js` | 浏览器 `localStorage` 中的盒子与队伍 |
+| `runMigrationIfNeeded` | `utils/migrateStorage.js` | 启动时把旧 `formKey` 迁到 `formId` |
+| `analyzeTeamDefense` / `analyzeTeamOffense` / `analyzeTeamSpeed` | `utils/teamAnalysis.ts` | 队伍联防、打击面、速度轴 |
+| `validateTeamCompliance` | `utils/teamAnalysis.ts` | 用赛季规则里的 ID 列表做合规检查 |
+| `calcMemberDefenseMultiplier` | `utils/teamAnalysis.ts` | 单只成员对某属性的防御倍率 |
+| `determineKO` / `describeKO` / `koLabel` | `utils/koCalculation.ts` | 由 16 档伤害判断 KO 档位和中文说明 |
+| `calcOhkoPercent` / `calc2hkoPercent` / `calc3hkoPercent` | `utils/koCalculation.ts` | 各档击杀概率 |
+| `checkImmunity` | `utils/koCalculation.ts` | 属性或特性免疫 |
+| `groupAttackResults` / `groupDefenseResults` | `utils/koCalculation.ts` | KO 分析页的分组 |
+| `batchExecute` | `utils/koCalculation.ts` | 限制并发地跑一批异步任务 |
+| `buildMemberPatchFromUsage` | `utils/usagePreset.ts` | 使用率主流配置 → 可写回成员的补丁 |
+| `saveDamageTransfer` / `consumeDamageTransfer` | `utils/usagePreset.ts` | 把一套配置送到伤害计算器，读一次后清除 |
+| `generateTeamShareImage` | `utils/teamCardImage.ts` | 队伍分享长图 |
+
+### 7.3 公共组件
+
+新页面先看这些，不要再做一个只换了 class 的选择器或属性芯片。
+
+| 组件 | 路径 | 说明 |
+| --- | --- | --- |
+| `WikiLink` | `components/WikiLink.tsx` | 52Poké 外链 |
+| `GenerationTimeline` | `components/GenerationTimeline.jsx` | 世代切换条 |
+| `PokemonGrid` | `components/PokemonGrid.jsx` | 图鉴卡片网格 |
+| `Modal` | `components/Modal.tsx` | 通用对话框 |
+| `ViewToggle` | `components/ViewToggle.jsx` | 卡片 / 表格等视图切换 |
+| `TypeChip` | `components/TypeChip.tsx` | 属性芯片，`iconOnly` 只显示图标 |
+| `CategoryChip` | `components/CategoryChip.tsx` | 物理 / 特殊 / 变化芯片 |
+| `ExternalImage` | `components/ExternalImage.tsx` | 外链图，带 `no-referrer` 和失败占位 |
+| `Loading` | `components/Loading.tsx` | 加载占位 |
+| `Toast` | `components/Toast.jsx` | 短提示 |
+| `GlobalSearch` | `components/GlobalSearch.tsx` | 顶栏跨类搜索 |
+| `CustomSelect` | `components/CustomSelect.jsx` | 自定义下拉 |
+| `SearchSelect` | `components/SearchSelect.tsx` | 可搜索下拉 |
+| `PokemonConfigCard` | `components/PokemonConfigCard.jsx` | 单只配置摘要卡 |
+| `PokemonEditor` | `components/PokemonEditor.jsx` | 性格、努力值、招式等编辑 |
+| `PokemonPickerList` | `components/PokemonPickerList.jsx` | 选宝可梦列表 |
+| `StatCalculator` | `components/StatCalculator.jsx` | 能力值计算器 |
+
+---
+
+## 八、小程序（`frontend/miniprogram/src`）
+
+小程序请求不走 Web 的 `unifiedApi`，走 `utils/api.js`。外部图片用 `SafeImage`，不要直接用 `<Image src={外链}>`。
+
+| 名称 | 路径 | 说明 |
+| --- | --- | --- |
+| `fetchPokemonList` / `fetchPokemonCards` / `fetchPokemonDetail` / `fetchPokemonSummary` / `fetchPokemonEvolution` | `utils/api.js` | 图鉴列表、详情、摘要、进化链 |
+| `fetchLearnsetMeta` / `fetchPokemonLearnset` | `utils/api.js` | 招式表元信息与明细；明细必须传 `formId` |
+| `fetchMovesList` / `fetchMoveDetail` / `fetchPokemonByMove` | `utils/api.js` | 招式列表、详情、反查 |
+| `fetchAbilitiesList` / `fetchAbilityDetail` / `fetchPokemonByAbility` | `utils/api.js` | 特性列表、详情、反查 |
+| `fetchItemsList` / `fetchItemDetail` | `utils/api.js` | 道具列表与详情 |
+| `apiBaseUrl` / `PAGE_SIZE` | `utils/config.js` | 编译期 API 基址；列表页大小 40 |
+| `TYPE_BG_COLORS` / `TYPE_GRADIENT_COLORS` | `utils/constants.js` | 小程序属性底色与渐变。与 Web 色值对齐，改色时两边一起改 |
+| `CHAMPIONS_GENERATION` | `utils/constants.js` | 固定 `99` |
+| `formatGenerationLabel` / `formatIntroducedGeneration` | `utils/constants.js` | 世代文案，含 Champions |
+| `getTeams` / `saveTeams` / `createTeam` / `deleteTeam` / `updateTeam` | `utils/teamStorage.js` | 小程序本地队伍 |
+| `addMember` / `removeMember` / `updateMember` | `utils/teamStorage.js` | 队伍成员增删改 |
+| `SafeImage` | `components/safe-image` | 外部图片经 `wsrv.nl` 代理，并处理加载失败 |

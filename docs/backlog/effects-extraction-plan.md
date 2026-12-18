@@ -1,7 +1,7 @@
 # 演进方案：战斗与场地效果表的自动化提取（规则优先 + AI 结构化解析）
 
 > **关联待办**：[`INDEX.md`](./INDEX.md) 中的 **`DATA-02`**（P2）。
-> **状态**：规划中（后续迭代落地）。目前以下 6 张表的数据仍源自历史脚本 `scripts/seed-*.sql`，待本方案实现后可逐步替代手工 SQL/JSON 种子。
+> **状态**：规划中（后续迭代落地）。历史 SQLite seed（`scripts/gen-seed-sql.py`、`scripts/seed-battle-effects.sql`、`scripts/seed-field-effect-modifiers.sql`、`scripts/seed-field-effect-sources.sql`）已删除，仓库不再保留这 6 张表的手工数据副本。后续由本方案从 52Poké 页面提取并写库；若 PostgreSQL 中仍有旧种子数据，以提取结果替换。
 
 ---
 
@@ -81,12 +81,11 @@ backend/internal/crawler/
 ├── parser_battle_rules.go    # 常见固定句式战斗效果规则解析
 ├── ai_extractor.go           # OpenAI 兼容结构化提取客户端 + Prompt / JSON Schema
 ├── validator_effects.go      # 枚举白名单、数值区间与实体名称 -> DB ID 映射校验
-├── upsert_effects.go         # 6 张效果表的双库（PG / SQLite）事务幂等写库
+├── upsert_effects.go         # 6 张效果表的 PostgreSQL 事务幂等写库
 └── effects_extract_test.go   # 规则解析、Mock LLM 响应校验与写库单元测试
 ```
 
 分阶段落地：
 
 - **Phase 1**：实现 `move_flags` 纯规则解析与 `upsert_effects.go` 事务写库（零 AI 依赖）。
-- **Phase 2**：接入 `ai_extractor.go` + `validator_effects.go`，落地 `localdex-crawler extract-effects` 子命令（先跑 `--dry-run` 抽检对比现有库数据）。
-- **Phase 3**：全量验证通过后，移除 `scripts/` 下历史 SQLite seed 脚本（仅保留 `scripts/build-smogon-bundle.mjs` 与 `scripts/fill-form-names.mjs`）。
+- **Phase 2**：接入 `ai_extractor.go` + `validator_effects.go`，落地 `localdex-crawler extract-effects` 子命令（先跑 `--dry-run`，再与库内已有行抽检后写库）。历史 seed 脚本已删除，不再作为对照文件。

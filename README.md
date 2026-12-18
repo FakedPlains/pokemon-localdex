@@ -91,7 +91,7 @@ localdex-api (Gin :3030)
 
 - **清晰的单向分层后端 (`backend/`)**：严格遵守 `cmd/api → internal/api → internal/service → internal/store & internal/battle` 依赖边界；`internal/store` 只做纯单表 GORM 原子查询，跨表内存组装与业务编排收敛在 `internal/service`。
 - **纯 Go 内嵌伤害计算引擎 (`backend/internal/battle`)**：通过 `goja` JS 引擎执行预打包的 `@fakedplains/smogon-calc`（`//go:embed smogon_bundle.js`），单二进制即可完成 Gen 0–9 精确计算。
-- **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/worker` + `backend/internal/scheduler`)**：插件式多任务 Cron 调度器（`robfig/cron/v3`，支持 `jobs.json` 声明式配置、按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，内置 `champions-sync` 与 `usage-sync` 定时任务。
+- **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/worker` + `backend/internal/scheduler`)**：插件式多任务 Cron 调度器（`robfig/cron/v3`，支持 `jobs.json` 声明式配置、按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，内置 `champions-season-sync`、`champions-regulation-sync` 与 `usage-sync` 定时任务（默认只启用赛季同步和使用率同步）。
 - **一次性 Go 爬虫 CLI (`backend/cmd/crawler`)**：基于 **Cobra + Colly + goquery**，遵守缓存优先、简体优先（`variant=zh-hans` + OpenCC 兜底）与 DML-only 增量 upsert 规范，按需运行全量或单实体采集。
 - **防盗链图片代理 (`GET /api/image-proxy`)**：解决 52Poké 图片外链限制并提供本地磁盘缓存。
 
@@ -135,7 +135,7 @@ pokemon-localdex/
 │   ├── db-ops.sh                     PostgreSQL 热备份 / 列表 / 原子回滚脚本（VPS 直跑与 CI 复用）
 │   └── worker-ops.sh                 Worker 定时任务状态查询与手动触发脚本（VPS 直跑与 CI 复用）
 │
-├── scripts/                          辅助工具（ensure-db-tunnel.sh / build-smogon-bundle.mjs / fill-form-names.mjs）
+├── scripts/                          辅助工具（ensure-db-tunnel.sh / build-smogon-bundle.mjs）
 ├── docs/                             结构化项目文档（architecture / rules / backlog / archive）
 ├── Makefile                          本地开发、构建、测试、隧道与 GHCR 推送快捷入口
 ├── docker-compose.yml                本地全套多服务 Docker 联调编排
@@ -232,7 +232,7 @@ DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler --dry-run learnsets --pokemon 
 
 # 常用采集子命令：catalog / pokemon / pokemon-abilities / evolution /
 # form-changes / form-items / learnsets / champions / field-effects /
-# usage / usage-relink / all
+# usage / all
 DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler usage --season latest --format all --refresh-raw
 ```
 
@@ -261,7 +261,7 @@ API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（�
 | `.github/workflows/frontend.yml` | 推送 `frontend-v*` / `release-v*` 或手动触发 | 一次静态构建复用三路部署（`prd-publish` 审批门禁）：<br>1. GHCR 前端镜像（`web`）+ 自动同步 `deploy/deploy.sh` 与 `deploy/web/`（不覆盖 `.env`）并部署 VPS<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
 | `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/deploy.sh` 与对应服务配置（不覆盖 `.env`）并将 VPS 指定服务（`api` / `worker` / `web` / `all`）回滚至指定 GHCR 标签 |
 | `.github/workflows/db-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 统一数据库运维：自动同步 `deploy/db-ops.sh` 与 `deploy/db/` 后，支持 `list` / `backup` / `restore`（输 `RESTORE` 确认）/ `exec-sql` / `exec-file`（仓库 `.sql` 文件，输 `EXEC` 确认，默认单事务并自动留安全快照） |
-| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/worker-ops.sh` 与 `deploy/worker/` 后查看 VPS Worker 任务状态或手动触发指定定时任务（`usage-sync` / `champions-sync`，支持传入 JSON 参数、异步触发或等待结果） |
+| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/worker-ops.sh` 与 `deploy/worker/` 后查看 VPS Worker 任务状态或手动触发指定定时任务（`usage-sync` / `champions-season-sync` / `champions-regulation-sync`，支持传入 JSON 参数、异步触发或等待结果） |
 
 > **多站点共享单份静态产物**：前端构建使用相对路径 `base: "./"`，通过部署时覆写 `runtime-config.js` 注入 `window.__LOCALDEX_CONFIG__.apiBaseUrl`：
 > - **VPS Docker**：保持空串，走同源 Nginx `/api/*` 反代；
@@ -306,7 +306,7 @@ cp deploy/web/.env.example     deploy/web/.env          # API_UPSTREAM / DOMAIN
 
 #### 3. 后台定时任务服务运维（`worker` 服务）
 
-默认注册 `usage-sync` 任务，每日 `04:00`（`Asia/Shanghai`）自动识别 `champions_seasons` 最新赛季并同步 pokechamdb.com 单双打使用率；默认绑定宿主机 `127.0.0.1:3031` 提供运维接口：
+默认定时任务：`champions-season-sync` 每日 `03:30` 同步 Champions 赛季（缺少关联赛制或必填字段解析失败的赛季不入库，记入 `unresolvedSeasons`），`usage-sync` 每日 `04:00` 同步最新赛季单双打使用率。`champions-regulation-sync` 已配置但默认关闭。服务绑定宿主机 `127.0.0.1:3031` 提供运维接口：
 
 - `GET /healthz`：数据库连通性与调度器健康检查
 - `GET /status`：所有已注册任务的下次调度时间、当前运行状态与最近执行统计
@@ -314,7 +314,7 @@ cp deploy/web/.env.example     deploy/web/.env          # API_UPSTREAM / DOMAIN
   ```bash
   curl -X POST http://127.0.0.1:3031/trigger/usage-sync \
     -H "Content-Type: application/json" \
-    -d '{"season":"M-9","formats":"double","limit":10,"dryRun":true,"snapshotDate":"2026-12-14"}'
+    -d '{"season":"M-9","formats":"double","limit":10,"dryRun":true}'
   # 或通过运维脚本：
   ./deploy/worker-ops.sh trigger --job usage-sync --params '{"season":"M-9","formats":"double","dryRun":true}' --wait
   ```
