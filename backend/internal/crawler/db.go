@@ -23,7 +23,7 @@ func OpenDB(target string) (*sql.DB, error) {
 		return nil, fmt.Errorf("unsupported database target %q: only PostgreSQL DSN/URL is supported", target)
 	}
 
-	db, err := sql.Open(pgRebindDriverName, utils.EnsurePostgresTimezoneDSN(target))
+	db, err := sql.Open(pgRebindDriverName, target)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}

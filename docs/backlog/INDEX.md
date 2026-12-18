@@ -1,7 +1,7 @@
 # 待办事项与演进总览（AI Agent 任务调度表）
 
 > **权威入口**：本文档将分散在审查记录、功能规划与爬虫演进中的所有有效待办去重汇总并统一编号。
-> AI Agent 认领后续任务时，**按优先级从上到下挑选 `[ ]` 条目**，阅读「详细设计/上下文」链接后直接定位「涉及路径」实施，完成后同步勾选本表与对应明细文档。
+> 开始新需求前先核对本目录：与本次**一致**的 `[ ]` 条目一并完成并勾选本表与明细；只是**相似或相关**的条目先询问用户是否一并做。主动认领时按优先级从上到下挑选 `[ ]` 条目。规则全文见 [`../../AGENTS.md`](../../AGENTS.md) 第三节第 7 条。
 
 ---
 
@@ -28,7 +28,7 @@
 | `[x]` | **BUG-02** | P1 | 修复 `ListMoves` / `ListAbilities` 的 `generation` 筛选语义，改按主表 `introduced_generation` 过滤（替代仅覆盖有差异文本的 `*_generation_records`） | `backend/internal/store/catalog.go` | `cd backend && go test -v ./internal/store/... ./internal/api/...` |
 | `[ ]` | **BUG-03** | P1 | 修复剩余 1 处 Store/Service 查询一致性：(1) ~~`GetPokemonCardPosition` 分支对齐 `ListPokemon`（`sort=usage`/`speed`）~~（已完成）；(2) ~~`ListPokemon` & `GetPokemonEvolution` 属性/特性查询固定当前世代~~（已完成）；(3) `GetPokemonUsage` 无 `formId` 时补稳定排序且修复 `teammateMap` ID 冲突 | `backend/internal/service/champions.go`, `backend/internal/store/champions_usage.go` | `cd backend && go test -v ./internal/service/...` |
 | `[ ]` | **BUG-04** | P1 | 伤害计算包装层与 `smogon_bundle.js` 准确性改进：(1) `build-smogon-bundle.mjs` 中 `typeEffectiveness` 与 `engine.go` 中 `buildBreakdown` 尽量复用 `smogon-calc` 真实结果而非硬编码/另算，补展示 `DefenderTera`，前端 `damageCalculation.ts` 使用后端返回的 `moveType`；(2) 升级 `@fakedplains/smogon-calc` 并重编 bundle 补齐 Champions（Gen 0）缺失的 105 个形态 | `scripts/build-smogon-bundle.mjs`, `backend/internal/battle/{engine.go,constants.go,smogon_bundle.js}`, `frontend/web/src/components/damage/damageCalculation.ts` | `make build-smogon-bundle && make test-go && make test-web` |
-| `[ ]` | **BUG-05** | P1 | 补齐 pokechamdb 使用率别名映射（`诅咒之符→咒术之符`、`诅咒之躯→咒术之躯`、`引爆→诱爆`）并执行 `usage-relink` 清理空外键 | `backend/internal/crawler/upsert_champions.go` | `cd backend && go test -v ./internal/crawler/...` + `usage-relink` |
+| `[ ]` | **BUG-05** | P1 | 补齐 pokechamdb 使用率别名映射（`诅咒之符→咒术之符`、`诅咒之躯→咒术之躯`、`引爆→诱爆`），重跑 `usage` 同步补全此前跳过的条目 | `backend/internal/service/usage_resolver.go` | `cd backend && go test -v ./internal/service/...` |
 
 ### 2.2 产品功能演进（`FEAT-*`）
 
@@ -53,7 +53,7 @@
 | 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
 | :---: | :---: | :---: | --- | --- | --- |
 | `[ ]` | **DATA-01** | P1 | **重构 `evolution_chains`**：同进化家族合并至单一规范 `chain_id` 去重，Mega/超极巨/形态变化改为查询时由 `pokemon_forms` 动态组装，消除分支家族断链 | `backend/internal/crawler/upsert_pokemon.go`, `backend/internal/store/pokemon_detail.go` | `make test-go` |
-| `[ ]` | **DATA-02** | P2 | **战斗与场地效果 6 张表自动化提取**：Phase 1 实现 `move_flags` 纯规则解析与事务写库；Phase 2 实现 OpenAI 兼容 Structured Output + Validator + `extract-effects` 子命令；Phase 3 清理历史 `scripts/seed-*.sql` | `backend/internal/crawler/`, `backend/cmd/crawler/main.go`, `scripts/` | `cd backend && go test -v ./internal/crawler/...` + `--dry-run` |
+| `[ ]` | **DATA-02** | P2 | **战斗与场地效果 6 张表自动化提取**：历史 SQLite seed（`gen-seed-sql.py` 与 `scripts/seed-*.sql`）已删除，仓库不再保留手工数据副本。Phase 1 实现 `move_flags` 纯规则解析与事务写库；Phase 2 实现 OpenAI 兼容 Structured Output + Validator + `extract-effects` 子命令，从 52Poké 页面回填这 6 张表 | `backend/internal/crawler/`, `backend/cmd/crawler/main.go` | `cd backend && go test -v ./internal/crawler/...` + `--dry-run` |
 | `[ ]` | **DATA-03** | P2 | **形态与招式元数据深化**：形态级 `height_m`/`weight_kg`/`introduced_generation`；`moves` 补充 `priority`/`target`/`crit_rate`；`ability/item_generation_records` 唯一约束纳入 `game_version_code` | `backend/schema/`, `backend/internal/{crawler,store}/`, `frontend/shared-types/` | `make test-go && make test-web` |
 | `[ ]` | **DATA-04** | P2 | **补齐跨世代形态属性与特性变化**：采集并落库 `pokemon_form_types` 与 `pokemon_form_abilities` 的历史世代记录（如皮可西一般→妖精、耿鬼飘浮→咒术之躯） | `backend/internal/crawler/{parser_pokemon.go,upsert_pokemon.go}` | `cd backend && go test -v ./internal/crawler/...` + `--dry-run` |
 | `[ ]` | **DATA-05** | P2 | **Schema 约束与高频索引优化**：修复可空列 `UNIQUE` 陷阱（`generation_start` / `moves.number`）并统一 `ListMoves`/`GetMovePosition` 排序键（治理 `moves.number` 可空特判）；补 `pokemon.dex_number`/`items.name_zh` UNIQUE；补 `moves`/`abilities` 的 `introduced_generation` 等索引；优化 `champions_usage_pokemon` 与 `pokemon_moves`（归一化 `game_version_code`）复合索引 | `backend/schema/schema.postgres.sql`, `backend/internal/store/` | `make test-go` |

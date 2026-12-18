@@ -1,0 +1,299 @@
+# Worker 接口约定
+
+> **权威来源**：探针 HTTP 以 `backend/internal/scheduler/scheduler.go` 为准；任务名、参数与执行结果以 `backend/internal/worker/job_*.go` 及 `backend/internal/service/*_sync.go` 的 JSON tag 为准。
+> 爬虫 CLI 与 Worker 共享同一套同步服务，CLI 参数见 [`crawler.md`](./crawler.md)。部署与 `jobs.json` 落盘见 [`overview.md`](./overview.md) 与 `deploy/worker/`。
+
+Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对外只暴露运维探针：健康检查、任务状态、手动触发。业务数据仍由 [HTTP API](./api.md) 读取。
+
+---
+
+## 一、进程与配置
+
+默认监听 `:3031`（`WORKER_HTTP_ADDR`）。组合根：`backend/cmd/worker` → `internal/worker.New` → `internal/scheduler`。
+
+| 配置 | 环境变量（前者优先） | 默认 | 说明 |
+| --- | --- | --- | --- |
+| 数据库 | `DATABASE_URL` | 空 | PostgreSQL 连接串 |
+| 原始快照目录 | `WORKER_RAW_DIR` / `RAW_DIR` | `data/raw` | 其下按数据源分子目录 |
+| 时区 | `WORKER_TZ` / `CRAWLER_TZ` / `TZ` | `Asia/Shanghai` | Cron 与时间窗口都用此时区 |
+| 监听地址 | `WORKER_HTTP_ADDR` / `CRAWLER_HTTP_ADDR` | `:3031` | 空字符串则不启 HTTP |
+| 触发令牌 | `WORKER_TRIGGER_TOKEN` / `CRAWLER_TRIGGER_TOKEN` | 空 | 非空时 `POST /trigger` 必须带令牌 |
+| 任务文件 | `WORKER_JOBS_CONFIG` | 空 | `jobs.json` 路径 |
+| 内联任务 | `WORKER_JOBS_JSON` | 空 | 与文件合并，同名任务以内联覆盖 |
+
+全局 `--dry-run` 会把已启用任务的 `dryRun` 设为 `true`（只解析与对比，不写库）。
+
+本地启动：`make dev-worker`。
+
+### 1.1 `jobs.json`
+
+根对象只允许 `jobs`。未知字段、未知任务名都会让进程启动失败。
+
+```json
+{
+  "jobs": {
+    "<jobName>": {
+      "enabled": true,
+      "schedule": "0 4 * * *",
+      "runOnStart": false,
+      "params": {}
+    }
+  }
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `enabled` | boolean? | 省略则用任务内置默认。`false` 时该任务不注册，探针里也看不到 |
+| `schedule` | string? | 5 段 Cron，时区为 Worker 时区 |
+| `runOnStart` | boolean? | 进程启动后立即跑一次，触发源为 `startup` |
+| `params` | object? | 任务参数，字段见各任务；未知字段启动失败 |
+
+文件与 `WORKER_JOBS_JSON` 同时存在时，按任务合并：`enabled` / `schedule` / `runOnStart` 以内联为准；`params` 先套文件再套内联（只覆盖出现的字段）。
+
+正式配置：`deploy/worker/jobs.json`（不含密钥，直接纳管并随部署下发至 VPS）。
+
+### 1.2 参数优先级
+
+调度字段与 `params` 都按同一顺序覆盖，后者胜出：
+
+1. 任务内置默认
+2. `jobs.json` / `WORKER_JOBS_JSON`
+3. 显式设置的环境变量
+4. 显式传入的 CLI flag
+
+手动 `POST /trigger` 的 JSON 再盖在**已经解析好的默认值**上：只覆盖请求里出现的字段，空 body 表示沿用默认。未知字段、类型不匹配、非对象 JSON 返回 `400`，任务不会启动。
+
+---
+
+## 二、运维 HTTP
+
+无 `/api` 前缀，无 `{ "data": ... }` 信封。`GET`/`HEAD` 以外的方法在 `/healthz` 上、以及非 `GET` 的 `/status`、非 `POST` 的 `/trigger`，返回纯文本 `method not allowed`（`405`），不是 JSON。
+
+### 2.1 `GET` / `HEAD /healthz`
+
+探测进程与数据库。数据库 `Ping` 失败时 `503`：
+
+```json
+{ "ok": false, "service": "pokemon-localdex-worker", "error": "..." }
+```
+
+成功 `200`：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `ok` | boolean | `true` |
+| `service` | string | `pokemon-localdex-worker` |
+| `timezone` | string | 当前时区名 |
+| `running` | boolean | 是否有任务正在执行 |
+| `jobCount` | number | 已注册任务数 |
+
+### 2.2 `GET /status`
+
+成功 `200`：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `service` | string | |
+| `timezone` | string | |
+| `running` | boolean | 任一任务正在跑 |
+| `jobs` | JobStatus[] | 仅已启用并成功注册的任务 |
+
+**JobStatus**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `name` | string | 任务名 |
+| `description` | string? | |
+| `schedule` | string | 生效中的 Cron |
+| `running` | boolean | 该任务是否在跑 |
+| `totalRuns` | number | 本次进程内已开始的次数 |
+| `nextRun` | string? | RFC3339，下一次 Cron 时刻 |
+| `lastRun` | RunRecord? | 最近一次执行；进程重启后清空 |
+
+**RunRecord**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `job` | string | |
+| `trigger` | string | `cron` / `startup` / `manual` |
+| `params` | object? | 本次实际参数 |
+| `startedAt` / `finishedAt` | string | RFC3339 |
+| `duration` | string | Go duration，如 `1m2s` |
+| `success` | boolean | |
+| `result` | object? | 成功时的任务摘要，结构见各任务 |
+| `error` | string? | 失败原因 |
+
+触发是异步的。要看本次写库结果，轮询 `GET /status`，读对应任务的 `lastRun`。
+
+### 2.3 `POST /trigger`、`POST /trigger/{job}`、`POST /trigger?job=`
+
+立即异步启动一次任务，触发源为 `manual`。
+
+**鉴权**（仅当配置了触发令牌）：`Authorization: Bearer <token>` 或头 `X-Trigger-Token: <token>`。失败 `401` `{ "error": "unauthorized" }`。
+
+**目标任务**
+
+| 写法 | 行为 |
+| --- | --- |
+| 路径或 `?job=` 指定名称 | 触发该任务 |
+| 都省略且当前只注册了 1 个任务 | 触发那一个 |
+| 都省略且注册了多个 | `400`，`error` 提示指定任务，并带 `jobs: string[]` |
+| 没有已注册任务 | `404` `{ "error": "no jobs registered" }` |
+| 名称不存在 | `404` `{ "error": "unknown job \"...\"" }` |
+
+**参数**：body 为 JSON 对象，或 body 为空时用 `?params=`（值为 JSON 对象字符串）。body 优先。空表示全部沿用已解析默认值。body 上限 1 MiB。
+
+**成功 `202`**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `accepted` | boolean | `true` |
+| `job` | string | |
+| `message` | string | `job "<name>" started` |
+| `params` | object? | 仅当本次请求带了参数 |
+
+| 状态 | Body |
+| --- | --- |
+| `400` | `{ "error": "..." }`；校验失败时另有 `job` |
+| `409` | `{ "error": "job \"...\" is already running", "job": "..." }` |
+| `500` | `{ "error": "..." }` |
+
+同一任务单飞：上一次未结束时再次触发得到 `409`，不会排队。
+
+---
+
+## 三、任务约定
+
+任务名：`champions-season-sync`、`champions-regulation-sync`、`usage-sync`。`deploy/worker/jobs.json` 默认只启用 `champions-season-sync` 与 `usage-sync`。`champions-regulation-sync` 默认 `enabled: false`，关闭时不进入调度器，`/status` 和 `/trigger` 都没有它；Cron 预留为 `0 3 * * *`，打开后会早于 `30 3 * * *` 的赛季任务。新增任务的方式是实现 `JobModule` 并在 `init` 里 `RegisterModule`，探针路径与 `jobs.json` 外壳不用改。
+
+两个 Champions 任务共用下面的 params，范围由任务名固定，不能通过 `scopes` 改写。`ignoreWindow` 省略时：`manual` 触发视为 `true`，`cron` / `startup` 视为 `false`。原始快照目录都是 `<WORKER_RAW_DIR>/wiki52poke`。
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `leadDays` | number | `3` | 距最近 `end_at` 不足该天数时，Cron 才执行。取值 `1..60` |
+| `ignoreWindow` | boolean? | 见上 | `true` 时忽略时间窗口 |
+| `force` | boolean | `false` | 对比结果无变化也写库 |
+| `allowShrink` | boolean | `false` | 仅 regulation 任务使用：允许可用池或道具池收缩超过 50% |
+| `dryRun` | boolean | `false` | 不写库 |
+| `refreshRaw` | boolean | `true` | 是否重新抓 Wiki 快照 |
+| `interval` | number | `1.5` | 请求间隔秒数，必须 `> 0` |
+
+赛季任务和赛制任务各自返回自己的 `lastRun.result`，不再共用一份带 `scopes` 的汇总。
+
+### 3.1 `champions-season-sync`
+
+只同步 Champions 赛季。默认 Cron `30 3 * * *`（每天 03:30）。默认启用，默认不在启动时跑。不会因为赛季引用了库里没有的赛制而去抓 regulation。
+
+缺少关联赛制，或 `start_at`、`end_at`、`source_url`、`source_fetched_at` 缺失的赛季都不入库，统一记在 `lastRun.result.unresolvedSeasons`。`reason` 是逗号分隔的缺失字段名。补齐后重跑本任务即可写入。
+
+**`lastRun.result`：ChampionsSeasonSyncSummary**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `changed` | boolean | 是否发生写入 |
+| `skippedOutsideWindow` | boolean? | 在赛季窗口外 |
+| `skippedUnchanged` | boolean? | 数据无变化且未 `force` |
+| `dryRun` | boolean? | |
+| `window` | object | `leadDays`、`ignoreWindow`、`latestSeasonEndAt?`、`seasonWindowStart?`、`seasonsDue` |
+| `fetched` | number? | 上游赛季条数 |
+| `added` | string[]? | 新写入的赛季代码 |
+| `updated` | string[]? | 有变化的赛季代码 |
+| `unresolvedSeasons` | object[]? | 未入库的赛季。每项含 `seasonCode`、`regulationCode`、`reason`（`regulation_id`、`start_at`、`end_at`、`source_url`、`source_fetched_at`，可逗号组合） |
+
+| 项 | 环境变量 | CLI | 默认 |
+| --- | --- | --- | --- |
+| 启用 | `CHAMPIONS_SEASON_SYNC_ENABLED` | `--champions-season-enabled` | `true` |
+| Cron | `CHAMPIONS_SEASON_SYNC_SCHEDULE` | `--champions-season-schedule` | `30 3 * * *` |
+| 启动即跑 | `CHAMPIONS_SEASON_SYNC_RUN_ON_START` | `--champions-season-run-on-start` | `false` |
+| 窗口提前天数 | `CHAMPIONS_SEASON_SYNC_LEAD_DAYS` | `--champions-season-lead-days` | `3` |
+| 请求间隔（秒） | `CHAMPIONS_SEASON_SYNC_INTERVAL` | `--champions-season-interval` | `1.5` |
+| 刷新原始快照 | `CHAMPIONS_SEASON_SYNC_REFRESH_RAW` | `--champions-season-refresh-raw` | `true` |
+
+### 3.2 `champions-regulation-sync`
+
+同步赛制、可用宝可梦和主系列对战道具。默认 Cron `0 3 * * *`（每天 03:00，早于赛季任务）。默认关闭，默认不在启动时跑。`jobs.json` 里保持 `"enabled": false`，需要时再打开。这个任务不会读取或写入赛季。
+
+**`lastRun.result`：ChampionsSyncSummary**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `changed` | boolean | 是否发生写入 |
+| `skippedOutsideWindow` | boolean? | 在赛制窗口外 |
+| `skippedUnchanged` | boolean? | 数据无变化且未 `force` |
+| `dryRun` | boolean? | |
+| `requestedScopes` | string[] | 固定为 `regulations` 与 `items` |
+| `executedScopes` | string[]? | 实际抓取的范围 |
+| `window` | object | `leadDays`、`ignoreWindow`、`latestRegulationEndAt?`、`regulationWindowStart?`、`regulationsDue` |
+| `regulations` | object? | `fetched`、`added?`、`updated?`、`pokemonDiff?` |
+| `items` | object? | `fetched`、`linked`、`unmatched?` |
+| `unmatchedPokemon` | string[]? | 未能对上本地图鉴的宝可梦名 |
+
+| 项 | 环境变量 | CLI | 默认 |
+| --- | --- | --- | --- |
+| 启用 | `CHAMPIONS_REGULATION_SYNC_ENABLED` | `--champions-regulation-enabled` | `false` |
+| Cron | `CHAMPIONS_REGULATION_SYNC_SCHEDULE` | `--champions-regulation-schedule` | `0 3 * * *` |
+| 启动即跑 | `CHAMPIONS_REGULATION_SYNC_RUN_ON_START` | `--champions-regulation-run-on-start` | `false` |
+| 窗口提前天数 | `CHAMPIONS_REGULATION_SYNC_LEAD_DAYS` | `--champions-regulation-lead-days` | `3` |
+| 请求间隔（秒） | `CHAMPIONS_REGULATION_SYNC_INTERVAL` | `--champions-regulation-interval` | `1.5` |
+| 刷新原始快照 | `CHAMPIONS_REGULATION_SYNC_REFRESH_RAW` | `--champions-regulation-refresh-raw` | `true` |
+
+### 3.3 `usage-sync`
+
+从 pokechamdb.com 同步 Champions 使用率排名与配置。默认 Cron `0 4 * * *`（每天 04:00）。默认启用，默认不在启动时跑。
+
+| 项 | 环境变量（含旧名） | CLI | 默认 |
+| --- | --- | --- | --- |
+| 启用 | `USAGE_SYNC_ENABLED` | `--usage-enabled` | `true` |
+| Cron | `USAGE_SYNC_SCHEDULE` / `CRAWLER_SCHEDULE` | `--usage-schedule` | `0 4 * * *` |
+| 启动即跑 | `USAGE_SYNC_RUN_ON_START` / `CRAWLER_RUN_ON_START` | `--usage-run-on-start` | `false` |
+| 赛季 | `USAGE_SYNC_SEASON` / `CRAWLER_SEASON` | `--usage-season` | `latest` |
+| 赛制 | `USAGE_SYNC_FORMATS` / `CRAWLER_USAGE_FORMATS` | `--usage-formats` | `single,double` |
+| 间隔（秒） | `USAGE_SYNC_INTERVAL` / `CRAWLER_INTERVAL` | `--usage-interval` | `4` |
+| 刷新快照 | `USAGE_SYNC_REFRESH_RAW` / `CRAWLER_REFRESH_RAW` | `--usage-refresh-raw` | `true` |
+
+**params**
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `season` | string | `latest` | `latest`，或逗号分隔赛季代码如 `M-8,M-9`。`seasons` 非空时被忽略 |
+| `seasons` | string[]? | | 显式赛季列表，优先于 `season` |
+| `formats` | string | `single,double` | `single`、`double`、`all`（=`single,double`），可逗号组合 |
+| `limit` | number | `0` | `>= 0`。`0` 表示不截断宝可梦数量 |
+| `pokemon` | string[] | `[]` | 只同步这些 slug 或日文名；空表示全部 |
+| `dryRun` | boolean | `false` | |
+| `refreshRaw` | boolean | `true` | |
+| `interval` | number | `4` | 必须 `> 0` |
+
+**`lastRun.result`：`UsageSeasonSummary[]`**
+
+每个元素是一个赛季。字段：`seasonId`、`seasonCode`、`snapshotDate?`、`updatedAt?`、`results`。
+
+`snapshotDate` 和 `updatedAt` 取该赛季第一个赛制的值。各赛制自己的时间在 `results` 里。
+
+**UsageFormatStat**：`format`、`snapshotDate?`、`updatedAt?`、`pokemonCount`、`skippedPokemon?`、`detailOk`、`detailErrors`、`unmatched?`。
+
+原始快照目录：`<WORKER_RAW_DIR>/pokechamdb`。
+
+---
+
+## 四、调用示例
+
+查看状态：
+
+```bash
+curl -s http://127.0.0.1:3031/status
+```
+
+手动演练某一赛季双打使用率（不写库）：
+
+```bash
+curl -s -X POST http://127.0.0.1:3031/trigger/usage-sync \
+  -H "Authorization: Bearer $WORKER_TRIGGER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"season":"M-9","formats":"double","dryRun":true}'
+```
+
+返回 `202` 只表示已开工。完成后 `GET /status` 里 `jobs[].name == "usage-sync"` 的 `lastRun.success` 与 `lastRun.result` 才是这次的结果。
+
+生产环境同一约定由 `deploy/worker-ops.sh` 与 `.github/workflows/worker-trigger.yml` 调用，不另定义一套参数。

@@ -6,13 +6,14 @@
 
 ## 一、AI Agent 快速阅读路由
 
-> 执行任何非平凡改动前，先读根目录 [`AGENTS.md`](../AGENTS.md)，再按任务类型加载下方对应文档（**不要阅读 `archive/` 下的历史文档作为当前规范**）：
+> 执行任何非平凡改动前，先读根目录 [`AGENTS.md`](../AGENTS.md)（含接口文档同步、backlog 核对与公共方法先查再写），再按任务类型加载下方对应文档（**不要阅读 `archive/` 下的历史文档作为当前规范**）：
 
 | 任务类型 | 必读文档 | 代码权威落点 |
 | --- | --- | --- |
 | **首次了解项目 / 架构调整 / 部署改动** | [`architecture/overview.md`](./architecture/overview.md) | `Makefile`, `docker-compose.yml`, `deploy/` |
 | **修改数据库 Schema / Store 查询** | [`architecture/database.md`](./architecture/database.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/schema/`, `backend/internal/store/` |
 | **新增 / 修改 HTTP API 或图片代理** | [`architecture/api.md`](./architecture/api.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/internal/api/` |
+| **新增 / 修改 Worker 定时任务或探针** | [`architecture/worker.md`](./architecture/worker.md) | `backend/cmd/worker/`、`backend/internal/worker/`、`backend/internal/scheduler/` |
 | **修改伤害计算引擎 / Smogon Bundle** | [`architecture/overview.md`](./architecture/overview.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/internal/battle/`, `scripts/build-smogon-bundle.mjs` |
 | **爬虫解析 / 写库 / 形态规则** | [`architecture/crawler.md`](./architecture/crawler.md), [`architecture/database.md`](./architecture/database.md) | `backend/cmd/crawler/`, `backend/internal/crawler/` |
 | **Web 前端页面 / 公共组件 / 样式** | [`rules/dev-guidelines.md`](./rules/dev-guidelines.md), [`architecture/api.md`](./architecture/api.md) | `frontend/web/`, `frontend/shared-types/` |
@@ -31,7 +32,8 @@
 | --- | --- |
 | [`architecture/overview.md`](./architecture/overview.md) | 项目定位、目录结构、七层架构、数据流、环境变量与独立服务器部署拓扑（PostgreSQL 16 + Go API + Nginx Web + Docker Compose） |
 | [`architecture/database.md`](./architecture/database.md) | 全部 33 张表结构分组、ER 关系、形态优先 & 世代范围模型、SQLite → PostgreSQL 迁移机制 |
-| [`architecture/api.md`](./architecture/api.md) | 纯 Go Gin HTTP API 通用约定、中间件策略及全量端点（图鉴/招式/特性/道具/场地/Champions/伤害计算/搜索/名称解析/图片代理） |
+| [`architecture/api.md`](./architecture/api.md) | HTTP API 接口约定：通用信封、每个端点的请求参数与响应字段（图鉴/招式/特性/道具/场地/Champions/伤害计算/搜索/名称解析/图片代理） |
+| [`architecture/worker.md`](./architecture/worker.md) | Worker 接口约定：`/healthz` `/status` `POST /trigger`、`jobs.json` 与 `champions-season-sync` / `champions-regulation-sync` / `usage-sync` 的参数和执行结果 |
 | [`architecture/crawler.md`](./architecture/crawler.md) | Go 爬虫（Cobra + Colly）四层架构、12 个子命令与参数、52Poké & pokechamdb 采集规范、形态映射规则与 DML-only 写库约束 |
 
 ### 2. 开发规则与工程约束（`docs/rules/`）
@@ -40,8 +42,9 @@
 
 | 文档 | 内容摘要 |
 | --- | --- |
-| [`../AGENTS.md`](../AGENTS.md) | **AI Agent 入口规则**：浓缩硬性红线、职责边界、任务路由、常用命令与验证策略 |
+| [`../AGENTS.md`](../AGENTS.md) | **AI Agent 入口规则**：硬性红线、任务路由、API/定时任务文档同步、新需求先对 backlog、公共方法先查再写、常用命令与验证策略 |
 | [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | **完整工程开发规范**：依赖版本锁定、形态优先与 ID 优先、Schema 变更 5 步链路、单表 SQL 规范、Battle/Web/小程序/爬虫细则与发布检查清单 |
+| [`rules/shared.md`](./rules/shared.md) | **公共方法登记**：实现前先查；新增跨调用方复用的通用方法时同一改动内补一行 |
 | [`../.claude/mvp/design-guide.md`](../.claude/mvp/design-guide.md) | **小程序 UI 设计指南**：色彩体系、圆角、毛玻璃规范、TabBar 与各页面规格 |
 
 ### 3. 待办事项与演进路线（`docs/backlog/`）
@@ -70,5 +73,7 @@
 ## 三、文档维护约定
 
 1. **架构变更**：同步更新 `docs/architecture/` 对应文档；若影响硬性约束或命令，同步更新 `AGENTS.md`。
-2. **任务推进**：开始或完成某项待办后，及时在 `docs/backlog/INDEX.md` 中勾选状态，并同步更新对应的明细文档（`review-db-and-logic.md` / `feature-roadmap.md`）。
-3. **禁止跨文档重复拷贝长规范**：硬性红线写在 `AGENTS.md`，细则写在 `docs/rules/dev-guidelines.md`，架构事实写在 `docs/architecture/`，通过链接互指而非复制粘贴。
+2. **API 与定时任务**：新增或修改对外约定时，同一改动内更新 [`architecture/api.md`](./architecture/api.md) 或 [`architecture/worker.md`](./architecture/worker.md)。执行细则见 [`AGENTS.md`](../AGENTS.md) 第三节第 7 条。
+3. **任务推进**：新需求先核对 `docs/backlog/`。与本次一致的未完成条目一并完成并更新 `INDEX.md` 与明细；只是相似或相关的条目先询问。主动认领仍按 `INDEX.md` 优先级挑选。
+4. **公共方法**：实现前先查 [`rules/shared.md`](./rules/shared.md)。新增跨调用方复用的通用方法时，同一改动内登记。细则见 [`AGENTS.md`](../AGENTS.md) 第三节第 8 条。
+5. **禁止跨文档重复拷贝长规范**：硬性红线写在 `AGENTS.md`，细则写在 `docs/rules/dev-guidelines.md`，架构事实写在 `docs/architecture/`，通过链接互指而非复制粘贴。

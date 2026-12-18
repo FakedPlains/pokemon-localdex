@@ -91,10 +91,9 @@ localdex-api (Gin :3030)
 
 - **清晰的单向分层后端 (`backend/`)**：严格遵守 `cmd/api → internal/api → internal/service → internal/store & internal/battle` 依赖边界；`internal/store` 只做纯单表 GORM 原子查询，跨表内存组装与业务编排收敛在 `internal/service`。
 - **纯 Go 内嵌伤害计算引擎 (`backend/internal/battle`)**：通过 `goja` JS 引擎执行预打包的 `@fakedplains/smogon-calc`（`//go:embed smogon_bundle.js`），单二进制即可完成 Gen 0–9 精确计算。
-- **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/scheduler`)**：通用多任务 Cron 调度器（`robfig/cron/v3`，按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，默认注册每日最新赛季使用率同步任务（`usage-sync`），并作为后续各类非爬虫定时任务（日报、快照归档等）的统一宿主。
+- **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/worker` + `backend/internal/scheduler`)**：插件式多任务 Cron 调度器（`robfig/cron/v3`，支持 `jobs.json` 声明式配置、按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，内置 `champions-season-sync`、`champions-regulation-sync` 与 `usage-sync` 定时任务（默认只启用赛季同步和使用率同步）。
 - **一次性 Go 爬虫 CLI (`backend/cmd/crawler`)**：基于 **Cobra + Colly + goquery**，遵守缓存优先、简体优先（`variant=zh-hans` + OpenCC 兜底）与 DML-only 增量 upsert 规范，按需运行全量或单实体采集。
 - **防盗链图片代理 (`GET /api/image-proxy`)**：解决 52Poké 图片外链限制并提供本地磁盘缓存。
-- **高速数据迁移 (`backend/cmd/migrate`)**：按需支持通过 `pgx.CopyFrom` 将外部 SQLite 备份一次性批量导入 PostgreSQL 16 并校验全表行数。
 
 ---
 
@@ -109,11 +108,11 @@ pokemon-localdex/
 │   ├── schema/                       DDL 唯一真实来源（schema.postgres.sql + migrations/，34 张表）
 │   ├── cmd/
 │   │   ├── api/                      Go HTTP API 入口（Cobra）
-│   │   ├── worker/                   后台定时任务服务入口（Cobra + internal/scheduler）
-│   │   ├── crawler/                  一次性 Go 爬虫 CLI（Cobra + Colly）
-│   │   └── migrate/                  SQLite → PostgreSQL 批量迁移 CLI（pgx.CopyFrom）
+│   │   ├── worker/                   后台定时任务服务薄入口（Cobra）
+│   │   └── crawler/                  一次性 Go 爬虫 CLI（Cobra + Colly）
 │   └── internal/
 │       ├── api/                      Gin 路由、按领域拆分的 handler_*.go、CORS/Gzip/图片代理
+│       ├── worker/                   定时任务插件注册中心、jobs.json 声明式配置与 job_*.go
 │       ├── scheduler/                通用多任务 Cron 调度器与运维探针（/healthz /status /trigger）
 │       ├── service/                  业务编排、跨表内存组装、DTO 映射、使用率同步、battle 适配层
 │       ├── store/                    纯单表 GORM 模型与原子查询（PostgreSQL 16）
@@ -136,7 +135,7 @@ pokemon-localdex/
 │   ├── db-ops.sh                     PostgreSQL 热备份 / 列表 / 原子回滚脚本（VPS 直跑与 CI 复用）
 │   └── worker-ops.sh                 Worker 定时任务状态查询与手动触发脚本（VPS 直跑与 CI 复用）
 │
-├── scripts/                          辅助工具（ensure-db-tunnel.sh / build-smogon-bundle.mjs / fill-form-names.mjs）
+├── scripts/                          辅助工具（ensure-db-tunnel.sh / build-smogon-bundle.mjs）
 ├── docs/                             结构化项目文档（architecture / rules / backlog / archive）
 ├── Makefile                          本地开发、构建、测试、隧道与 GHCR 推送快捷入口
 ├── docker-compose.yml                本地全套多服务 Docker 联调编排
@@ -180,10 +179,7 @@ make db-tunnel-stop    # 停止隧道
 #### 方式 B：使用本地 Docker PostgreSQL
 
 ```bash
-make db-up             # 启动本地 postgres:16-alpine (127.0.0.1:5432)
-
-# 如需从外部 SQLite 备份导入数据，可通过 SQLITE_FROM 指定文件路径
-DATABASE_URL="postgres://localdex:localdex@127.0.0.1:5432/localdex?sslmode=disable" SQLITE_FROM=/path/to/localdex.sqlite make migrate-pg
+make db-up             # 启动本地 postgres:16-alpine (127.0.0.1:5432，首次自动执行 schema.postgres.sql)
 ```
 
 ### 4. 启动开发服务
@@ -210,11 +206,10 @@ make test-go           # cd backend && go test -v ./...
 make test-web          # cd frontend && npm run check:web:type && npm run check:web:unit
 
 # 编译独立二进制与 Web 产物
-make build             # 构建 localdex-api / localdex-worker / localdex-crawler / localdex-migrate + frontend/dist/
+make build             # 构建 localdex-api / localdex-worker / localdex-crawler + frontend/dist/
 make build-api
 make build-worker
 make build-crawler
-make build-migrate
 make build-web
 
 # 重新打包 smogon-calc bundle（仅在升级 @fakedplains/smogon-calc 时执行）
@@ -237,7 +232,7 @@ DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler --dry-run learnsets --pokemon 
 
 # 常用采集子命令：catalog / pokemon / pokemon-abilities / evolution /
 # form-changes / form-items / learnsets / champions / field-effects /
-# usage / usage-relink / all
+# usage / all
 DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler usage --season latest --format all --refresh-raw
 ```
 
@@ -261,15 +256,12 @@ API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（�
 
 | 工作流 | 触发条件（Git Tag） | 产出与部署目标 |
 | --- | --- | --- |
-| `.github/workflows/api.yml` | 推送 `api-v*`（如 `api-v1.0.0`） | GHCR 后端 API 镜像（`api`）+ `prd-publish` 审批后自动部署 VPS |
-| `.github/workflows/worker.yml` | 推送 `worker-v*`（如 `worker-v1.0.0`） | GHCR 后台调度镜像（`worker`）+ `prd-publish` 审批后自动部署 VPS |
-| `.github/workflows/backend.yml` | 推送 `backend-v*`（如 `backend-v1.0.0`） | 编排并行调用 `api.yml` + `worker.yml`，同时构建并发布后端全部服务 |
-| `.github/workflows/frontend.yml` | 推送 `frontend-v*`（如 `frontend-v1.0.0`） | 一次静态构建复用三路部署（`prd-publish` 审批门禁）：<br>1. GHCR 前端镜像（`web`）+ VPS 自动部署<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
-| `.github/workflows/release.yml` | 推送 `v*`（如 `v1.0.0`）或手动 `workflow_dispatch` | 全量构建并发布 API、Worker 与前端全部目标 |
-| `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 将 VPS 指定服务（`api` / `worker` / `web` / `all`）回滚至指定 GHCR 标签 |
-| `.github/workflows/db-backup.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 对 VPS PostgreSQL（`test` / `prd`）执行 `pg_dump -Fc` 热备份、校验完整性并按保留数清理旧包 |
-| `.github/workflows/db-restore.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批 + 输入 `RESTORE`） | 将 VPS PostgreSQL（`test` / `prd`）原子回滚至指定或最新备份（默认先留一份 `pre-restore` 保险快照） |
-| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 查看 VPS Worker 任务状态或手动触发指定定时任务（如 `usage-sync`，支持异步触发或等待结果） |
+| `.github/workflows/api.yml` | 推送 `api-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR API 镜像 + `prd-publish` 审批后自动同步 `deploy/deploy.sh` 与 `deploy/api/`（不覆盖 `.env`）并部署 VPS |
+| `.github/workflows/worker.yml` | 推送 `worker-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR Worker 镜像 + `prd-publish` 审批后自动同步 `deploy/deploy.sh` 与 `deploy/worker/`（含 `jobs.json`，不覆盖 `.env`）并部署 VPS |
+| `.github/workflows/frontend.yml` | 推送 `frontend-v*` / `release-v*` 或手动触发 | 一次静态构建复用三路部署（`prd-publish` 审批门禁）：<br>1. GHCR 前端镜像（`web`）+ 自动同步 `deploy/deploy.sh` 与 `deploy/web/`（不覆盖 `.env`）并部署 VPS<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
+| `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/deploy.sh` 与对应服务配置（不覆盖 `.env`）并将 VPS 指定服务（`api` / `worker` / `web` / `all`）回滚至指定 GHCR 标签 |
+| `.github/workflows/db-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 统一数据库运维：自动同步 `deploy/db-ops.sh` 与 `deploy/db/` 后，支持 `list` / `backup` / `restore`（输 `RESTORE` 确认）/ `exec-sql` / `exec-file`（仓库 `.sql` 文件，输 `EXEC` 确认，默认单事务并自动留安全快照） |
+| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/worker-ops.sh` 与 `deploy/worker/` 后查看 VPS Worker 任务状态或手动触发指定定时任务（`usage-sync` / `champions-season-sync` / `champions-regulation-sync`，支持传入 JSON 参数、异步触发或等待结果） |
 
 > **多站点共享单份静态产物**：前端构建使用相对路径 `base: "./"`，通过部署时覆写 `runtime-config.js` 注入 `window.__LOCALDEX_CONFIG__.apiBaseUrl`：
 > - **VPS Docker**：保持空串，走同源 Nginx `/api/*` 反代；
@@ -295,19 +287,12 @@ cp deploy/db/.env.example deploy/db/.env.test  # 测试库（可选）：127.0.0
 ./deploy/deploy.sh db --name localdex-db-test --env-file deploy/db/.env.test
 ```
 
-在本地通过 SSH 隧道将历史 SQLite 备份一次性导入目标库（`localdex-migrate` 不打入线上容器镜像）：
-
-```bash
-ssh -N -L 15432:127.0.0.1:5432 user@your-vps
-DATABASE_URL="postgres://localdex:<password>@127.0.0.1:15432/localdex?sslmode=disable" make migrate-pg
-```
-
 #### 2. 配置并部署应用服务
 
 ```bash
-cp deploy/api/.env.example     deploy/api/.env      # DATABASE_URL / ALLOWED_ORIGINS
-cp deploy/worker/.env.example  deploy/worker/.env   # DATABASE_URL / USAGE_SYNC_SCHEDULE / WORKER_TRIGGER_TOKEN
-cp deploy/web/.env.example     deploy/web/.env      # API_UPSTREAM / DOMAIN
+cp deploy/api/.env.example     deploy/api/.env          # DATABASE_URL / ALLOWED_ORIGINS
+cp deploy/worker/.env.example  deploy/worker/.env       # DATABASE_URL / WORKER_TRIGGER_TOKEN（任务调度已在 deploy/worker/jobs.json 纳管）
+cp deploy/web/.env.example     deploy/web/.env          # API_UPSTREAM / DOMAIN
 
 # 全量部署（含 Caddy 自动 HTTPS）
 ./deploy/deploy.sh --with-proxy
@@ -321,7 +306,7 @@ cp deploy/web/.env.example     deploy/web/.env      # API_UPSTREAM / DOMAIN
 
 #### 3. 后台定时任务服务运维（`worker` 服务）
 
-默认注册 `usage-sync` 任务，每日 `04:00`（`Asia/Shanghai`）自动识别 `champions_seasons` 最新赛季并同步 pokechamdb.com 单双打使用率；默认绑定宿主机 `127.0.0.1:3031` 提供运维接口：
+默认定时任务：`champions-season-sync` 每日 `03:30` 同步 Champions 赛季（缺少关联赛制或必填字段解析失败的赛季不入库，记入 `unresolvedSeasons`），`usage-sync` 每日 `04:00` 同步最新赛季单双打使用率。`champions-regulation-sync` 已配置但默认关闭。服务绑定宿主机 `127.0.0.1:3031` 提供运维接口：
 
 - `GET /healthz`：数据库连通性与调度器健康检查
 - `GET /status`：所有已注册任务的下次调度时间、当前运行状态与最近执行统计
@@ -329,7 +314,7 @@ cp deploy/web/.env.example     deploy/web/.env      # API_UPSTREAM / DOMAIN
   ```bash
   curl -X POST http://127.0.0.1:3031/trigger/usage-sync \
     -H "Content-Type: application/json" \
-    -d '{"season":"M-9","formats":"double","limit":10,"dryRun":true,"snapshotDate":"2026-12-14"}'
+    -d '{"season":"M-9","formats":"double","limit":10,"dryRun":true}'
   # 或通过运维脚本：
   ./deploy/worker-ops.sh trigger --job usage-sync --params '{"season":"M-9","formats":"double","dryRun":true}' --wait
   ```
@@ -350,7 +335,7 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 
 ## 常用 API 端点
 
-所有接口同时挂载在根路径 `/*` 与 `/api/*` 下，成功返回 `{ "data": ... }`，错误返回 `{ "error": "..." }`（列表接口传入 `limit` 时附带分页元数据）：
+所有接口同时挂载在根路径 `/*` 与 `/api/*` 下，成功返回 `{ "data": ... }`，错误返回 `{ "error": "..." }`（列表接口传入 `limit` 时附带分页元数据）。每个端点的请求参数与响应字段见 [`docs/architecture/api.md`](docs/architecture/api.md)；Worker 探针与定时任务参数见 [`docs/architecture/worker.md`](docs/architecture/worker.md)。
 
 | 模块 | 端点 | 说明 |
 | --- | --- | --- |
@@ -359,12 +344,12 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 | | `GET /api/pokemon/cards/:id/position` | 定位指定宝可梦/形态在当前列表中的索引 |
 | | `GET /api/pokemon/:id` · `/:id/summary` · `/:id/evolution` | 宝可梦完整详情、轻量摘要与进化链 |
 | | `GET /api/pokemon/:id/learnset/meta` · `/:id/learnset` | 招式学习表元信息与按 `formId`/世代/版本分页明细 |
-| | `GET /api/pokemon/:id/usage` | Champions 赛季形态级对战使用率与配置统计 |
+| | `GET /api/pokemon/:id/usage` · `/:id/usage/history` | Champions 赛季形态级对战使用率、配置统计与每日排名历史 |
 | **Champions** | `GET /api/champions/seasons` · `/champions/seasons/:id/rules` | 赛季列表与对应赛制合规宝可梦/道具可用池 |
 | **百科词条** | `GET /api/moves` · `/moves/:id` · `/moves/:id/pokemon` · `/:id/position` | 招式列表、详情、反查与列表定位 |
 | | `GET /api/abilities` · `/abilities/:id` · `/abilities/:id/pokemon` · `/:id/position` | 特性列表、详情、反查与列表定位 |
 | | `GET /api/items` · `/items/:id` · `/items/:id/position` | 道具列表、详情与列表定位 |
-| | `GET /api/field-effects` · `/field-effects/:id` | 天气/场地/异常状态/场侧/全场效果列表与详情 |
+| | `GET /api/field-effects` · `/field-effects/:id` | 天气/场地/空间/障碍/壁障/阵营状态列表与详情 |
 | **对战与工具** | `POST /api/battle/damage` | Gen 0–9 伤害计算（含 16 乱数与修正拆解） |
 | | `GET /api/search?q=...` | 全局跨表搜索 |
 | | `POST /api/resolve-names` | 批量中英文名称 / ID 解析（Showdown 导入导出） |
@@ -377,6 +362,6 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 完整文档地图与阅读路由见 [`docs/README.md`](docs/README.md)：
 
 - **AI Agent 总入口**：[`AGENTS.md`](AGENTS.md)
-- **系统架构参考**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`crawler.md`](docs/architecture/crawler.md)
+- **系统架构参考**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`worker.md`](docs/architecture/worker.md) · [`crawler.md`](docs/architecture/crawler.md)
 - **工程开发规则**：[`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) · [`.claude/mvp/design-guide.md`](.claude/mvp/design-guide.md)
 - **待办与路线图**：[`docs/backlog/INDEX.md`](docs/backlog/INDEX.md) · [`feature-roadmap.md`](docs/backlog/feature-roadmap.md) · [`review-db-and-logic.md`](docs/backlog/review-db-and-logic.md) · [`effects-extraction-plan.md`](docs/backlog/effects-extraction-plan.md)

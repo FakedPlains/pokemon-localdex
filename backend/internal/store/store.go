@@ -47,8 +47,7 @@ func Open(target string) (*Store, error) {
 		NowFunc:                utils.NowShanghai,
 	}
 
-	dsn := utils.EnsurePostgresTimezoneDSN(target)
-	gdb, err := gorm.Open(postgres.Open(dsn), gormCfg)
+	gdb, err := gorm.Open(postgres.Open(target), gormCfg)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
@@ -202,19 +201,20 @@ func uniqueInts(ids []int) []int {
 }
 
 func chunkInts(ids []int, size int) [][]int {
-	if len(ids) == 0 {
+	return chunkSlice(ids, size)
+}
+
+func chunkSlice[T any](items []T, size int) [][]T {
+	if len(items) == 0 {
 		return nil
 	}
 	if size <= 0 {
 		size = inChunkSize
 	}
-	chunks := make([][]int, 0, (len(ids)+size-1)/size)
-	for start := 0; start < len(ids); start += size {
-		end := start + size
-		if end > len(ids) {
-			end = len(ids)
-		}
-		chunks = append(chunks, ids[start:end])
+	chunks := make([][]T, 0, (len(items)+size-1)/size)
+	for start := 0; start < len(items); start += size {
+		end := min(start+size, len(items))
+		chunks = append(chunks, items[start:end])
 	}
 	return chunks
 }

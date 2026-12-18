@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
@@ -193,11 +192,30 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	if err != nil {
 		return nil, err
 	}
+	abilityIDs := make([]int, 0, len(abRows))
+	for _, r := range abRows {
+		if r.AbilityID > 0 {
+			abilityIDs = append(abilityIDs, r.AbilityID)
+		}
+	}
+	abilityModels, err := s.store.FindAbilitiesByIDs(ctx, abilityIDs)
+	if err != nil {
+		return nil, err
+	}
+	abilityMap := make(map[int]store.AbilityModel, len(abilityModels))
+	for _, a := range abilityModels {
+		abilityMap[a.ID] = a
+	}
 	abilities := make([]PokemonUsageAbility, 0, len(abRows))
 	for _, r := range abRows {
+		aid := r.AbilityID
+		nameZh := fmt.Sprintf("特性#%d", aid)
+		if a, ok := abilityMap[aid]; ok && a.NameZh != "" {
+			nameZh = a.NameZh
+		}
 		abilities = append(abilities, PokemonUsageAbility{
-			ID:     r.AbilityID,
-			NameZh: r.AbilityNameZh,
+			ID:     &aid,
+			NameZh: nameZh,
 			Rank:   r.Rank,
 			Usage:  r.Percentage,
 		})
@@ -208,10 +226,10 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	if err != nil {
 		return nil, err
 	}
-	var itemIDs []int
+	itemIDs := make([]int, 0, len(itRows))
 	for _, r := range itRows {
-		if r.ItemID != nil {
-			itemIDs = append(itemIDs, *r.ItemID)
+		if r.ItemID > 0 {
+			itemIDs = append(itemIDs, r.ItemID)
 		}
 	}
 	itemMap, err := s.itemMapByID(ctx, itemIDs)
@@ -220,13 +238,18 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	}
 	items := make([]PokemonUsageItem, 0, len(itRows))
 	for _, r := range itRows {
+		iid := r.ItemID
+		nameZh := fmt.Sprintf("道具#%d", iid)
 		var imgURL string
-		if r.ItemID != nil {
-			imgURL = itemMap[*r.ItemID].ImageURL
+		if it, ok := itemMap[iid]; ok {
+			if it.NameZh != "" {
+				nameZh = it.NameZh
+			}
+			imgURL = it.ImageURL
 		}
 		items = append(items, PokemonUsageItem{
-			ID:       r.ItemID,
-			NameZh:   r.ItemNameZh,
+			ID:       &iid,
+			NameZh:   nameZh,
 			Rank:     r.Rank,
 			Usage:    r.Percentage,
 			ImageURL: imgURL,
@@ -259,10 +282,10 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	if err != nil {
 		return nil, err
 	}
-	var moveIDs []int
+	moveIDs := make([]int, 0, len(mvRows))
 	for _, r := range mvRows {
-		if r.MoveID != nil {
-			moveIDs = append(moveIDs, *r.MoveID)
+		if r.MoveID > 0 {
+			moveIDs = append(moveIDs, r.MoveID)
 		}
 	}
 	moveModels, err := s.store.FindMovesByIDs(ctx, moveIDs)
@@ -275,17 +298,19 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	}
 	moves := make([]PokemonUsageMove, 0, len(mvRows))
 	for _, r := range mvRows {
+		mid := r.MoveID
 		entry := PokemonUsageMove{
-			ID:     r.MoveID,
-			NameZh: r.MoveNameZh,
+			ID:     &mid,
+			NameZh: fmt.Sprintf("招式#%d", mid),
 			Rank:   r.Rank,
 			Usage:  r.Percentage,
 		}
-		if r.MoveID != nil {
-			if m, ok := moveMap[*r.MoveID]; ok {
-				entry.Type = derefStr(m.TypeName)
-				entry.Category = derefStr(m.Category)
+		if m, ok := moveMap[mid]; ok {
+			if m.NameZh != "" {
+				entry.NameZh = m.NameZh
 			}
+			entry.Type = derefStr(m.TypeName)
+			entry.Category = derefStr(m.Category)
 		}
 		moves = append(moves, entry)
 	}
@@ -314,13 +339,14 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	if err != nil {
 		return nil, err
 	}
-	var ptPokeIDs, ptFormIDs []int
+	ptPokeIDs := make([]int, 0, len(ptRows))
+	ptFormIDs := make([]int, 0, len(ptRows))
 	for _, r := range ptRows {
-		if r.PartnerPokemonID != nil {
-			ptPokeIDs = append(ptPokeIDs, *r.PartnerPokemonID)
+		if r.PartnerPokemonID > 0 {
+			ptPokeIDs = append(ptPokeIDs, r.PartnerPokemonID)
 		}
-		if r.PartnerFormID != nil {
-			ptFormIDs = append(ptFormIDs, *r.PartnerFormID)
+		if r.PartnerFormID > 0 {
+			ptFormIDs = append(ptFormIDs, r.PartnerFormID)
 		}
 	}
 	ptPokeMap, err := s.pokemonMapByID(ctx, ptPokeIDs)
@@ -331,58 +357,33 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	if err != nil {
 		return nil, err
 	}
-	ptDefForms, err := s.defaultFormMapByPokemon(ctx, ptPokeIDs)
-	if err != nil {
-		return nil, err
-	}
-	var allPtFormIDs []int
-	allPtFormIDs = append(allPtFormIDs, ptFormIDs...)
-	for _, df := range ptDefForms {
-		allPtFormIDs = append(allPtFormIDs, df.ID)
-	}
-	ptImgMap, err := s.officialImagesMap(ctx, allPtFormIDs)
+	ptImgMap, err := s.officialImagesMap(ctx, ptFormIDs)
 	if err != nil {
 		return nil, err
 	}
 
 	teammates := make([]PokemonUsageTeammate, 0, len(ptRows))
 	for _, r := range ptRows {
-		nameZh := r.PartnerSlug
-		if r.PartnerFormID != nil {
-			if f, ok := ptFormMap[*r.PartnerFormID]; ok && !f.IsDefault {
-				if f.DisplayNameZh != "" {
-					nameZh = f.DisplayNameZh
-				} else if f.NameZh != "" {
-					nameZh = f.NameZh
-				}
-			} else if r.PartnerPokemonID != nil {
-				if p, ok := ptPokeMap[*r.PartnerPokemonID]; ok && p.NameZh != "" {
-					nameZh = p.NameZh
-				}
+		pid := r.PartnerPokemonID
+		fid := r.PartnerFormID
+		nameZh := fmt.Sprintf("宝可梦#%d", pid)
+		if f, ok := ptFormMap[fid]; ok && !f.IsDefault {
+			if f.DisplayNameZh != "" {
+				nameZh = f.DisplayNameZh
+			} else if f.NameZh != "" {
+				nameZh = f.NameZh
 			}
-		} else if r.PartnerPokemonID != nil {
-			if p, ok := ptPokeMap[*r.PartnerPokemonID]; ok && p.NameZh != "" {
-				nameZh = p.NameZh
-			}
+		} else if p, ok := ptPokeMap[pid]; ok && p.NameZh != "" {
+			nameZh = p.NameZh
 		}
 
-		var resolvedFID int
-		if r.PartnerFormID != nil {
-			resolvedFID = *r.PartnerFormID
-		} else if r.PartnerPokemonID != nil {
-			if df, ok := ptDefForms[*r.PartnerPokemonID]; ok {
-				resolvedFID = df.ID
-			}
-		}
 		var iconURL string
-		if resolvedFID > 0 {
-			if img := ptImgMap[resolvedFID]; img != nil {
-				iconURL = img.URL
-			}
+		if img := ptImgMap[fid]; img != nil {
+			iconURL = img.URL
 		}
 		teammates = append(teammates, PokemonUsageTeammate{
-			PokemonID: r.PartnerPokemonID,
-			FormID:    r.PartnerFormID,
+			PokemonID: &pid,
+			FormID:    &fid,
 			NameZh:    nameZh,
 			Rank:      r.Rank,
 			IconURL:   iconURL,
@@ -396,10 +397,7 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	}
 	rankHistory, prevRank, rankChange := buildUsageRankHistory(dailyRows)
 
-	var updatedAt string
-	if !usage.FetchedAt.IsZero() {
-		updatedAt = usage.FetchedAt.In(utils.ShanghaiLocation).Format(time.RFC3339)
-	}
+	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
 
 	return &PokemonUsageData{
 		Rank:           usage.Rank,
@@ -453,10 +451,7 @@ func (s *Service) GetPokemonUsageRankHistory(ctx context.Context, pokemonID, sea
 		history = make([]PokemonUsageRankHistoryPoint, 0)
 	}
 
-	var updatedAt string
-	if !usage.FetchedAt.IsZero() {
-		updatedAt = usage.FetchedAt.In(utils.ShanghaiLocation).Format(time.RFC3339)
-	}
+	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
 
 	return &PokemonUsageRankHistoryData{
 		CurrentRank:    usage.Rank,

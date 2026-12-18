@@ -26,7 +26,7 @@ jobs:
     name: Rollback ${{ inputs.service }} -> ${{ inputs.image_tag }}
     environment: prd-publish
     concurrency:
-      group: vps-deploy
+      group: vps-deploy-${{ inputs.service }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
@@ -44,6 +44,22 @@ jobs:
             echo "Error: Invalid image_tag '${IMAGE_TAG}' (allowed characters: A-Z, a-z, 0-9, ., _, -)." >&2
             exit 1
           fi
+
+      - name: Checkout deploy scripts & configs
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            deploy
+            .github/scripts
+
+      - name: Sync deploy scripts & service configs to VPS (preserving .env)
+        env:
+          SSH_HOST: ${{ vars.SERVER_HOST }}
+          SSH_USER: ${{ vars.SERVER_USER }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SSH_PORT: ${{ vars.SERVER_PORT || 22 }}
+          APP_DIR: ${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}
+        run: bash .github/scripts/sync-vps-deploy.sh --scope "${{ inputs.service }}" --scripts deploy.sh
 
       - name: Pull target GHCR image & restart service on VPS
         uses: appleboy/ssh-action@v1.2.0

@@ -21,41 +21,6 @@ func TestIsPostgresDSN(t *testing.T) {
 	}
 }
 
-func TestEnsurePostgresTimezoneDSN(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{
-			name: "url without timezone",
-			in:   "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable",
-			want: "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable&TimeZone=Asia/Shanghai",
-		},
-		{
-			name: "url already has timezone lowercase",
-			in:   "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable&timezone=UTC",
-			want: "postgres://u:p@127.0.0.1:5432/localdex?sslmode=disable&timezone=UTC",
-		},
-		{
-			name: "keyword dsn without timezone",
-			in:   "host=127.0.0.1 user=localdex dbname=localdex sslmode=disable",
-			want: "host=127.0.0.1 user=localdex dbname=localdex sslmode=disable TimeZone=Asia/Shanghai",
-		},
-		{
-			name: "keyword dsn with timezone",
-			in:   "host=127.0.0.1 dbname=localdex TimeZone=Asia/Shanghai",
-			want: "host=127.0.0.1 dbname=localdex TimeZone=Asia/Shanghai",
-		},
-	}
-	for _, tc := range cases {
-		got := EnsurePostgresTimezoneDSN(tc.in)
-		if got != tc.want {
-			t.Errorf("%s: EnsurePostgresTimezoneDSN(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestRedactDSN(t *testing.T) {
 	got := RedactDSN("postgres://localdex:secret@127.0.0.1:5432/localdex?sslmode=disable")
 	if strings.Contains(got, "secret") || !strings.Contains(got, "localdex:%2A%2A%2A@") && !strings.Contains(got, "localdex:***@") {
@@ -85,5 +50,26 @@ func TestParseTimestampShanghaiAndDate(t *testing.T) {
 	}
 	if !strings.HasSuffix(ts.Format(time.RFC3339), "+08:00") {
 		t.Fatalf("expected RFC3339 +08:00, got %s", ts.Format(time.RFC3339))
+	}
+
+	if got := FormatShanghaiRFC3339(time.Time{}); got != "" {
+		t.Fatalf("FormatShanghaiRFC3339(zero) = %q, want empty", got)
+	}
+	if got := FormatShanghaiRFC3339(ts); got != "2026-12-15T04:30:00+08:00" {
+		t.Fatalf("FormatShanghaiRFC3339 = %q, want 2026-12-15T04:30:00+08:00", got)
+	}
+	if got := FormatShanghaiRFC3339Ptr(nil); got != "" {
+		t.Fatalf("FormatShanghaiRFC3339Ptr(nil) = %q, want empty", got)
+	}
+	if got := FormatShanghaiRFC3339Ptr(&ts); got != "2026-12-15T04:30:00+08:00" {
+		t.Fatalf("FormatShanghaiRFC3339Ptr = %q, want 2026-12-15T04:30:00+08:00", got)
+	}
+	if got := NormalizeTimePtrShanghai(nil); got != nil {
+		t.Fatalf("NormalizeTimePtrShanghai(nil) = %v, want nil", got)
+	}
+	utc := time.Date(2026, 12, 14, 20, 30, 0, 0, time.UTC)
+	norm := NormalizeTimePtrShanghai(&utc)
+	if norm == nil || norm.Format(time.RFC3339) != "2026-12-15T04:30:00+08:00" {
+		t.Fatalf("NormalizeTimePtrShanghai(utc) = %v, want 2026-12-15T04:30:00+08:00", norm)
 	}
 }

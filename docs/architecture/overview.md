@@ -29,16 +29,20 @@ Pokemon LocalDex 是一个面向宝可梦玩家与对战研究者的资料库及
 ```text
 pokemon-localdex/
 ├── backend/                             Go 后端独立模块（go.mod / go.sum, Go 1.25+）
-│   ├── Dockerfile                       纯 Go 两阶段构建（产出 api / crawler / migrate）
+│   ├── Dockerfile                       纯 Go API 镜像构建
+│   ├── Dockerfile.worker                纯 Go Worker 镜像构建
 │   ├── schema/                          数据库 DDL 唯一真实来源（34 张表）
 │   │   ├── schema.postgres.sql          PostgreSQL 16 Schema
 │   │   └── migrations/                  PostgreSQL 增量迁移脚本
 │   ├── cmd/
 │   │   ├── api/main.go                  纯 Go HTTP API 入口（Cobra）
-│   │   ├── crawler/main.go              Go 爬虫 CLI 入口（Cobra + Colly, 12 个子命令）
-│   │   └── migrate/main.go              SQLite → PostgreSQL 批量迁移 CLI（pgx.CopyFrom）
+│   │   ├── worker/main.go               纯 Go 定时任务 Worker 入口（Cobra）
+│   │   └── crawler/main.go              Go 爬虫 CLI 入口（Cobra + Colly, 12 个子命令）
 │   └── internal/
 │       ├── api/                         Gin 路由、CORS 白名单、Gzip、图片代理中间件
+│       ├── worker/                      定时任务插件注册中心、jobs.json 声明式配置与 job_*.go
+│       ├── scheduler/                   通用多任务 Cron 引擎（零业务耦合）
+│       ├── service/                     业务逻辑、跨表内存组装、使用率与 Champions 同步
 │       ├── store/                       GORM 单表查询层（PostgreSQL 16）
 │       ├── battle/                      纯 Go 伤害计算引擎（goja + //go:embed smogon_bundle.js）
 │       └── crawler/                     四层爬虫（工具/解析/写库/form_name_rules.json）
@@ -61,7 +65,7 @@ pokemon-localdex/
 │   └── shared-types/                    共享 TypeScript 类型与常量（@pokemon-localdex/store-types）
 │
 ├── deploy/                              生产部署脚本与配置（deploy.sh / Caddyfile / nginx.conf / systemd）
-├── scripts/                             辅助工具脚本（build-smogon-bundle.mjs / fill-form-names.mjs / 历史 seed SQL）
+├── scripts/                             辅助工具脚本（ensure-db-tunnel.sh / build-smogon-bundle.mjs）
 ├── docs/                                结构化项目文档（见 docs/README.md）
 ├── Makefile                             根目录开发/构建/测试/迁移/Docker 快捷入口
 ├── docker-compose.yml                   独立服务器编排（db + api + web + 可选 caddy profile）
@@ -76,8 +80,9 @@ pokemon-localdex/
 
 基于 **Cobra + Colly + goquery** 的纯 Go 爬虫，按四层解耦：
 - **基础工具层**：`constants.go`、`text.go`、`urls.go`、`form_rules.go`、`fetcher.go`（缓存优先、限速、curl 降级、`variant=zh-hans` + OpenCC 兜底）。
-- **解析层**（`parser_*.go`）：纯 HTML / RSC payload 解析，只产出 Go 结构体，**不接触数据库**。
-- **写库层**（`db.go`、`pg_driver.go`、`upsert_*.go`、`form_items.go`）：通过 `pgx-rebind` 支持 PostgreSQL 与 SQLite 双写，严格遵守 **DML-only 增量 upsert**，**不解析 HTML、不执行 DDL**。
+- **解析层**（`parser_*.go`）：纯 HTML / JSON payload 解析，只产出 Go 结构体，**不接触数据库**。
+- **写库层**（`db.go`、`pg_driver.go`、`upsert_*.go`、`form_items.go`）：图鉴与目录数据通过 `pgx-rebind` 做 **DML-only 增量 upsert**，**不解析 HTML、不执行 DDL**。Champions 赛制与使用率的写库在 `service.ChampionsSync` / `service.UsageSync`。
+- **数据源适配**（`snapshot_client.go`、`source/wiki52poke`、`source/pokechamdb`）：抓取并解析 Champions 页面与 pokechamdb snapshot，实现 `service.ChampionsSource` / `service.UsageSource`。
 - **CLI 调度层**（`backend/cmd/crawler/main.go`）：组装管道，共提供 12 个子命令。
 
 详见 [`crawler.md`](./crawler.md)。
@@ -173,6 +178,6 @@ Edge Reverse Proxy: Caddy (docker-compose --profile proxy) 或 宿主机 Nginx (
 | **Web 构建 & 容器 (`frontend/`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（留空走同源 `/api`） |
 | | `API_UPSTREAM` | 前端 Nginx 反代 `/api/*` 的上游地址（默认 `api:3030`） |
 | **小程序 (`frontend/miniprogram`)** | `API_BASE_URL` | 编译时注入的后端 API 基址 |
-| **CI/CD (`.github/workflows/{api,worker,backend,frontend,release,rollback,db-backup,db-restore,worker-trigger}.yml`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` / `PUBLIC_API_BASE_URL` / `CF_PAGES_PROJECT` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | 仅推送 Tag 触发：`api-v*` 仅构 API、`worker-v*` 仅构 Worker、`backend-v*` 同时构 API+Worker、`frontend-v*` 单份前端产物复用部署 GHCR+VPS / Cloudflare Pages / GitHub Pages、`v*` 全量发布；正式部署、服务回滚（`rollback.yml`）、数据库备份/回滚（`db-backup.yml` / `db-restore.yml`）与定时任务触发（`worker-trigger.yml`）均挂 `prd-publish` 审批环境 |
+| **CI/CD (`.github/workflows/{api,worker,frontend,rollback,db-ops,worker-trigger}.yml` + `.github/scripts/{sync-vps-deploy,run-vps-db-ops}.sh`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `ENABLE_CADDY_PROXY` / `PUBLIC_API_BASE_URL` / `CF_PAGES_PROJECT` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | 多 Tag 直接分流触发：`api-v*` 仅构 API、`worker-v*` 仅构 Worker、`backend-v*` 同时触发 `api.yml`+`worker.yml`、`frontend-v*` 单份前端产物复用部署 GHCR+VPS / Cloudflare Pages / GitHub Pages、`release-v*` 同时触发三端全量发布；VPS 操作前通过 `.github/scripts/sync-vps-deploy.sh` 按职责精准同步对应顶层脚本与服务非敏感配置（不覆盖 `.env*`）；统一 `db-ops.yml` 支持备份/原子恢复/SQL 语句与仓库 `.sql` 文件执行；正式部署、测试失败放行、服务回滚、数据库运维与定时任务触发均挂 `prd-publish` 审批环境 |
 
-> 生产部署按组件完全拆分在 `deploy/` 下，各自维护独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像 + systemd）、`deploy/worker/`（GHCR 后台定时任务 worker 镜像 + systemd）、`deploy/web/`（GHCR Web 镜像 + `Caddyfile` + `nginx.conf`）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | worker | web | all`、`--name`、`--env-file`、`--tag`、`--with-proxy`）。一次性存量迁移 `backend/cmd/migrate` 仅通过 `make migrate-pg` 手动执行，不打入线上 Docker 镜像。
+> 生产部署按组件完全拆分在 `deploy/` 下，各自维护独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像 + systemd）、`deploy/worker/`（GHCR 后台定时任务 worker 镜像 + `jobs.json` + systemd）、`deploy/web/`（GHCR Web 镜像 + `Caddyfile` + `nginx.conf`）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | worker | web | all`、`--name`、`--env-file`、`--tag`、`--with-proxy`）。

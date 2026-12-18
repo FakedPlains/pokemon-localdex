@@ -1,127 +1,632 @@
-# HTTP API 参考文档
+# HTTP API 接口约定
 
-> **实现位置**：`backend/internal/api/server.go`（路由与中间件）、`backend/internal/api/handler_*.go`（按功能模块拆分的处理函数：`health` / `pokemon` / `champions` / `items` / `moves` / `abilities` / `field_effects` / `battle` / `search`，仅调用 `internal/service`）、`backend/internal/api/image_proxy.go`（图片代理）、`backend/internal/service/`（业务编排与 DTO 组装）、`backend/cmd/api/main.go`（组合根：`store → service → api`）。
+> **权威来源**：路由与状态码以 `backend/internal/api/` 为准，响应字段以 `backend/internal/service/` 的 JSON tag 与 `backend/internal/battle/types.go` 为准。
+> 本文是前后端联调的接口约定。架构分层与部署见 [`overview.md`](./overview.md)，表结构见 [`database.md`](./database.md)。
 
----
-
-## 一、服务约定与中间件
-
-- **纯 Go API 服务**：基于 Gin + GORM，不托管前端静态资源；未知路由统一返回 JSON `404`（`{"error": "Not Found"}`）。
-- **双前缀挂载**：全部接口同时挂载在根路径 `/` 和 `/api` 下（如 `/pokemon` 与 `/api/pokemon` 等价），兼容 Vite dev proxy、Nginx/Caddy 同源反代及独立 API 域名直连。
-- **CORS 白名单**：通过 `ALLOWED_ORIGINS`（逗号分隔，默认 `*`）配置允许来源。
-- **响应压缩与缓存**：全局启用 Gzip（自动排除图片后缀与 `/image-proxy`）；高频只读 GET 接口返回 `Cache-Control: public, max-age=300`。
-- **响应格式**：
-  - 成功：`{ "data": ... }`
-  - 错误：`{ "error": "..." }`
-  - 分页（仅传入 `limit` 参数时返回分页字段）：`{ "data": [...], "offset": 0, "limit": 20, "hasMore": true, "total": 1025 }`（部分接口如 learnset 使用 `limit+1` 策略判断 `hasMore`，不返回 `total`，客户端应以 `hasMore` 为准）。
-
-### 启动方式
-
-```bash
-# 连接 PostgreSQL（默认读取 backend/.env 中的 DATABASE_URL，监听 0.0.0.0:3030）
-make dev-api
-
-# 直接运行二进制与参数查看
-cd backend && go run ./cmd/api --help
-```
+实现落点：`backend/internal/api/server.go`（路由与中间件）、`handler_*.go`、`image_proxy.go`、`backend/internal/service/`（DTO）、`backend/cmd/api/main.go`（组合根）。
 
 ---
 
-## 二、全量端点总览
+## 一、通用约定
 
-| 分组 | 方法与路径（均支持 `/api` 前缀） | 用途 |
+- **双前缀**：每个接口同时挂在 `/` 与 `/api`（`/pokemon` 与 `/api/pokemon` 等价）。下文路径省略 `/api`。
+- **未知路由**：JSON `404`，`{"error":"Not Found"}`。
+- **CORS**：`ALLOWED_ORIGINS` 逗号分隔，默认 `*`。允许方法 `GET, HEAD, POST, DELETE, OPTIONS`。
+- **Gzip**：全局开启；排除图片后缀与 `/image-proxy`、`/api/image-proxy`。
+- **只读缓存**：走 `respondReadJSON` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
+- **零值省略**：带 `omitempty` 的字段在零值时不出现。文档里的示例展示有值形态。
+- **资源定位**：宝可梦、招式、特性、道具的详情 `:id` 接受正整数主键或精确中文名 `name_zh`。列表定位接口（`/position`、反查）的 `:id` 必须是数字。
+- **非法 query 整数**：无法解析的数字 query 视为未传（回落默认值），不返回 400。
+
+### 1.1 响应信封
+
+| 场景 | HTTP | Body |
 | --- | --- | --- |
-| **系统** | `GET /health` | 服务健康与数据库连通性检查 |
-| **宝可梦** | `GET /pokemon` | 统一宝可梦列表（`?view=card` 默认轻量卡片 / `?view=table` 含种族值与特性，支持 `sort=usage` 形态级排行） |
-| | `GET /pokemon/cards` | 兼容别名，等价 `GET /pokemon?view=card` |
-| | `GET /pokemon/table` | 兼容别名，等价 `GET /pokemon?view=table` |
-| | `GET /pokemon/cards/:id/position` | 计算指定宝可梦/形态在当前筛选列表中的位置索引 |
-| | `GET /pokemon/:id` | 宝可梦完整详情（支持数字 ID / 中文名，可选 `?seasonId=`） |
-| | `GET /pokemon/:id/summary` | 宝可梦轻量摘要 |
-| | `GET /pokemon/:id/evolution` | 宝可梦进化链与形态变化链 |
-| | `GET /pokemon/:id/learnset/meta` | 招式表元信息（可用世代、形态列表 `LearnsetFormMeta[]`、版本） |
-| | `GET /pokemon/:id/learnset` | 招式学习表（按 `generation`、`formId`、`version`、`method`、`search` 筛选） |
-| | `GET /pokemon/:id/usage` | Champions 对战使用率详情（招式/道具/特性/性格/SP分布/队友/近 30 日排名变化与趋势） |
-| | `GET /pokemon/:id/usage/history` | Champions 每日使用率排名历史（`?seasonId=&format=&formId=&days=30`） |
-| **Champions** | `GET /champions/seasons` | Champions 赛季列表 |
-| | `GET /champions/seasons/:id/rules` | 指定赛季对应赛制的合规可用池（`pokemonIds`、`formIds`、`itemIds`） |
-| **招式** | `GET /moves` / `GET /moves/:id` | 招式列表与详情 |
-| | `GET /moves/:id/position` | 招式在当前筛选列表中的位置 |
-| | `GET /moves/:id/pokemon` | 可学习该招式的宝可梦反查 |
-| **特性** | `GET /abilities` / `GET /abilities/:id` | 特性列表与详情 |
-| | `GET /abilities/:id/position` | 特性在当前筛选列表中的位置 |
-| | `GET /abilities/:id/pokemon` | 拥有该特性的宝可梦反查 |
-| **道具** | `GET /items` / `GET /items/:id` | 道具列表与详情 |
-| | `GET /items/:id/position` | 道具在当前筛选列表中的位置 |
-| **场地效果** | `GET /field-effects` / `GET /field-effects/:id` | 天气/场地/异常状态/场侧/全场列表（支持 `?kind=1..5`）与详情 |
-| **对战计算** | `POST /battle/damage` | Goja 内嵌 `@fakedplains/smogon-calc` 伤害计算（Gen 0–9） |
-| **搜索与解析** | `GET /search` | 全局跨表搜索（宝可梦/招式/特性/道具/场地效果） |
-| | `POST /resolve-names` | 批量中/英文名或 ID 解析（供 Showdown 导入导出与队伍分析） |
-| **图片代理** | `GET / HEAD /image-proxy` | 代理 52Poké CDN 图片（防盗链绕过 + 磁盘缓存） |
+| 成功（单对象 / 无分页列表） | `200` | `{ "data": <T> }` |
+| 成功（传入 `limit` 的分页列表） | `200` | `{ "data": <T[]>, "offset": 0, "limit": 20, "hasMore": true }` |
+| 分页且服务层给出总数 | `200` | 在上一行基础上增加 `"total": 1025` |
+| 未传 `limit` | `200` | 只有 `{ "data": <T[]> }`，一次返回当前筛选下的全部行 |
+| 业务错误 | `400` / `404` / `500` / `503` | `{ "error": "..." }` |
+
+列表接口（图鉴 / 招式 / 特性 / 道具）用 `limit+1` 判断 `hasMore`，**不返回 `total`**。招式反查、特性反查在传入 `limit` 时**会返回 `total`**。客户端应以 `hasMore` 决定是否继续翻页。
+
+`offset` 为 0 起算的跳过条数。`position` 为当前筛选排序下的 **0 起算下标**。
+
+### 1.2 公共对象
+
+**StatBlock**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `hp` `atk` `def` `spa` `spd` `spe` | number | 六维数值 |
+
+**ImageAsset**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `url` | string | 图片地址 |
+| `alt` | string? | 替代文本 |
+
+**SourceMeta**（三者皆空则整个对象省略）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `url` | string | 来源页 |
+| `title` | string | 来源标题 |
+| `fetchedAt` | string | 抓取时间 |
+
+**GenerationRecord**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `generation` | number | 世代 |
+| `gameVersionCode` | string? | 版本代码，如 `sv` |
+| `gameVersionName` | string? | 版本中文名 |
+| `description` | string? | 该世代描述 |
+| `notes` | string? | 备注 |
+| `versionExclusive` | boolean? | 是否版本独占 |
+
+**形态图片 `images`**：`map`，键为 `official` / `shinyOfficial` / `sprite` / `shinySprite`，值为 `ImageAsset`。
 
 ---
 
-## 三、核心端点参数与响应说明
+## 二、端点索引
 
-### 3.1 健康检查：`GET /api/health`
+| 分组 | 方法与路径 | 成功 `data` 类型 |
+| --- | --- | --- |
+| 系统 | `GET /health` | 无 `data` 信封，见 §3.1 |
+| 图鉴 | `GET /pokemon` | `PokemonListItem[]` |
+| | `GET /pokemon/cards` | 同 `GET /pokemon?view=card` |
+| | `GET /pokemon/table` | 同 `GET /pokemon?view=table` |
+| | `GET /pokemon/cards/:id/position` | `{ position }` |
+| | `GET /pokemon/:id` | `PokemonEntry` |
+| | `GET /pokemon/:id/summary` | `PokemonSummaryDetail` |
+| | `GET /pokemon/:id/evolution` | `EvolutionStep[]`（旁路 `pokemonId`） |
+| | `GET /pokemon/:id/learnset/meta` | `LearnsetMeta`（旁路 `pokemonId`） |
+| | `GET /pokemon/:id/learnset` | `LearnsetRecord[]`（旁路字段见 §3.6） |
+| | `GET /pokemon/:id/usage` | `PokemonUsageData` |
+| | `GET /pokemon/:id/usage/history` | `PokemonUsageRankHistoryData` |
+| Champions | `GET /champions/seasons` | `ChampionsSeasonSummary[]` |
+| | `GET /champions/seasons/:id/rules` | `ChampionsSeasonRules` |
+| 招式 | `GET /moves` | `MoveSummary[]` |
+| | `GET /moves/:id` | `MoveEntry` |
+| | `GET /moves/:id/position` | `{ position }` |
+| | `GET /moves/:id/pokemon` | `PokemonByMoveEntry[]` |
+| 特性 | `GET /abilities` | `AbilitySummary[]` |
+| | `GET /abilities/:id` | `AbilityEntry` |
+| | `GET /abilities/:id/position` | `{ position }` |
+| | `GET /abilities/:id/pokemon` | `PokemonByAbilityEntry[]` |
+| 道具 | `GET /items` | `ItemSummary[]` |
+| | `GET /items/:id` | `ItemEntry` |
+| | `GET /items/:id/position` | `{ position }` |
+| 场地 | `GET /field-effects` | `FieldEffectSummary[]` |
+| | `GET /field-effects/:id` | `FieldEffectDetail` |
+| 对战 | `POST /battle/damage` | `DamageCalcResult` |
+| 搜索 | `GET /search` | `GlobalSearchResults` |
+| | `POST /resolve-names` | `ResolveNamesResponse` |
+| 图片 | `GET` / `HEAD /image-proxy` | 图片字节，非 JSON |
+
+---
+
+## 三、图鉴与 Champions
+
+### 3.1 `GET /health`
+
+无 query。成功 `200`（无 `data` 信封）：
 
 ```json
-{ "ok": true, "service": "pokemon-localdex-api", "dataSource": "postgres", "runtime": "go" }
+{
+  "ok": true,
+  "service": "pokemon-localdex-api",
+  "dataSource": "postgres",
+  "runtime": "go"
+}
 ```
-数据库不可用时返回 HTTP `503` 与 `"ok": false`、`error` 字段；`dataSource` 为 `postgres`。
 
-### 3.2 宝可梦列表：`GET /api/pokemon`（兼容 `/pokemon/cards` · `/pokemon/table`）
+数据库不可达时 `503`，同一结构并增加 `error`，`ok` 为 `false`。
 
-| 参数 | 类型 | 说明 |
+### 3.2 `GET /pokemon`
+
+兼容别名：`GET /pokemon/cards` 强制 `view=card`；`GET /pokemon/table` 强制 `view=table`。
+
+**Query**
+
+| 参数 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `view` | string | `card` | `card` 或 `table`。仅 `table` 返回特性与种族值 |
+| `q` | string | | 名称模糊搜索 |
+| `type` | string | | 属性，逗号分隔，如 `火,飞行` |
+| `generation` | number | | 初登场世代 |
+| `seasonId` | number | | Champions 赛季主键，筛选该赛季可用池 |
+| `format` | string | | 仅 `single` / `double` 生效，配合 `seasonId` |
+| `sort` | string | | `usage`（须有 `seasonId`）或 `speed` / `spe` |
+| `order` | string | `desc` | 仅 `sort=speed` 时生效：`asc` 或 `desc` |
+| `limit` | number | | 传入后才返回分页字段 |
+| `offset` | number | `0` | |
+
+`sort=usage` 时列表变为**形态级排行**，条目带 `formId`、`formType`、`formName`、`usageRank`、`usageRankChange`。`usageRankChange = 上一快照名次 - 当前名次`，**大于 0 表示排名上升**。
+
+**`data[]`：PokemonListItem**
+
+| 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `view` | string | `card`（默认，仅返回属性与官图）或 `table`（附加种族值与特性） |
-| `q` | string | 模糊搜索（中/英/日文名） |
-| `type` | string | 属性筛选，支持逗号分隔（如 `火,飞行`） |
-| `generation` | number | 按初登场世代筛选 |
-| `seasonId` | number | 按 Champions 赛季数据库 ID 筛选可用池 |
-| `format` | string | `single` 或 `double`（配合 `seasonId`） |
-| `sort` | string | `usage`（需配合 `seasonId`）或 `speed` / `spe` |
-| `order` | string | `asc` 或 `desc`（`sort=speed` 时默认 `desc`） |
-| `limit` / `offset` | number | 分页参数（无跨表过滤/排序时直接下推数据库 `LIMIT/OFFSET`） |
+| `id` | number | 物种 ID |
+| `dexNumber` | number | 图鉴编号 |
+| `nameZh` | string | 中文名 |
+| `nameEn` | string? | 英文名 |
+| `primaryType` | string? | 主属性 |
+| `secondaryType` | string? | 副属性 |
+| `image` | ImageAsset? | 官图 |
+| `abilities` | string[]? | 仅 `view=table` |
+| `hiddenAbility` | string? | 仅 `view=table` |
+| `baseStats` | StatBlock? | 仅 `view=table` |
+| `usageRank` | number? | 仅使用率排序 |
+| `usageRankChange` | number? | 仅使用率排序 |
+| `formId` | number? | 仅使用率排序 |
+| `formType` | string? | 仅使用率排序 |
+| `formName` | string? | 仅使用率排序 |
 
-- 当 `sort=usage` 且存在 `seasonId` 时，列表切换为**形态级使用率排行模式**，额外返回 `formId`、`formType`、`formName`、`usageRank` 与 `usageRankChange`（较上一快照日变化，正数表示上升）。
-- `/pokemon/cards` 与 `/pokemon/table` 保留为兼容别名，分别等价于 `GET /pokemon?view=card` 与 `GET /pokemon?view=table`。
-- 位置查询 `GET /api/pokemon/cards/:id/position` 支持同名筛选与排序参数（含 `sort=usage`/`speed`）及可选 `formId`，返回 `{ "data": { "position": 12 } }`。
+```json
+{
+  "data": [
+    {
+      "id": 6,
+      "dexNumber": 6,
+      "nameZh": "喷火龙",
+      "nameEn": "Charizard",
+      "primaryType": "火",
+      "secondaryType": "飞行",
+      "image": { "url": "https://..." }
+    }
+  ],
+  "offset": 0,
+  "limit": 20,
+  "hasMore": true
+}
+```
 
-### 3.3 宝可梦详情与招式表
+错误：`500` `{ "error": "..." }`。
 
-- **`GET /api/pokemon/:id`**（`:id` 支持数字 ID 或中文名；可选 `?seasonId=` 仅返回该赛季可用形态）：返回物种信息、全形态（`typeVariants`、`statVariants`、`abilityVariants`、`images`）、进化链与世代可用性。
-- **`GET /api/pokemon/:id/learnset/meta`**：返回 `{ generations, forms: LearnsetFormMeta[], versionsByGen }`。前端必须消费 `forms` 中的 `formId`（旧 `formKeys` / `formType` 查询参数已移除）。
-- **`GET /api/pokemon/:id/learnset`**：支持 `generation`（默认 `9`，`99` 表示 Champions）、`formId`、`version`、`method`、`search`、`limit`、`offset`。响应包含 `formId`、`effectiveFormId`、`usesDefaultLearnset`、`gameVersionCode`，且 `offset=0` 时附带 `methodCounts`。指定形态无自有招式时自动回退至 `default` 形态。
+### 3.3 `GET /pokemon/cards/:id/position`
 
-### 3.4 Champions 使用率与赛制规则
+`:id` 必须是数字物种 ID。Query 与列表相同，另加可选 `formId`（使用率排序时区分形态）。
 
-- **`GET /api/pokemon/:id/usage?seasonId=2&format=double&formId=6`**：
-  - `seasonId` 必填；`format` 默认 `double`；**强烈建议始终传 `formId`**，以精准区分不同形态的使用率。
-  - 返回 `rank`、`seasonId`、`seasonCode`、`regulationCode`、`format`、`moves`（含属性/分类）、`items`（含图片 URL）、`abilities`、`natures`（含 `plus`/`minus`）、`spreads`（六维 EV/SP）与 `teammates`（形态级名称与官方图）。
-- **`GET /api/champions/seasons/:id/rules`**：返回该赛季合规池 `{ seasonId, seasonCode, regulationId, regulationCode, regulationName, pokemonIds, formIds, itemIds }`，用于队伍合规校验。
+成功 `200`：`{ "data": { "position": 12 } }`。
 
-### 3.5 招式、特性、道具、场地效果
+| 状态 | `error` |
+| --- | --- |
+| `400` | `Invalid pokemon ID` |
+| `404` | `Pokemon not found in current list` |
+| `500` | 服务端错误原文 |
 
-- **招式**：`GET /api/moves` 支持 `q`、`type`、`category`（`物理`/`特殊`/`变化`）、`generation`（按初登场世代筛选）、`limit`、`offset`。详情 `GET /api/moves/:id`、反查 `GET /api/moves/:id/pokemon`。
-- **特性**：`GET /api/abilities` 支持 `q`、`generation`（按初登场世代筛选）、`limit`、`offset`。详情 `GET /api/abilities/:id`、形态级反查 `GET /api/abilities/:id/pokemon`（返回 `formId` 及非默认形态的 `formType`/`formName` 与对应形态立绘、属性）。
-- **道具**：`GET /api/items` 支持 `q`、`category`、`limit`、`offset`。详情 `GET /api/items/:id`（兼容数字 ID、`legacy_id`、中文名）。
-- **场地效果**：`GET /api/field-effects?kind=1..5`（1=天气、2=场地、3=异常状态、4=场侧、5=全场）；详情 `GET /api/field-effects/:id` 返回修正明细、世代记录与触发来源。
+### 3.4 `GET /pokemon/:id` 与 `GET /pokemon/:id/summary`
 
-### 3.6 伤害计算：`POST /api/battle/damage`
+`:id` 为数字 ID 或中文名。Query：`seasonId`（可选）。传入后只保留该赛季可用形态。
 
-调用 `battle.CalculateDamage(ctx, input, store)`。请求体为 `battle.DamageCalcInput`（必填 `generation`、`attacker`、`defender`、`move`；`attacker`/`defender` 至少提供 `pokemonId` 或 `name`，推荐同时传 `formId`、`abilityId`、`itemId`）。
-返回完整伤害区间、百分比、16 乱数 `damageRolls`、中文伤害描述及 `breakdown` 修正拆解。
+详情成功 `data` 为 `PokemonEntry` = `PokemonSummaryDetail` + `evolutionChain`。摘要不带进化链。
 
-### 3.7 全局搜索、名称批量解析与图片代理
+**PokemonSummaryDetail**
 
-- **`GET /api/search?q=喷火龙&limit=5`**（`limit` 范围 `1..20`，默认 `5`）：聚合返回 `{ pokemon, moves, abilities, items, fieldEffects }`。
-- **`POST /api/resolve-names`**：请求体按需传入 `pokemon` / `items` / `abilities` / `moves` 数组（支持 ID 或中/英文名 `query`），按输入顺序返回标准化对象（供 Showdown / Pokepaste 导入导出使用）。
-- **`GET / HEAD /api/image-proxy?url=<encoded>`**：仅放行白名单图片域名，本地落盘缓存到 `IMAGE_CACHE_DIR`，用于绕过 52Poké CDN 防盗链。
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | number | 物种 ID |
+| `dexNumber` | number | 图鉴编号 |
+| `nameZh` | string | |
+| `nameJa` | string? | |
+| `nameEn` | string? | |
+| `primaryType` / `secondaryType` | string? | 默认形态当前属性 |
+| `abilities` | string[] | 默认形态特性名 |
+| `hiddenAbility` | string? | |
+| `baseStats` | StatBlock? | |
+| `image` / `shinyImage` | ImageAsset? | |
+| `category` | string? | 分类 |
+| `heightM` | number? | 身高（米） |
+| `weightKg` | number? | 体重（千克） |
+| `forms` | PokemonFormEntry[] | 形态列表 |
+| `source` | SourceMeta? | |
+
+**PokemonFormEntry**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | number | `formId` |
+| `formKey` | string | |
+| `formType` | string | `default` 为默认形态，不做字符串猜测 |
+| `formCategory` | string | |
+| `canonicalNameZh` | string | |
+| `displayNameZh` | string | 展示名 |
+| `nameZh` | string | |
+| `nameEn` | string? | |
+| `isDefault` | boolean | |
+| `sortOrder` | number | |
+| `primaryType` / `secondaryType` | string? | |
+| `abilities` | FormAbilityItem[] | 见下 |
+| `baseStats` | StatBlock? | |
+| `images` | map | 见 §1.2 |
+| `statVariants` | FormStatVariant[]? | 跨世代种族值 |
+| `typeVariants` | FormTypeVariant[]? | 跨世代属性 |
+| `abilityVariants` | FormAbilityVariant[]? | 跨世代特性 |
+| `requiredItem` | RequiredItemInfo? | 形态所需道具 |
+
+**FormAbilityItem**：`nameZh`、`isHidden`、`abilityId?`、`description?`。
+
+**FormStatVariant / FormTypeVariant / FormAbilityVariant**：`generationStart?`、`generationEnd?`（空表示持续到最新），以及对应的 `baseStats` / `primaryType`+`secondaryType` / `abilities`。
+
+**RequiredItemInfo**：`id`（字符串）、`nameZh`、`imageUrl?`。
+
+**EvolutionStep**（仅详情的 `evolutionChain`）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `fromPokemonId` | number? | 进化前物种；链首可空 |
+| `fromNameZh` | string? | |
+| `fromFormId` | number? | |
+| `toPokemonId` | number | |
+| `toNameZh` | string | |
+| `toFormId` | number? | |
+| `toFormName` | string? | 非默认形态展示名 |
+| `stage` | number | |
+| `method` | string? | |
+| `condition` | string? | |
+| `item` | string? | 进化道具名 |
+| `level` | number? | |
+| `toTypes` | string[]? | |
+| `toImage` | ImageAsset? | |
+
+未找到：`404` `{ "error": "Pokemon not found" }`。
+
+### 3.5 `GET /pokemon/:id/evolution`
+
+`:id` 为数字 ID 或中文名。无 query。
+
+```json
+{
+  "data": [/* EvolutionStep */],
+  "pokemonId": 6
+}
+```
+
+无进化链时 `data` 为 `[]`。未找到物种：`404` `Pokemon not found`。
+
+### 3.6 `GET /pokemon/:id/learnset/meta`
+
+`:id` 为数字 ID 或中文名。无 query。
+
+```json
+{
+  "data": {
+    "generations": [1, 9, 99],
+    "forms": [/* LearnsetFormMeta */],
+    "versionsByGen": { "9": [{ "code": "sv", "name": "朱·紫" }] }
+  },
+  "pokemonId": 6
+}
+```
+
+**LearnsetFormMeta**：`formId`、`formType`、`formCategory`、`canonicalNameZh?`、`displayNameZh?`、`nameZh`、`nameEn?`、`isDefault`、`hasOwnMovesByGeneration?`（`{ "<generation>": true }`，表示该形态在该世代有自有招式）。
+
+前端筛选必须使用 `forms[].formId`。`generation = 99` 表示 Champions。
+
+### 3.7 `GET /pokemon/:id/learnset`
+
+**Query**
+
+| 参数 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `generation` | number | `9` | `99` = Champions |
+| `formId` | number | | 指定形态；无自有招式时回退默认形态 |
+| `version` | string | | 游戏版本代码；传空字符串也视为显式传入 |
+| `method` | string | | 学习方式 |
+| `search` | string | | 招式名搜索 |
+| `limit` | number | | 传入后才返回 `offset` / `limit` / `hasMore` |
+| `offset` | number | `0` | `0` 时额外返回 `methodCounts` |
+
+响应**不是**纯 `{ data }`，招式数组放在 `data`，元信息与 `data` 平级：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `data` | LearnsetRecord[] | |
+| `pokemonId` | number | |
+| `generation` | number | |
+| `formId` | number | 请求的形态 |
+| `effectiveFormId` | number | 实际取招式的形态 |
+| `usesDefaultLearnset` | boolean | 是否回退到默认形态招式 |
+| `gameVersionCode` | string? | 仅当请求传了 `version` |
+| `methodCounts` | object? | 仅 `offset=0`，键为学习方式、值为条数 |
+| `offset` / `limit` / `hasMore` | | 仅当传入 `limit` |
+
+**LearnsetRecord**：`moveId?`、`moveNameZh`、`learnMethod`、`level?`、`tmNumber?`、`moveType?`、`moveCategory?`、`movePower?`、`moveAccuracy?`、`movePP?`、`moveDescription?`。
+
+### 3.8 `GET /pokemon/:id/usage`
+
+**Query**
+
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `seasonId` | number | 是 | | 赛季主键，`0` 视为缺失 |
+| `format` | string | | `double` | `single` 或 `double` |
+| `formId` | number | | | 应始终传入，以区分形态 |
+
+`data` 为 **PokemonUsageData**：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `rank` | number | 当前名次 |
+| `previousRank` | number? | 上一快照名次 |
+| `rankChange` | number? | `previousRank - rank`，大于 0 表示上升 |
+| `rankHistory` | `{ date, rank }[]?` | 近期每日名次 |
+| `updatedAt` | string? | |
+| `seasonId` | number | |
+| `seasonCode` | string | |
+| `regulationCode` | string | |
+| `format` | string | |
+| `abilities` | PokemonUsageAbility[] | `id?` `nameZh` `rank` `usage` |
+| `items` | PokemonUsageItem[] | 同上 + `imageUrl?` |
+| `natures` | PokemonUsageNature[] | `natureId` `nameZh` `rank` `usage` `plus?` `minus?`（`atk`/`def`/`spa`/`spd`/`spe`） |
+| `moves` | PokemonUsageMove[] | `id?` `nameZh` `type?` `category?` `rank` `usage` |
+| `spreads` | PokemonUsageSpread[] | `rank` `usage` + 六维 `hp` `atk` `def` `spa` `spd` `spe` |
+| `teammates` | PokemonUsageTeammate[] | `pokemonId?` `formId?` `nameZh` `rank` `iconUrl?` |
+
+`usage` 为 0–100 的百分比数值。
+
+| 状态 | `error` |
+| --- | --- |
+| `400` | `seasonId is required` |
+| `404` | `Pokemon not found` 或 `No usage data found` |
+
+### 3.9 `GET /pokemon/:id/usage/history`
+
+Query：`seasonId`（必填）、`format`（默认 `double`）、`formId`、`days`（默认 `30`）。
+
+`data` 为 **PokemonUsageRankHistoryData**：`currentRank`、`previousRank?`、`rankChange?`、`seasonId`、`seasonCode`、`regulationCode`、`format`、`updatedAt?`、`history: { date, rank }[]`。
+
+错误码与 §3.8 相同。
+
+### 3.10 `GET /champions/seasons`
+
+无 query。`data` 为 **ChampionsSeasonSummary[]**：`id`、`seasonCode`、`regulationCode`、`regulationName?`、`startAt?`、`endAt?`（上海时区 RFC3339）、`periodText?`。无数据时为 `[]`。
+
+### 3.11 `GET /champions/seasons/:id/rules`
+
+`:id` 为正整数赛季主键。
+
+`data` 为 **ChampionsSeasonRules**：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `seasonId` | number | |
+| `seasonCode` | string | |
+| `regulationId` | number? | 未绑定赛制时省略，三个 ID 数组为空 |
+| `regulationCode` | string | |
+| `regulationName` | string? | |
+| `specialFeature` | string? | |
+| `heldItemRule` | string? | |
+| `battleTime` | string? | |
+| `pokemonIds` | number[] | 升序、去重 |
+| `formIds` | number[] | 升序、去重；赛制行 `form_id` 为空时展开该物种全部形态 |
+| `itemIds` | number[] | 升序、去重 |
+
+| 状态 | `error` |
+| --- | --- |
+| `400` | `Invalid season ID` |
+| `404` | `Season not found` |
 
 ---
 
-## 四、客户端调用入口
+## 四、招式、特性、道具、场地
 
-- **Web 端**：统一经 `frontend/web/src/utils/api.ts` 中的 `unifiedApi` 发起请求；默认同源 `/api/*`，独立 API 域名部署时通过 `VITE_API_BASE_URL` 配置。
-- **小程序端**：统一经 `frontend/miniprogram/src/utils/api.js`（`Taro.request`）发起请求，基址通过 `API_BASE_URL` 在 Taro `defineConstants` 编译期注入。
+### 4.1 `GET /moves`
+
+**Query**：`q`、`type`、`category`（`物理` / `特殊` / `变化`）、`generation`（初登场世代）、`limit`、`offset`（默认 `0`）。
+
+`data[]` 为 **MoveSummary**：`id`（字符串）、`number?`（主键 `< 10000` 时等于数字编号，极巨招式等合成 ID 省略）、`nameZh`、`nameJa?`、`nameEn?`、`type?`、`category?`、`power?`、`accuracy?`、`pp?`、`description?`、`introducedGeneration?`。
+
+### 4.2 `GET /moves/:id`
+
+`:id` 为数字 ID 或中文名。`data` 为 **MoveEntry** = MoveSummary + `effectDetail?` + `generations: GenerationRecord[]` + `source?`。
+
+未找到：`404` `Move not found`。
+
+### 4.3 `GET /moves/:id/position`
+
+`:id` 必须是数字。Query 与列表筛选相同（不含分页）：`q`、`type`、`category`、`generation`。
+
+成功：`{ "data": { "position": 0 } }`。`400` `Invalid move ID`；`404` `Move not found in current list`。
+
+### 4.4 `GET /moves/:id/pokemon`
+
+`:id` 非数字时直接 `200` `{ "data": [] }`。Query：`limit`、`offset`（默认 `0`）。传入 `limit` 时响应含 `total`。
+
+**PokemonByMoveEntry**：`id`、`dexNumber`、`nameZh`、`nameJa?`、`nameEn?`、`primaryType?`、`secondaryType?`、`image?`（URL 字符串）、`learnMethods: string[]`。
+
+### 4.5 `GET /abilities`
+
+**Query**：`q`、`generation`、`limit`、`offset`。
+
+**AbilitySummary**：`id`（字符串）、`number?`、`nameZh`、`nameJa?`、`nameEn?`、`description?`、`introducedGeneration?`。
+
+### 4.6 `GET /abilities/:id`
+
+`:id` 为数字 ID 或中文名。**AbilityEntry** = AbilitySummary + `effectDetail?` + `generations` + `source?`。未找到：`404` `Ability not found`。
+
+### 4.7 `GET /abilities/:id/position`
+
+Query：`q`、`generation`。成功 `{ "data": { "position": N } }`。`400` `Invalid ability ID`；`404` `Ability not found in current list`。
+
+### 4.8 `GET /abilities/:id/pokemon`
+
+`:id` 非数字时 `200` `{ "data": [] }`。Query：`limit`、`offset`。传入 `limit` 时含 `total`。
+
+**PokemonByAbilityEntry**：物种字段同招式反查，另有 `isHidden`、`formId?`、`formType?`、`formName?`。非默认形态带回对应形态立绘与属性。
+
+### 4.9 `GET /items`
+
+**Query**：`q`、`category`、`limit`、`offset`。
+
+**ItemSummary**：`id`（字符串）、`nameZh`、`nameJa?`、`nameEn?`、`category?`、`effectSummary?`、`imageUrl?`。
+
+### 4.10 `GET /items/:id`
+
+`:id` 为数字 ID 或中文名。**ItemEntry** = ItemSummary + `effectDetail?` + `introducedGeneration?` + `generations` + `source?`。未找到：`404` `Item not found`。
+
+### 4.11 `GET /items/:id/position`
+
+Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Invalid item ID`；`404` `Item not found in current list`。
+
+### 4.12 `GET /field-effects`
+
+**Query**：`kind`（可选整数）。不传则返回全部。
+
+`kind` 与全局搜索副标题一致：
+
+| `kind` | 含义 |
+| --- | --- |
+| `1` | 天气 |
+| `2` | 场地 |
+| `3` | 空间 |
+| `4` | 障碍 |
+| `5` | 壁障 |
+| `6` | 阵营状态 |
+
+**FieldEffectSummary**：`id`、`kind`、`key`、`nameZh`、`nameEn?`、`nameJa?`、`description?`、`introducedGeneration?`、`maxTurns?`、`maxLayers?`。无分页信封以外的字段，始终 `{ "data": [...] }`。
+
+### 4.13 `GET /field-effects/:id`
+
+`:id` 必须是数字。`data` 为 **FieldEffectDetail** = FieldEffectSummary + `modifiers` + `sources` + `generations` + `source?`。
+
+**FieldEffectModifier**：`id`、`fieldEffectId`、`effectType`、`trigger`、`target`、`modifierType`、`modifierValue`、`affectedStat`、`affectedType`、`affectedMoveFlag`、`affectedMoveCategory`、`conditionKey`、`params`、`generationStart`、`generationEnd`、`priority`、`note`。可空列在 JSON 中为 `null`。枚举整数含义见 [`database.md`](./database.md) 战斗效果表。
+
+**FieldEffectSource**：`id`、`fieldEffectId`、`sourceType`（1=特性 / 2=招式 / 3=道具）、`sourceId`、`sourceName`、`triggerMethod`、`layers`、`turnsOverride`、`conditionKey`、`probability`、`generationStart`、`generationEnd`、`note`。
+
+`400` `Invalid id`；`404` `Field effect not found`。
+
+---
+
+## 五、伤害计算、搜索、名称解析、图片代理
+
+### 5.1 `POST /battle/damage`
+
+`Content-Type: application/json`。ID 字段（`FlexID`）接受 JSON 数字或字符串，如 `25` 或 `"25"`。
+
+**请求体 DamageCalcInput**
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `generation` | number | 是 | 0–9 |
+| `attacker` | PokemonCalcInput | 是 | 须有 `pokemonId` 或 `name` |
+| `defender` | PokemonCalcInput | 是 | 同上 |
+| `move` | MoveCalcInput | 是 | 建议传 `id` 或 `name` |
+| `field` | FieldCalcInput | | 省略则按空场地 |
+
+**PokemonCalcInput**（攻防共用）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `pokemonId` | string \| number | 物种 ID |
+| `formId` | string \| number | 建议始终传入 |
+| `name` | string | 中文名或可解析英文名 |
+| `level` | number | |
+| `nature` | string | 性格 |
+| `abilityId` / `ability` | ID / string | 特性 |
+| `abilityOn` | boolean? | |
+| `itemId` / `item` | ID / string | 道具 |
+| `gender` | string | |
+| `evs` / `ivs` / `boosts` | StatsTable | 六维，字段均可选：`hp` `atk` `def` `spa` `spd` `spe` |
+| `curHP` | number? | |
+| `status` | string | |
+| `toxicCounter` | number | |
+| `teraType` | string | |
+| `isDynamaxed` | boolean | |
+| `alliesFainted` | number? | |
+| `boostedStat` | string | |
+| `overrides.baseStats` | StatsTable | 覆盖种族值 |
+| `overrides.types` | string[] | 覆盖属性 |
+
+**MoveCalcInput**：`id`、`name`、`isCrit`、`hits?`、`timesUsed?`、`timesUsedWithMetronome?`、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`、`overrides.type`、`overrides.category`。
+
+**FieldCalcInput**：`gameType`（`Singles` / `Doubles`）、`weather`、`terrain`、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
+
+**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`。
+
+**成功 `200` 的 `data`：DamageCalcResult**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `min` / `max` | number | 伤害区间 |
+| `average` | number | |
+| `minPercent` / `maxPercent` | number | 相对防守方 HP 的百分比 |
+| `defenderHp` | number | |
+| `description` | string | 英文描述 |
+| `descriptionZh` | string | 中文描述 |
+| `damageRolls` | number[] | 16 档乱数 |
+| `breakdown.typeEffectiveness` | number | |
+| `breakdown.stab` | boolean | |
+| `breakdown.factors` | DamageFactor[] | `name` `effect` `value?` `category` |
+
+非 JSON 对象：`400` `请求体必须是 JSON 对象`。缺必填字段：`400` `缺少必填字段：generation, attacker, defender, move`。攻/防都没有 `pokemonId` 与 `name`：`400` 对应中文提示。计算失败：`400`，`error` 为引擎错误原文。
+
+### 5.2 `GET /search`
+
+| 参数 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `q` | string | | 空白则各类均为 `[]`，不查库 |
+| `limit` | number | `5` | 钳制到 `1..20`，每类各自上限 |
+
+`data`：**GlobalSearchResults**
+
+| 字段 | 类型 |
+| --- | --- |
+| `pokemon` `moves` `abilities` `items` `fieldEffects` | GlobalSearchResultItem[] |
+
+**GlobalSearchResultItem**：`id`、`nameZh`、`nameEn?`、`subtitle?`、`image?`、`types?`。场地效果的 `subtitle` 使用 §4.12 的 `kind` 中文名。
+
+### 5.3 `POST /resolve-names`
+
+按输入顺序返回；解析失败的槽位为 `null`。未传的数组在响应里仍是空数组（四个键都存在）。
+
+**请求**
+
+| 字段 | 元素 | 说明 |
+| --- | --- | --- |
+| `pokemon` | `{ query?, pokemonId?, formId? }` | ID 或中/英文名 |
+| `items` | `{ query?, id? }` | |
+| `abilities` | `{ query?, id? }` | |
+| `moves` | `{ query?, id? }` | |
+
+**响应 `data`**
+
+| 字段 | 元素 | 主要字段 |
+| --- | --- | --- |
+| `pokemon` | ResolvedPokemon \| null | `query?` `pokemonId` `formId` `formType?` `formName?` `nameZh` `nameEn?` `formNameEn?` `primaryType?` `secondaryType?` `imageUrl?` `baseStats?` |
+| `items` | ResolvedItem \| null | `query?` `id` `nameZh` `nameEn?` `imageUrl?` |
+| `abilities` | ResolvedAbility \| null | `query?` `id` `nameZh` `nameEn?` |
+| `moves` | ResolvedMove \| null | `query?` `id` `nameZh` `nameEn?` `type?` `category?` `power?` |
+
+非 JSON：`400` `请求体必须是 JSON 对象`。
+
+### 5.4 `GET` / `HEAD /image-proxy`
+
+**Query**：`url`（必填，原始图片 URL，需 URL 编码）。
+
+约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅 80/443；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`、`raw.githubusercontent.com`。
+
+成功：响应体为图片字节（HEAD 无 body）。响应头：
+
+| 头 | 值 |
+| --- | --- |
+| `Content-Type` | 上游或探测到的图片类型 |
+| `Cache-Control` | `public, max-age=2592000, immutable` |
+| `ETag` | 内容哈希；`If-None-Match` 命中时 `304` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Cross-Origin-Resource-Policy` | `cross-origin` |
+
+校验失败 `400`，`error` 为 `missing url parameter` / `url is too long` / `invalid url` / `unsupported url scheme` / `userinfo is not allowed in url` / `non-standard port is not allowed` / `host "..." is not allowed`。上游失败时 `error` 为拉取错误，状态码由代理返回。
+
+---
+
+## 六、客户端入口
+
+- Web：`frontend/web/src/utils/api.ts` 的 `unifiedApi`。默认同源 `/api`，独立域名用 `VITE_API_BASE_URL` 或运行时 `runtime-config.js`。
+- 小程序：`frontend/miniprogram/src/utils/api.js`，基址由 Taro `API_BASE_URL` 编译期注入。
+
+本地启动：`make dev-api`（默认 `0.0.0.0:3030`，读取 `backend/.env` 的 `DATABASE_URL`）。

@@ -10,8 +10,8 @@ set -euo pipefail
 #   ./deploy/worker-ops.sh trigger [--job <name>] [--params '<json>'] [--wait] [--timeout <sec>] [--env-file <path>]
 #
 # Options:
-#   --job <name>        Registered job name to trigger (default: usage-sync; omit only if single job)
-#   --params <json>     Optional JSON object of per-run job parameters (e.g. '{"season":"M-9","formats":"double","limit":10,"dryRun":true}')
+#   --job <name>        Registered job name to trigger (default: usage-sync; e.g. usage-sync, champions-season-sync)
+#   --params <json>     Optional JSON object of per-run job parameters (e.g. '{"season":"M-9","formats":"double","limit":10,"dryRun":true}' or '{"scopes":"seasons","dryRun":true}')
 #   --wait              Poll GET /status until the triggered run completes and fail if lastRun.success=false
 #   --timeout <sec>     Max seconds to wait when --wait is set (default: 900)
 #   --env-file <path>   Worker env file path (default: deploy/worker/.env)

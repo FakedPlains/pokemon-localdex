@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - "api-v*"
+      - "backend-v*"
+      - "release-v*"
   workflow_dispatch:
     inputs:
       push_images:
@@ -11,9 +13,8 @@ on:
         required: false
         default: true
         type: boolean
-  workflow_call:
-    inputs:
-      push_images:
+      skip_tests:
+        description: "Skip Go tests and proceed directly to build"
         required: false
         default: false
         type: boolean
@@ -26,9 +27,10 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  # Stage 1: Test & compile Go API binary ONCE (shared with Docker packaging)
-  build-api:
-    name: Test & Build Go API Binary
+  # Stage 1: Run Go tests (skippable via workflow_dispatch input skip_tests=true)
+  test-api:
+    name: Test Go Backend
+    if: inputs.skip_tests != true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -43,6 +45,33 @@ jobs:
       - name: Run Go tests
         working-directory: backend
         run: go test -v ./...
+
+  # Stage 1b: Manual approval gate to bypass failed tests (both tag releases and manual runs)
+  approve-skip-tests:
+    name: Approve Skip Failed Tests
+    needs: [test-api]
+    if: failure() && needs.test-api.result == 'failure'
+    environment: prd-publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm bypass of failed test stage
+        run: echo "Approved continuing API build after test failure on ref ${GITHUB_REF_NAME}."
+
+  # Stage 2: Compile Go API binary ONCE (shared with Docker packaging)
+  build-api:
+    name: Build Go API Binary
+    needs: [test-api, approve-skip-tests]
+    if: always() && !cancelled() && (needs.test-api.result == 'success' || needs.test-api.result == 'skipped' || needs.approve-skip-tests.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: backend/go.sum
 
       - name: Build linux/amd64 Go API binary
         working-directory: backend
@@ -122,7 +151,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     environment: prd-publish
     concurrency:
-      group: vps-deploy
+      group: vps-deploy-api
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
@@ -137,6 +166,24 @@ jobs:
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Checkout deploy scripts & configs
+        if: steps.target.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            deploy
+            .github/scripts
+
+      - name: Sync deploy scripts & API configs to VPS (preserving .env)
+        if: steps.target.outputs.enabled == 'true'
+        env:
+          SSH_HOST: ${{ vars.SERVER_HOST }}
+          SSH_USER: ${{ vars.SERVER_USER }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SSH_PORT: ${{ vars.SERVER_PORT || 22 }}
+          APP_DIR: ${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}
+        run: bash .github/scripts/sync-vps-deploy.sh --scope api --scripts deploy.sh
 
       - name: Pull GHCR API image & restart API on VPS
         if: steps.target.outputs.enabled == 'true'

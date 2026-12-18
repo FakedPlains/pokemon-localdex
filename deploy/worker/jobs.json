@@ -1,0 +1,35 @@
+{
+  "jobs": {
+    "champions-season-sync": {
+      "enabled": true,
+      "schedule": "30 3 * * *",
+      "runOnStart": false,
+      "params": {
+        "leadDays": 3,
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "champions-regulation-sync": {
+      "enabled": false,
+      "schedule": "0 3 * * *",
+      "runOnStart": false,
+      "params": {
+        "leadDays": 3,
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "usage-sync": {
+      "enabled": true,
+      "schedule": "0 4 * * *",
+      "runOnStart": false,
+      "params": {
+        "season": "latest",
+        "formats": "single,double",
+        "interval": 2.0,
+        "refreshRaw": true
+      }
+    }
+  }
+}

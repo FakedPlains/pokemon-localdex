@@ -1,7 +1,8 @@
 # 开发规范与工程约束
 
 > 本文档是 Pokemon LocalDex 的详细工程执行规范，配合根目录 [`AGENTS.md`](../../AGENTS.md) 中的硬性红线共同使用。
-> 架构与表/接口参考见 [`../architecture/overview.md`](../architecture/overview.md)、[`../architecture/database.md`](../architecture/database.md)、[`../architecture/api.md`](../architecture/api.md)。
+> 架构与表/接口参考见 [`../architecture/overview.md`](../architecture/overview.md)、[`../architecture/database.md`](../architecture/database.md)、[`../architecture/api.md`](../architecture/api.md)、[`../architecture/worker.md`](../architecture/worker.md)。
+> 新增 API / 定时任务必须同步上述接口约定；新需求先核对 [`../backlog/`](../backlog/)；实现前先查 [`shared.md`](./shared.md)，新写的通用方法同一改动内登记。规则全文见 [`AGENTS.md`](../../AGENTS.md) 第三节第 7、8 条。
 
 ---
 
@@ -60,7 +61,7 @@
 2. 修改 `backend/internal/store/`（表模型与单表查询）及 `backend/internal/service/`（业务 DTO 与组装逻辑）对应领域文件。
 3. 若前端需消费新字段，同步修改 `frontend/shared-types/src/`。
 4. 若字段由爬虫写入，同步修改 `backend/internal/crawler/upsert_*.go`。
-5. 若响应结构变化，同步更新 [`../architecture/api.md`](../architecture/api.md)、Web 调用与小程序调用。
+5. 若响应结构或端点约定变化，同步更新 [`../architecture/api.md`](../architecture/api.md)、Web 调用与小程序调用。新增或修改定时任务约定时，同步更新 [`../architecture/worker.md`](../architecture/worker.md)。
 
 ### 3.4 Store & Service 层查询规范
 - `backend/internal/store/` 优先编写**简单单表 SQL 查询**，配合分批 `IN (...)` 查询与 `positionByID` 定位优化，避免复杂 `JOIN`、`EXISTS (SELECT ...)` 及标量子查询。
@@ -94,6 +95,9 @@
 - 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；响应式 `@media` 集中放进 `responsive.css`。
 
 ### 5.4 必须复用的公共组件与工具
+
+完整登记与新增要求见 [`shared.md`](./shared.md)。实现前先查该表。
+
 - 跨页通用：`WikiLink`、`GenerationTimeline`、`PokemonGrid`、`Modal`、`ViewToggle`、`TypeChip`（支持 `iconOnly`）、`ExternalImage`（自动加 `referrerPolicy="no-referrer"` 与失败占位）。
 - 业务组件：`CustomSelect`、`SearchSelect`、`PokemonConfigCard`、`PokemonEditor`、`PokemonPickerList`、`StatCalculator`。
 - 共享工具：`parseExpandParam()`、`TYPE_BG_COLORS`、`TYPE_BG_COLORS_CARD`、`typeIconSrc()`、`categoryIconSrc()`。
@@ -136,4 +140,6 @@
 - [ ] **Web 前端**：`make build-web && make test-web` 无报错；涉及视觉或交互改动已在浏览器实测核验
 - [ ] **微信小程序**：`cd frontend && npm run build:weapp` 无报错（涉及 Taro/页面结构改动在微信开发者工具核验）
 - [ ] **爬虫解析改动**：先小范围 `--dry-run` 验证输出，再按需小范围写库，确认目标 `DATABASE_URL` 为测试库而非生产库
-- [ ] **安全与文档**：未提交私密 `.env` 或临时产物；若架构/API/Schema/待办状态有变，已同步更新对应文档与 [`../backlog/INDEX.md`](../backlog/INDEX.md)
+- [ ] **安全与文档**：未提交私密 `.env` 或临时产物；API 约定变更已写入 [`../architecture/api.md`](../architecture/api.md)，定时任务约定变更已写入 [`../architecture/worker.md`](../architecture/worker.md)
+- [ ] **待办核对**：已阅读 [`../backlog/`](../backlog/)；与本次一致的条目已完成并更新 `INDEX.md` 与明细，相似条目已询问用户
+- [ ] **公共方法**：已查 [`shared.md`](./shared.md)；新写的跨调用方通用方法已登记，已删除的已从表中移除

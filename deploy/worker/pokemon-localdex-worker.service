@@ -6,18 +6,15 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/pokemon-localdex
-Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable
+Environment=DATABASE_URL=postgres://localdex:change-me@127.0.0.1:5432/localdex?sslmode=disable&TimeZone=Asia/Shanghai
 Environment=WORKER_TZ=Asia/Shanghai
 Environment=WORKER_HTTP_ADDR=127.0.0.1:3031
 Environment=WORKER_RAW_DIR=/opt/pokemon-localdex/data/raw
 Environment=WORKER_TRIGGER_TOKEN=
-Environment=USAGE_SYNC_ENABLED=true
-Environment=USAGE_SYNC_SCHEDULE=0 4 * * *
-Environment=USAGE_SYNC_SEASON=latest
-Environment=USAGE_SYNC_FORMATS=single,double
-Environment=USAGE_SYNC_INTERVAL=4.0
-Environment=USAGE_SYNC_REFRESH_RAW=true
-Environment=USAGE_SYNC_RUN_ON_START=false
+# Declarative multi-job JSON config (version-controlled in deploy/worker/jobs.json)
+Environment=WORKER_JOBS_CONFIG=/opt/pokemon-localdex/deploy/worker/jobs.json
+# Optional single-line JSON overlay:
+# Environment=WORKER_JOBS_JSON=
 ExecStart=/opt/pokemon-localdex/backend/bin/localdex-worker
 Restart=always
 RestartSec=5
