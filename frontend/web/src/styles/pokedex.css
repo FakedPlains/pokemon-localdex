@@ -702,14 +702,10 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 
 /* .dex-drawer-loading — replaced by shared Loading component (see shared.css) */
 
-/* ── Battle Panel: 独立第三栏卡片，突破容器居中到左对齐 ── */
+/* ── Battle Panel: 独立第三栏卡片 ── */
 .dex-page.dex-page-battle-open {
-  /* 突破 .app-shell 的 max-width 居中限制，扩展到全屏宽度 */
-  width: calc(100vw - 24px);
-  max-width: calc(100vw - 24px);
-  margin-left: calc(-1 * (100vw - 24px - min(1200px, calc(100vw - 24px))) / 2);
-  transition: margin-left 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  width: 100%;
+  max-width: none;
 }
 
 .dex-body-with-battle .dex-list-panel-narrow {

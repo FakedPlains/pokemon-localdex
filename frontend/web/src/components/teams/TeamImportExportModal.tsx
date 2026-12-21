@@ -9,6 +9,7 @@ import {
   saveTeam,
   resolveTeamMembers,
 } from "../../utils/teamStorage.js";
+import { notifyBoxChanged } from "../../utils/boxFly.ts";
 import { createDefaultStats } from "../../utils/helpers.js";
 import {
   parseShowdownText,
@@ -382,6 +383,7 @@ export default function TeamImportExportModal({
           localStorage.setItem("localdex_box", JSON.stringify(mergedBox));
           localStorage.setItem("localdex_teams", JSON.stringify(mergedTeams));
         }
+        notifyBoxChanged();
         onDataChanged();
         toast.success(`备份恢复成功（${parsed.box.length} 个配置，${parsed.teams.length} 支队伍）`);
         onClose();

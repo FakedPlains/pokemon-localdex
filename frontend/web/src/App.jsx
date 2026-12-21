@@ -3,6 +3,10 @@ import { TYPE_OPTIONS, CATEGORY_OPTIONS, GENERATION_OPTIONS } from "@pokemon-loc
 import { ToastProvider } from "./components/Toast.jsx";
 import GlobalSearch from "./components/GlobalSearch.tsx";
 import Loading from "./components/Loading.tsx";
+import BoxHost from "./components/box/BoxHost.tsx";
+import HamburgerButton from "./components/layout/HamburgerButton.tsx";
+import SideDrawer from "./components/layout/SideDrawer.tsx";
+import { useIsNarrow } from "./hooks/useIsNarrow.ts";
 
 const PokedexPage = lazy(() => import("./pages/PokedexPage.tsx"));
 const ItemsPage = lazy(() => import("./pages/ItemsPage.jsx"));
@@ -66,6 +70,17 @@ const SEARCH_PLACEHOLDERS = {
   typechart: "克制表页暂无搜索"
 };
 
+const PAGE_LABELS = {
+  pokedex: "图鉴",
+  moves: "招式",
+  abilities: "特性",
+  items: "道具",
+  "field-effects": "场地",
+  teams: "队伍",
+  damage: "对战",
+  typechart: "克制表",
+};
+
 
 /* Pages that show the floating filter panel */
 const FILTERABLE_PAGES = new Set(["pokedex", "moves", "abilities"]);
@@ -120,6 +135,9 @@ export default function App() {
   const [generation, setGeneration] = useState("");
   const [moveCategory, setMoveCategory] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
+  const [navMenuOpen, setNavMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const isNarrow = useIsNarrow();
 
   useEffect(() => {
     const onHashChange = () => {
@@ -140,6 +158,8 @@ export default function App() {
     setGeneration("");
     setMoveCategory("");
     setFilterOpen(false);
+    setNavMenuOpen(false);
+    setMobileSearchOpen(false);
   }, [route]);
 
   const handleSearchQueryChange = useCallback((value) => {
@@ -190,17 +210,40 @@ export default function App() {
     <ToastProvider>
     <div className="app-shell">
       <nav className="top-nav">
+        {isNarrow && (
+          <HamburgerButton
+            onClick={() => setNavMenuOpen(true)}
+            expanded={navMenuOpen}
+            label="打开导航菜单"
+          />
+        )}
         <a className="top-nav-brand" href="#/pokedex">
           <span className="top-nav-logo">🔴</span>
           <span className="top-nav-title">Pokemon LocalDex</span>
         </a>
+        {isNarrow && <span className="top-nav-page-label">{PAGE_LABELS[route] || "图鉴"}</span>}
 
         {/* Global aggregated search */}
-        <GlobalSearch
-          route={route}
-          onQueryChange={handleSearchQueryChange}
-          placeholder={SEARCH_PLACEHOLDERS[route] || "搜索宝可梦、招式、特性、道具、场地…"}
-        />
+        {!isNarrow && (
+          <GlobalSearch
+            route={route}
+            onQueryChange={handleSearchQueryChange}
+            placeholder={SEARCH_PLACEHOLDERS[route] || "搜索宝可梦、招式、特性、道具、场地…"}
+          />
+        )}
+
+        {isNarrow && (
+          <button
+            type="button"
+            className={`nav-search-btn${mobileSearchOpen ? " nav-filter-btn-active" : ""}`}
+            onClick={() => setMobileSearchOpen((v) => !v)}
+            title="搜索"
+          >
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="8.5" cy="8.5" r="5.5" /><line x1="13" y1="13" x2="17" y2="17" />
+            </svg>
+          </button>
+        )}
 
         {/* Filter toggle button */}
         {isFilterable && (
@@ -271,6 +314,60 @@ export default function App() {
           </svg>
         </a>
       </nav>
+
+      {isNarrow && (
+        <div className={`top-nav-search-row${mobileSearchOpen ? " is-open" : ""}`}>
+          <GlobalSearch
+            route={route}
+            onQueryChange={handleSearchQueryChange}
+            placeholder={SEARCH_PLACEHOLDERS[route] || "搜索宝可梦、招式、特性、道具、场地…"}
+          />
+        </div>
+      )}
+
+      <SideDrawer
+        open={isNarrow && navMenuOpen}
+        onClose={() => setNavMenuOpen(false)}
+        side="left"
+        title="导航"
+        width="min(320px, 86vw)"
+      >
+        <div className="mobile-nav-section">
+          <div className="mobile-nav-section-title">资料库</div>
+          {DATABASE_ITEMS.map((item) => (
+            <a
+              key={item.key}
+              href={item.hash}
+              className={`mobile-nav-link${route === item.key ? " mobile-nav-link-active" : ""}`}
+              onClick={() => setNavMenuOpen(false)}
+            >
+              <span>{item.icon}</span>
+              {item.label}
+            </a>
+          ))}
+        </div>
+        <div className="mobile-nav-section">
+          <div className="mobile-nav-section-title">工具</div>
+          {NAV_ITEMS.filter((item) => !item.children).map((item) => (
+            <a
+              key={item.key}
+              href={item.hash}
+              className={`mobile-nav-link${route === item.key ? " mobile-nav-link-active" : ""}`}
+              onClick={() => setNavMenuOpen(false)}
+            >
+              {item.label}
+            </a>
+          ))}
+        </div>
+        <a
+          className="mobile-nav-link"
+          href="https://github.com/FakedPlains/pokemon-localdex"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub
+        </a>
+      </SideDrawer>
 
       {/* Floating filter panel */}
       {isFilterable && filterOpen && (
@@ -389,6 +486,7 @@ export default function App() {
           {pageElement}
         </Suspense>
       </main>
+      <BoxHost />
     </div>
     </ToastProvider>
   );

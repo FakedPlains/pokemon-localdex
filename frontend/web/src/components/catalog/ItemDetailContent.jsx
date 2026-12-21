@@ -1,0 +1,56 @@
+import { formatIntroducedGeneration } from "../../utils/helpers.js";
+import { proxyImageUrl } from "../../utils/imageProxy.js";
+import Loading from "../Loading.tsx";
+import GenerationTimeline from "../GenerationTimeline.jsx";
+import WikiLink from "../WikiLink.jsx";
+
+export default function ItemDetailContent({ detail }) {
+  if (!detail) return <Loading variant="inline" text="加载中…" />;
+  return (
+    <>
+      {detail.imageUrl && (
+        <div className="it-detail-image">
+          <img src={proxyImageUrl(detail.imageUrl)} alt={detail.nameZh} />
+        </div>
+      )}
+
+      <div className="it-detail-names">
+        {detail.nameJa && <span className="shared-name-tag shared-name-ja">{detail.nameJa}</span>}
+        {detail.nameEn && <span className="shared-name-tag shared-name-en">{detail.nameEn}</span>}
+        {detail.introducedGeneration && (
+          <span className="shared-name-tag shared-name-gen">{formatIntroducedGeneration(detail.introducedGeneration)}</span>
+        )}
+        {detail.category && (
+          <span className="shared-name-tag it-name-cat">{detail.category}</span>
+        )}
+        <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} />
+      </div>
+
+      <div className="shared-detail-effect">
+        <div className="shared-detail-effect-title">效果说明</div>
+        <div className="shared-detail-effect-text">
+          {detail.effectSummary || "暂无说明"}
+        </div>
+      </div>
+
+      {detail.effectDetail && (
+        <div className="shared-detail-effect">
+          <div className="shared-detail-effect-title">效果详情</div>
+          <div className="shared-detail-effect-text">
+            {detail.effectDetail}
+          </div>
+        </div>
+      )}
+
+      <GenerationTimeline generations={detail.generations} />
+
+      {detail.source?.url && (
+        <div className="shared-source">
+          <a href={detail.source.url} target="_blank" rel="noopener noreferrer">
+            来源：{detail.source.title || "52Poké Wiki"}
+          </a>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { unifiedApi } from "../../utils/api.js";
 import ExternalImage from "../ExternalImage.tsx";
 import TypeChip from "../TypeChip.tsx";
@@ -11,6 +11,7 @@ import type {
 import { STAT_KEYS, STAT_LABELS_SHORT } from "@pokemon-localdex/store-types/constants";
 import { buildMemberPatchFromUsage, saveDamageTransfer } from "../../utils/usagePreset.ts";
 import { saveBoxConfig } from "../../utils/teamStorage.js";
+import { flyPokemonToBox } from "../../utils/boxFly.ts";
 import { useToast } from "../Toast.jsx";
 
 // ─── Types ───
@@ -267,10 +268,13 @@ export default function BattleTab({
     };
   }, [usageData, pokemonMeta, pokemonId, formId]);
 
+  const saveBoxBtnRef = useRef<HTMLButtonElement | null>(null);
+
   const handleSaveMainstreamToBox = useCallback(() => {
     const member = buildMainstreamMember();
     if (!member) return;
     saveBoxConfig(member);
+    flyPokemonToBox({ imageUrl: member.imageUrl, fromEl: saveBoxBtnRef.current });
     toast.success(`已将「${member.configName}」保存到宝可梦盒子`);
   }, [buildMainstreamMember, toast]);
 
@@ -375,6 +379,7 @@ export default function BattleTab({
         </span>
         <div className="btd-quick-actions">
           <button
+            ref={saveBoxBtnRef}
             type="button"
             className="btd-action-btn"
             onClick={handleSaveMainstreamToBox}

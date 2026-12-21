@@ -38,6 +38,8 @@
  * }
  */
 
+import { notifyBoxChanged } from "./boxFly.ts";
+
 const BOX_KEY = "localdex_box";
 const TEAMS_KEY = "localdex_teams";
 
@@ -57,6 +59,7 @@ function readJSON(key) {
 
 function writeJSON(key, data) {
   localStorage.setItem(key, JSON.stringify(data));
+  if (key === BOX_KEY) notifyBoxChanged();
 }
 
 // ══════════════════════════════════════════════

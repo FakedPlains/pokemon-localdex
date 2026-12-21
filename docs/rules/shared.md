@@ -199,6 +199,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `unifiedApi` | `utils/api.ts` | 拼 `/api`、解析 `{ data }`、非 2xx 抛错。`api` 是同函数的旧名字 |
 | `useApi` | `hooks/useApi.ts` | 路径变化时请求一次，返回 `data` / `loading` / `error` |
 | `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动；`initialOffset == null` 时先不请求 |
+| `useIsNarrow` | `hooks/useIsNarrow.ts` | 视口宽度 ≤ 900px 时为 true |
+| `useBoxStore` | `hooks/useBoxStore.ts` | 读取本地盒子并监听 `localdex-box-changed` / 迁移完成 |
 | `getApiBaseUrl` | `utils/runtimeConfig.ts` | 运行时 `runtime-config.js`，否则构建期 `VITE_API_BASE_URL`，默认同源 |
 | `proxyImageUrl` | `utils/imageProxy.ts` | 外链图片改写到 `/image-proxy` |
 
@@ -224,7 +226,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `parseShowdownText` | `utils/showdownFormat.ts` | Showdown / Pokepaste 文本 → 配置数组 |
 | `formatPokemonToShowdown` / `formatTeamToShowdown` | `utils/showdownFormat.ts` | 单只或整队导出 |
 | `createLocalBackupPayload` / `parseLocalBackupPayload` | `utils/showdownFormat.ts` | 盒子与队伍的 JSON 备份 |
-| `getBox` / `saveBoxConfig` / `getTeams` / `saveTeam` / `resolveTeamMembers` | `utils/teamStorage.js` | 浏览器 `localStorage` 中的盒子与队伍 |
+| `getBox` / `saveBoxConfig` / `getTeams` / `saveTeam` / `resolveTeamMembers` | `utils/teamStorage.js` | 浏览器 `localStorage` 中的盒子与队伍；盒子写入后派发 `localdex-box-changed` |
+| `notifyBoxChanged` / `flyPokemonToBox` | `utils/boxFly.ts` | 通知盒子变更；从点击位置飞入右下角盒子按钮 |
 | `runMigrationIfNeeded` | `utils/migrateStorage.js` | 启动时把旧 `formKey` 迁到 `formId` |
 | `analyzeTeamDefense` / `analyzeTeamOffense` / `analyzeTeamSpeed` | `utils/teamAnalysis.ts` | 队伍联防、打击面、速度轴 |
 | `validateTeamCompliance` | `utils/teamAnalysis.ts` | 用赛季规则里的 ID 列表做合规检查 |
@@ -261,6 +264,11 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `PokemonEditor` | `components/PokemonEditor.jsx` | 性格、努力值、招式等编辑 |
 | `PokemonPickerList` | `components/PokemonPickerList.jsx` | 选宝可梦列表 |
 | `StatCalculator` | `components/StatCalculator.jsx` | 能力值计算器 |
+| `BoxHost` / `BoxFab` / `BoxDrawer` | `components/box/` | 全局盒子悬浮按钮与只读右侧抽屉 |
+| `SideDrawer` | `components/layout/SideDrawer.tsx` | 左右侧滑抽屉，Esc / 遮罩关闭 |
+| `MobileDetailShell` | `components/layout/MobileDetailShell.tsx` | 窄屏整页详情壳，左上三条杠打开列表 |
+| `HamburgerButton` | `components/layout/HamburgerButton.tsx` | 三条杠按钮 |
+| `MoveDetailContent` / `AbilityDetailContent` / `ItemDetailContent` / `FieldEffectDetailContent` | `components/catalog/` | 资料库详情正文，桌面展开与窄屏整页共用 |
 
 ---
 

@@ -4,7 +4,7 @@
 
 @media (max-width: 900px) {
   .pokedex-layout, .teams-layout, .damage-layout, .meta-grid, .team-header-grid, .member-grid, .move-grid, .stats-editor, .damage-grid, .result-grid, .damage-side-grid, .media-layout, .variant-toolbar { grid-template-columns: 1fr; }
-  .app-shell { width: min(100vw - 16px, 1200px); padding-top: 8px; }
+  .app-shell { padding-top: 8px; }
   .detail-panel, .team-builder { padding: 18px; }
   .top-nav {
     gap: 6px;
@@ -1134,12 +1134,15 @@ white-space: nowrap;
 
   .box-tools {
     width: 100%;
+    flex: none;
     justify-content: stretch;
   }
 
   .box-search-wrap {
-    flex: 1 1 100%;
+    flex: none;
+    width: 100%;
     max-width: none;
+    min-width: 0;
   }
 
   .box-sort-select {

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { STAT_KEYS, TYPE_OPTIONS, TYPE_CHART_BY_ID, TYPE_IDS, typeNameToId } from "@pokemon-localdex/store-types/constants";
 import { getPokemonPreviewImage } from "../../utils/helpers.js";
 import { saveBoxConfig, saveTeam } from "../../utils/teamStorage.js";
+import { flyPokemonToBox } from "../../utils/boxFly.ts";
 import { useToast } from "../Toast.jsx";
 import InlineStatCalculator from "./InlineStatCalculator";
 import TeamPickerModal from "./TeamPickerModal.jsx";
@@ -198,6 +199,7 @@ export default function StatsTab({ detail, display, onDetailGenerationChange, ap
   const [addFeedback, setAddFeedback] = useState<"box" | "team" | "">("");
   const [statMode, setStatMode] = useState<"classic" | "champions">("classic");
   const [controlsNode, setControlsNode] = useState<HTMLDivElement | null>(null);
+  const addBoxBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // 对战 Tab 联动时自动切换到 Champions 模式
   useEffect(() => {
@@ -235,6 +237,7 @@ export default function StatsTab({ detail, display, onDetailGenerationChange, ap
   const handleAddToBox = useCallback(() => {
     const config = buildConfig();
     saveBoxConfig(config);
+    flyPokemonToBox({ imageUrl: config.imageUrl, fromEl: addBoxBtnRef.current });
     setAddFeedback("box");
     setTimeout(() => setAddFeedback(""), 2000);
   }, [buildConfig]);
@@ -367,7 +370,7 @@ export default function StatsTab({ detail, display, onDetailGenerationChange, ap
 
       {/* 添加到盒子/队伍按钮 */}
       <div className="sc-actions">
-        <button className="sc-action-btn sc-action-box" onClick={handleAddToBox}>
+        <button ref={addBoxBtnRef} className="sc-action-btn sc-action-box" onClick={handleAddToBox}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <rect x="2" y="4" width="12" height="10" rx="1.5" />
             <path d="M2 7h12" />

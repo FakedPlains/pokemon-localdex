@@ -61,7 +61,11 @@ export default function TeamsPage() {
       setTeams(getTeams());
     };
     window.addEventListener("localdex-migration-done", handleMigrationDone);
-    return () => window.removeEventListener("localdex-migration-done", handleMigrationDone);
+    window.addEventListener("localdex-box-changed", handleMigrationDone);
+    return () => {
+      window.removeEventListener("localdex-migration-done", handleMigrationDone);
+      window.removeEventListener("localdex-box-changed", handleMigrationDone);
+    };
   }, []);
 
   // 新建/编辑时自动滚动到编辑区域（仅在首次打开编辑器时触发，避免输入时反复滚动）
