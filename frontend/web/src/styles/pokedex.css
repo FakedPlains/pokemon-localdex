@@ -332,8 +332,10 @@
 }
 
 .dex-list-panel-narrow {
-  flex: 0 0 295px;
-  max-width: 295px;
+  flex: 0 0 280px;
+  max-width: 280px;
+  min-width: 0;
+  overflow-x: hidden;
   /* no overflow-y: auto — scrolls with the page */
 }
 
@@ -348,7 +350,7 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 
 /* When detail is open, switch to compact single-column list */
 .dex-list-compact {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 8px;
 }
@@ -400,13 +402,16 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 .dex-item-compact {
   flex-direction: row;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 9px 10px;
   border-radius: var(--radius-sm);
   border-color: var(--border-l3);
   background: var(--glass-l3);
   text-align: left;
   box-shadow: var(--shadow-sm);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .dex-item-compact:hover {
@@ -427,41 +432,6 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 .dex-item-active:hover {
   transform: none;
   background: rgba(232, 69, 60, 0.06);
-}
-
-/* ── Icon-only mode (三栏 battle 模式下仅显示图片) ── */
-.dex-list-icon-only {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
-  gap: 6px;
-  padding: 8px;
-}
-
-.dex-item-icon-only {
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 6px;
-  border-radius: 10px;
-  gap: 0;
-  aspect-ratio: 1;
-}
-
-.dex-item-icon-only .dex-item-img {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: rgba(var(--type-rgb), 0.08);
-}
-
-.dex-item-icon-only:hover {
-  transform: none;
-  box-shadow: var(--shadow-hover);
-}
-
-.dex-item-icon-only.dex-item-active {
-  background: rgba(232, 69, 60, 0.08);
-  border-color: rgba(232, 69, 60, 0.3);
 }
 
 /* ── Numbers Container ── */
@@ -621,6 +591,10 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 
 .dex-item-compact .dex-item-name {
   text-align: left;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dex-item-form {
@@ -663,11 +637,11 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   gap: 3px;
 }
 
-/* ── Right: Detail Panel (sticky) ── */
+/* ── Right: Detail Bento Workbench (single sticky scroll container) ── */
 .dex-detail-panel {
   position: sticky;
   top: 72px; /* below the sticky nav */
-  padding: 24px;
+  padding: 20px 22px 84px;
   overflow-y: auto;
   max-height: calc(100vh - 84px);
   transform-origin: top center;
@@ -677,68 +651,31 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 
 .dex-detail-close {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 14px;
+  right: 14px;
   width: 32px;
   height: 32px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
   color: var(--muted);
   cursor: pointer;
-  transition: background 150ms, color 150ms;
-  z-index: 2;
+  transition: background 150ms, color 150ms, border-color 150ms;
+  z-index: 4;
 }
 
 .dex-detail-close:hover {
   background: rgba(232, 69, 60, 0.1);
+  border-color: rgba(232, 69, 60, 0.25);
   color: var(--accent-strong);
   transform: none;
   box-shadow: none;
 }
 
 /* .dex-drawer-loading — replaced by shared Loading component (see shared.css) */
-
-/* ── Battle Panel: 独立第三栏卡片 ── */
-.dex-page.dex-page-battle-open {
-  width: 100%;
-  max-width: none;
-}
-
-.dex-body-with-battle .dex-list-panel-narrow {
-  flex: 0 0 160px;
-  max-width: 160px;
-}
-
-.dex-battle-panel {
-  position: sticky;
-  top: 72px;
-  padding: 24px;
-  overflow-y: auto;
-  max-height: calc(100vh - 84px);
-  transform-origin: top right;
-  flex: 1 1 0%;
-  min-width: 0;
-}
-
-.dex-battle-panel-header {
-  margin-bottom: 16px;
-}
-
-.dex-battle-panel-title {
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--ink, #2D2D2D);
-  margin: 0;
-}
-
-/* Tab bar 中的对战数据按钮样式 */
-.drawer-tab-battle {
-  margin-left: auto;
-}
 
 /* ── Drawer Hero ── */
 .drawer-hero {

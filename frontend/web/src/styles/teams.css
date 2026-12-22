@@ -46,7 +46,7 @@
   .dex-list-panel-narrow { max-width: none; width: 100%; }
   .dex-detail-panel { position: relative; top: auto; max-height: none; order: -1; width: 100%; padding: 18px; }
   .dex-list { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
-  .dex-list-compact { grid-template-columns: 1fr !important; gap: 4px !important; }
+  .dex-list-compact { grid-template-columns: minmax(0, 1fr) !important; gap: 4px !important; }
   .dex-item { padding: 10px 8px; }
   .dex-item-img { width: 64px; height: 64px; }
   .dex-item-compact .dex-item-img { width: 42px; height: 42px; }

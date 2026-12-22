@@ -120,7 +120,7 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
   const { data: championsSeasonsData } = useApi<ChampionsSeasonSummary[]>("/champions/seasons");
   const championsSeasons = championsSeasonsData || [];
 
-  // 消费来自图鉴 BattleTab 的一键跳转预设
+  // 消费来自图鉴详情页的一键跳转预设
   useEffect(() => {
     const transfer = consumeDamageTransfer();
     if (!transfer) return;

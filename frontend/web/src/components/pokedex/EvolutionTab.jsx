@@ -10,84 +10,169 @@ function formatCondition(evo) {
   const parts = [];
   if (evo.level) parts.push(`Lv.${evo.level}`);
   if (evo.item) parts.push(evo.item);
-  if (evo.condition) parts.push(evo.condition);
+  if (evo.condition && !parts.some((p) => evo.condition.includes(p))) {
+    parts.push(evo.condition);
+  }
   if (parts.length === 0 && evo.method) parts.push(evo.method);
   return parts.join(" ");
 }
 
-/**
- * 判断进化链是否包含形态分支（地区形态、mega、gigantamax 等）。
- * 有形态分支时需要按树形展示，否则按 stage 分组展示。
- */
-function hasFormBranches(chain) {
-  return chain.some((e) => e.stage > 0 && (e.fromFormId || e.toFormId));
+function isFormChangeStep(step) {
+  return (
+    step.method === "mega" ||
+    step.method === "gigantamax" ||
+    (step.fromPokemonId != null && Number(step.fromPokemonId) === Number(step.toPokemonId))
+  );
 }
 
 /**
- * 将进化链构建为树结构。
- *
- * 返回一棵或多棵树的根节点数组，每个节点：
- *   { evo, children: [{ evo, children }] }
- *
- * 共享前缀只出现一次，分叉点的多个后继作为 children 并列。
+ * 基于有向边 `(fromPokemonId, fromFormId) -> (toPokemonId, toFormId)` 构建进化树：
+ * - 修复 mega / gigantamax 步骤在库中 `stage = 0` 被误当成根节点的错乱问题；
+ * - 为缺失 `stage = 0` 根记录的链自动补出初始形态根节点（如圆陆鲨、敲音猴、妙蛙种子）。
  */
-function buildTree(chain) {
-  const bases = chain.filter((e) => e.stage === 0);
-  const nonBases = chain.filter((e) => e.stage > 0);
-  const used = new Set();
+function buildTree(chain, detail) {
+  // 收集作为“跨物种目标”出现过的默认形态节点（toFormId 为空）
+  const hasDefaultNode = new Set();
+  for (const step of chain) {
+    if (!step.toFormId) hasDefaultNode.add(Number(step.toPokemonId));
+    if (step.fromPokemonId != null && !step.fromFormId) hasDefaultNode.add(Number(step.fromPokemonId));
+  }
 
-  function findChildren(pid, fid) {
-    const result = [];
-    nonBases.forEach((step, idx) => {
-      if (used.has(idx)) return;
-      if (Number(step.fromPokemonId) !== Number(pid)) return;
-      if ((step.fromFormId || null) !== (fid || null)) return;
-      result.push(idx);
+  const nodeKey = (pid, fid) => `${Number(pid)}:${fid ? Number(fid) : "default"}`;
+
+  // 归一化每条边的起止节点键
+  const normalized = chain.map((step, idx) => {
+    const isSelfForm = isFormChangeStep(step);
+    let fromKey = null;
+    if (step.fromPokemonId != null) {
+      // 超级进化/超极巨化携带的是默认形态 formId（如 570），需挂接到主链的 `${pid}:default` 节点下
+      if (isSelfForm && hasDefaultNode.has(Number(step.fromPokemonId))) {
+        fromKey = nodeKey(step.fromPokemonId, null);
+      } else {
+        fromKey = nodeKey(step.fromPokemonId, step.fromFormId);
+      }
+    }
+    const toKey = nodeKey(step.toPokemonId, step.toFormId);
+    return { step, idx, fromKey, toKey };
+  });
+
+  const incoming = new Set(normalized.filter((n) => n.fromKey).map((n) => n.toKey));
+  const childrenByKey = new Map();
+  for (const item of normalized) {
+    if (!item.fromKey) continue;
+    if (!childrenByKey.has(item.fromKey)) childrenByKey.set(item.fromKey, []);
+    childrenByKey.get(item.fromKey).push(item);
+  }
+
+  // 构建根节点列表：优先取 `fromPokemonId == null` 的显式根，再补出没有入边的 `fromKey`
+  const rootMap = new Map();
+  for (const item of normalized) {
+    if (!item.fromKey && !rootMap.has(item.toKey)) {
+      rootMap.set(item.toKey, item.step);
+    }
+  }
+  for (const item of normalized) {
+    if (!item.fromKey) continue;
+    if (incoming.has(item.fromKey) || rootMap.has(item.fromKey)) continue;
+
+    const pid = Number(item.step.fromPokemonId);
+    const fid = isFormChangeStep(item.step) && hasDefaultNode.has(pid)
+      ? null
+      : (item.step.fromFormId || null);
+
+    // 若根节点正是当前查看的宝可梦，复用 detail 中的图片与属性
+    let toImage = null;
+    let toTypes = [];
+    let toFormName = null;
+    if (detail && Number(detail.id) === pid) {
+      const form = fid
+        ? (detail.forms || []).find((f) => Number(f.id) === Number(fid))
+        : (detail.forms || []).find((f) => f.isDefault) || detail.forms?.[0];
+      toImage = form?.images?.official || detail.images?.official || detail.image || null;
+      toTypes = [form?.primaryType || detail.primaryType, form?.secondaryType || detail.secondaryType].filter(Boolean);
+      if (form && !form.isDefault) toFormName = form.nameZh;
+    }
+
+    rootMap.set(item.fromKey, {
+      toPokemonId: pid,
+      toNameZh: item.step.fromNameZh || `#${pid}`,
+      toFormId: fid,
+      toFormName,
+      toImage,
+      toTypes,
+      stage: 0,
     });
-    return result;
   }
 
-  function expand(evo) {
-    const childIdxs = findChildren(evo.toPokemonId, evo.toFormId);
-    for (const idx of childIdxs) used.add(idx);
-    return {
-      evo,
-      children: childIdxs.map((idx) => expand(nonBases[idx])),
-    };
+  const visitedEdges = new Set();
+  function expand(key, evo, ancestors) {
+    const rawChildren = childrenByKey.get(key) || [];
+    const children = [];
+    for (const child of rawChildren) {
+      if (visitedEdges.has(child.idx) || ancestors.has(child.toKey)) continue;
+      visitedEdges.add(child.idx);
+      const nextAnc = new Set(ancestors);
+      nextAnc.add(child.toKey);
+      children.push(expand(child.toKey, child.step, nextAnc));
+    }
+    return { evo, children };
   }
 
-  const roots = bases.map((b) => expand(b));
+  const roots = [];
+  for (const [key, evo] of rootMap.entries()) {
+    roots.push(expand(key, evo, new Set([key])));
+  }
 
-  // 兜底：未被覆盖的步骤
-  const uncovered = nonBases.filter((_, i) => !used.has(i));
+  // 兜底：若存在孤立边未被任何根节点触达
+  const uncovered = normalized.filter((item) => !visitedEdges.has(item.idx) && item.fromKey);
   if (uncovered.length > 0) {
-    roots.push({ evo: null, children: uncovered.map((e) => ({ evo: e, children: [] })) });
+    roots.push({
+      evo: null,
+      children: uncovered.map((item) => ({ evo: item.step, children: [] })),
+    });
   }
 
   return roots;
 }
 
 /** 渲染单个宝可梦成员卡片 */
-function EvoMember({ evo, detail, currentFormId }) {
+function EvoMember({ evo, detail, currentFormId, onSelectForm }) {
+  const defaultFormId = (detail.forms || []).find((f) => f.isDefault)?.id ?? detail.forms?.[0]?.id ?? null;
+  const targetFormId = evo.toFormId ? Number(evo.toFormId) : defaultFormId;
+  const isSamePokemon = Number(evo.toPokemonId) === Number(detail.id);
   const isCurrent =
-    Number(evo.toPokemonId) === Number(detail.id) &&
+    isSamePokemon &&
     (evo.toFormId
       ? Number(evo.toFormId) === Number(currentFormId)
-      : !currentFormId || currentFormId === (detail.forms || []).find((f) => f.isDefault)?.id
+      : !currentFormId || Number(currentFormId) === Number(defaultFormId)
     );
+
+  const href = !isCurrent && evo.toPokemonId
+    ? `#/pokemon?id=${evo.toPokemonId}${evo.toFormId ? `&formId=${evo.toFormId}` : ""}`
+    : undefined;
 
   return (
     <a
       className={`evo-member${isCurrent ? " evo-member-current" : ""}`}
-      href={!isCurrent && evo.toPokemonId ? `#/pokemon?id=${evo.toPokemonId}` : undefined}
+      href={href}
+      onClick={(e) => {
+        if (!isCurrent && isSamePokemon && onSelectForm && targetFormId != null) {
+          e.preventDefault();
+          onSelectForm(targetFormId);
+        }
+      }}
     >
-      {evo.toImage?.url && (
+      {evo.toImage?.url ? (
         <img
           className="evo-member-img"
           src={proxyImageUrl(evo.toImage.url)}
           alt={evo.toImage.alt || evo.toNameZh}
           loading="lazy"
         />
+      ) : (
+        <span className="evo-member-placeholder" aria-hidden="true">
+          #{String(evo.toPokemonId || "?").padStart(4, "0")}
+        </span>
       )}
       <span className="evo-member-name">
         {evo.toFormName || evo.toNameZh}
@@ -104,53 +189,10 @@ function EvoMember({ evo, detail, currentFormId }) {
 }
 
 /**
- * 按 stage 分组展示（用于无形态分支的普通进化链）。
- * 同一 stage 的多个成员纵向排列，箭头与成员一一对齐。
- */
-function StageGroupView({ chain, detail, currentFormId }) {
-  const stages = new Map();
-  for (const evo of chain) {
-    const stage = evo.stage ?? 0;
-    if (!stages.has(stage)) stages.set(stage, []);
-    stages.get(stage).push(evo);
-  }
-
-  return (
-    <div className="evo-chain">
-      {[...stages.entries()]
-        .sort(([a], [b]) => a - b)
-        .map(([stage, evos], stageIdx) => (
-          <div key={stage} className="evo-stage-group">
-            {stageIdx > 0 && (
-              <div className="evo-arrow-col">
-                {evos.map((evo, i) => {
-                  const cond = formatCondition(evo);
-                  return (
-                    <div key={`arrow-${evo.toPokemonId}-${i}`} className="evo-arrow-cell">
-                      {cond && <span className="evo-arrow-cond">{cond}</span>}
-                      <span className="evo-arrow-icon">→</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <div className="evo-stage-members">
-              {evos.map((evo, i) => (
-                <EvoMember key={`${evo.toPokemonId}-${i}`} evo={evo} detail={detail} currentFormId={currentFormId} />
-              ))}
-            </div>
-          </div>
-        ))}
-    </div>
-  );
-}
-
-/**
  * 递归渲染树节点的子分支。
  * 共享前缀水平排列，分叉点后的多个子分支纵向堆叠。
  */
-function TreeNode({ node, detail, isRoot, currentFormId }) {
-  // 沿着单链（只有一个 child）收集线性路径，直到遇到分叉或叶子
+function TreeNode({ node, detail, isRoot, currentFormId, onSelectForm }) {
   const linear = [];
   let cur = node;
   while (cur.children.length === 1) {
@@ -158,12 +200,10 @@ function TreeNode({ node, detail, isRoot, currentFormId }) {
     cur = cur.children[0];
   }
 
-  // cur 现在是叶子（children.length === 0）或分叉点（children.length > 1）
   const forkChildren = cur.children;
 
   return (
     <div className="evo-tree-node">
-      {/* 当前节点 + 线性后继 水平排列 */}
       <div className="evo-tree-linear">
         {node.evo && (
           <div className="evo-branch-step">
@@ -175,7 +215,12 @@ function TreeNode({ node, detail, isRoot, currentFormId }) {
                 <span className="evo-arrow-icon">→</span>
               </div>
             )}
-            <EvoMember evo={node.evo} detail={detail} currentFormId={currentFormId} />
+            <EvoMember
+              evo={node.evo}
+              detail={detail}
+              currentFormId={currentFormId}
+              onSelectForm={onSelectForm}
+            />
           </div>
         )}
         {linear.map((child, i) => {
@@ -186,12 +231,16 @@ function TreeNode({ node, detail, isRoot, currentFormId }) {
                 {cond && <span className="evo-arrow-cond">{cond}</span>}
                 <span className="evo-arrow-icon">→</span>
               </div>
-              <EvoMember evo={child.evo} detail={detail} currentFormId={currentFormId} />
+              <EvoMember
+                evo={child.evo}
+                detail={detail}
+                currentFormId={currentFormId}
+                onSelectForm={onSelectForm}
+              />
             </div>
           );
         })}
 
-        {/* 分叉子分支纵向堆叠 */}
         {forkChildren.length > 1 && (
           <div className="evo-tree-fork">
             {forkChildren.map((child, i) => (
@@ -201,6 +250,7 @@ function TreeNode({ node, detail, isRoot, currentFormId }) {
                 detail={detail}
                 isRoot={false}
                 currentFormId={currentFormId}
+                onSelectForm={onSelectForm}
               />
             ))}
           </div>
@@ -210,30 +260,8 @@ function TreeNode({ node, detail, isRoot, currentFormId }) {
   );
 }
 
-/**
- * 树形分支展示（用于有形态分支的进化链）。
- * 共享前缀只渲染一次，分叉点后的分支纵向排列。
- */
-function BranchView({ chain, detail, currentFormId }) {
-  const roots = buildTree(chain);
-
-  return (
-    <div className="evo-branches">
-      {roots.map((root, i) => (
-        <TreeNode
-          key={i}
-          node={root}
-          detail={detail}
-          isRoot={true}
-          currentFormId={currentFormId}
-        />
-      ))}
-    </div>
-  );
-}
-
-/* ─── Evolution Tab (懒加载) ─── */
-export default function EvolutionTab({ detail, evolutionChain, loading, currentFormId }) {
+/* ─── Evolution Tab ─── */
+export default function EvolutionTab({ detail, evolutionChain, loading, currentFormId, onSelectForm }) {
   if (loading) {
     return (
       <div className="tab-evolution">
@@ -250,15 +278,22 @@ export default function EvolutionTab({ detail, evolutionChain, loading, currentF
     );
   }
 
-  const useBranches = hasFormBranches(evolutionChain);
+  const roots = buildTree(evolutionChain, detail);
 
   return (
     <div className="tab-evolution">
-      {useBranches ? (
-        <BranchView chain={evolutionChain} detail={detail} currentFormId={currentFormId} />
-      ) : (
-        <StageGroupView chain={evolutionChain} detail={detail} currentFormId={currentFormId} />
-      )}
+      <div className="evo-branches">
+        {roots.map((root, i) => (
+          <TreeNode
+            key={i}
+            node={root}
+            detail={detail}
+            isRoot={true}
+            currentFormId={currentFormId}
+            onSelectForm={onSelectForm}
+          />
+        ))}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
-import { useCallback, useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { RefObject } from "react";
+import type { PokemonUsageData } from "@pokemon-localdex/store-types";
 import DrawerContent from "./DrawerContent.tsx";
 import Loading from "../Loading.tsx";
 import type { PokemonDetail } from "./types";
@@ -13,11 +13,16 @@ interface PokedexDetailPanelProps {
   detailGeneration: string;
   onDetailGenerationChange: (gen: string) => void;
   onClose: () => void;
-  onToggleBattle?: () => void;
-  battleOpen?: boolean;
-  battleApplyPreset?: { nature: string; sps: Record<string, number> } | null;
-  battleMoveSearch?: string | null;
   hideClose?: boolean;
+  championsSeasonId?: string;
+  battleFormat?: "double" | "single";
+  usageData?: PokemonUsageData | null;
+  usageLoading?: boolean;
+  usageError?: string | null;
+  usageSettledKey?: string;
+  usageIsFallback?: boolean;
+  onFormIdChange?: (formId: number | null) => void;
+  onSelectPokemon?: (pokemonId: number, formId?: number) => void;
 }
 
 export default function PokedexDetailPanel({
@@ -28,11 +33,16 @@ export default function PokedexDetailPanel({
   detailGeneration,
   onDetailGenerationChange,
   onClose,
-  onToggleBattle,
-  battleOpen,
-  battleApplyPreset,
-  battleMoveSearch,
   hideClose = false,
+  championsSeasonId,
+  battleFormat,
+  usageData,
+  usageLoading = false,
+  usageError = null,
+  usageSettledKey = "",
+  usageIsFallback = false,
+  onFormIdChange,
+  onSelectPokemon,
 }: PokedexDetailPanelProps) {
   return (
     <AnimatePresence mode="wait">
@@ -60,10 +70,15 @@ export default function PokedexDetailPanel({
               initialFormId={initialFormId}
               detailGeneration={detailGeneration}
               onDetailGenerationChange={onDetailGenerationChange}
-              onToggleBattle={onToggleBattle}
-              battleOpen={battleOpen}
-              battleApplyPreset={battleApplyPreset}
-              battleMoveSearch={battleMoveSearch}
+              championsSeasonId={championsSeasonId}
+              battleFormat={battleFormat}
+              usageData={usageData}
+              usageLoading={usageLoading}
+              usageError={usageError}
+              usageSettledKey={usageSettledKey}
+              usageIsFallback={usageIsFallback}
+              onFormIdChange={onFormIdChange}
+              onSelectPokemon={onSelectPokemon}
             />
           ) : (
             <Loading variant="inline" text="加载详情…" style={{ padding: 40 }} />

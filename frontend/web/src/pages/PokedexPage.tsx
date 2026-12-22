@@ -5,15 +5,14 @@ import type { PokemonDetail } from "../components/pokedex/types";
 import { unifiedApi } from "../utils/api.js";
 import { useApi } from "../hooks/useApi.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import { resolvePokemonDisplayVariant } from "../utils/helpers.js";
 import Loading from "../components/Loading.jsx";
 import PokedexCardList from "../components/pokedex/PokedexCardList";
 import PokedexDetailPanel from "../components/pokedex/PokedexDetailPanel";
 import PokedexTableList from "../components/pokedex/PokedexTableList";
 import PokedexToolbar from "../components/pokedex/PokedexToolbar";
-import BattleTab from "../components/pokedex/BattleTab";
 import MobileDetailShell from "../components/layout/MobileDetailShell";
 import { useIsNarrow } from "../hooks/useIsNarrow";
+import { usePokemonUsage } from "../hooks/usePokemonUsage";
 
 type ViewMode = "card" | "list";
 type SpeedSortOrder = "asc" | "desc" | "";
@@ -64,10 +63,7 @@ export default function PokedexPage({
   const [hasLoadedList, setHasLoadedList] = useState(false);
   const [lastList, setLastList] = useState<(PokemonCardSummary | PokemonTableSummary)[]>([]);
 
-  // Battle 面板状态
-  const [battleOpen, setBattleOpen] = useState(false);
-  const [battleApply, setBattleApply] = useState<{ nature: string; sps: Record<string, number> } | null>(null);
-  const [moveSearch, setMoveSearch] = useState<string | null>(null);
+  const [activeFormId, setActiveFormId] = useState<number | null>(null);
   const isNarrow = useIsNarrow();
 
   const { data: championsSeasonsData, loading: seasonsLoading } =
@@ -181,7 +177,7 @@ export default function PokedexPage({
 
   // 通用导航函数：查询 position API 后重置列表 offset，让目标宝可梦出现在可见区域
   // useFilters: 是否携带当前过滤条件查询 position。
-  //   - true：页面内导航（如 BattleTab 队友点击），在当前过滤列表中定位。
+  //   - true：页面内导航（如常见队友点击），在当前过滤列表中定位。
   //   - false：跨页导航（如全局搜索跳转），过滤条件即将被 reset，应在无过滤列表中定位。
   const navigateToPokemon = useCallback((pokemonId: string, useFilters = true, targetFormId?: number) => {
     fromUrlNavRef.current = true;
@@ -305,8 +301,6 @@ export default function PokedexPage({
     return () => { cancelled = true; };
   }, [selectedSlug, championsSeasonId]);
 
-  // 切换宝可梦时：保持对战面板的开/关状态不变（用户已打开则继续显示新宝可梦的对战数据）
-
   // Scroll detail panel to top when detail changes
   useEffect(() => {
     if (detail && detailRef.current) {
@@ -374,6 +368,7 @@ export default function PokedexPage({
   const handleClose = useCallback(() => {
     setRequestedFormId(null);
     setSelectedSlug(null);
+    setActiveFormId(null);
   }, []);
 
   const handleSpeedSortToggle = useCallback(() => {
@@ -389,51 +384,41 @@ export default function PokedexPage({
     setShowSpeedLine((prev) => !prev);
   }, [showSpeedLine]);
 
-  // ─── Battle 面板相关回调 ───
-  const handleToggleBattle = useCallback(() => {
-    setBattleOpen((prev) => !prev);
-  }, []);
-
-  const handleCloseBattle = useCallback(() => {
-    setBattleOpen(false);
-  }, []);
-
-  const handleBattleApplyToCalc = useCallback((nature: string, sps: Record<string, number>) => {
-    setBattleApply({ nature, sps });
-    if (isNarrow) setBattleOpen(false);
-    // 延长清空时间，确保 tab 切换动画完成后 StatsTab/InlineStatCalculator 能消费到值
-    setTimeout(() => setBattleApply(null), 600);
-  }, [isNarrow]);
-
-  const handleBattleSearchMove = useCallback((moveName: string) => {
-    setMoveSearch(moveName);
-    if (isNarrow) setBattleOpen(false);
-    // 延长清空时间，确保 tab 切换动画完成后 MovesTab 能消费到值
-    setTimeout(() => setMoveSearch(null), 600);
-  }, [isNarrow]);
-
-  // 计算当前 formId 和元信息用于 BattleTab
   const resolvedInitialFormId = selectedSlug?.includes("-f")
     ? Number(selectedSlug.split("-f")[1])
     : (requestedFormId ?? undefined);
 
-  const currentBattleMeta = useMemo(() => {
-    if (!detail) return undefined;
-    const initialFid = resolvedInitialFormId ?? null;
-    const display = resolvePokemonDisplayVariant(detail, detailGeneration, initialFid, "");
-    const imgUrl = display.images?.official?.url || display.images?.sprite?.url || "";
-    return {
-      pokemonId: detail.id,
-      formId: display.form?.id ?? null,
-      formName: display.form?.nameZh || "",
-      nameZh: detail.nameZh,
-      primaryType: display.primaryType || detail.primaryType || "",
-      secondaryType: display.secondaryType || "",
-      imageUrl: imgUrl,
-      baseStats: display.stats || detail.baseStats || null,
-    };
-  }, [detail, detailGeneration, resolvedInitialFormId]);
-  const currentFormId = currentBattleMeta?.formId ?? undefined;
+  useEffect(() => {
+    setActiveFormId(resolvedInitialFormId ?? null);
+  }, [selectedSlug, resolvedInitialFormId]);
+
+  const defaultFormId = useMemo(() => {
+    const forms = detail?.forms || [];
+    return forms.find((f) => f.isDefault)?.id ?? forms[0]?.id ?? null;
+  }, [detail]);
+
+  const currentFormId = activeFormId ?? resolvedInitialFormId ?? defaultFormId ?? undefined;
+  const {
+    usage,
+    loading: usageLoading,
+    error: usageError,
+    settledKey: usageSettledKey,
+    isFallback: usageIsFallback,
+  } = usePokemonUsage(
+    detail?.id,
+    currentFormId ?? null,
+    championsSeasonId,
+    battleFormat,
+    defaultFormId,
+  );
+
+  const handleFormIdChange = useCallback((formId: number | null) => {
+    setActiveFormId(formId);
+  }, []);
+
+  const handleSelectPokemon = useCallback((pokemonId: number, formId?: number) => {
+    navigateToPokemon(String(pokemonId), true, formId);
+  }, [navigateToPokemon]);
 
   // ─── 回到顶部按钮 ───
   const [showBackToTop, setShowBackToTop] = useState(false);
@@ -462,18 +447,14 @@ export default function PokedexPage({
   // 选中详情时强制使用卡片模式（紧凑列表）
   const effectiveViewMode: ViewMode = hasSelection ? "card" : dexViewMode;
 
-  // dex-body 的类名：根据是否有详情和 battle 面板调整
   const bodyClassName = [
     "dex-body",
     hasSelection ? "dex-body-split" : "",
-    battleOpen && hasSelection ? "dex-body-with-battle" : "",
   ].filter(Boolean).join(" ");
 
-  // dex-page 的类名：battle 展开时突破居中容器
   const mobileDetail = isNarrow && hasSelection;
   const pageClassName = [
     "dex-page",
-    battleOpen && hasSelection && !isNarrow ? "dex-page-battle-open" : "",
     mobileDetail ? "dex-page-mobile-detail" : "",
   ].filter(Boolean).join(" ");
 
@@ -527,10 +508,15 @@ export default function PokedexPage({
             detailGeneration={detailGeneration}
             onDetailGenerationChange={setDetailGeneration}
             onClose={handleClose}
-            onToggleBattle={handleToggleBattle}
-            battleOpen={battleOpen}
-            battleApplyPreset={battleApply}
-            battleMoveSearch={moveSearch}
+            championsSeasonId={championsSeasonId}
+            battleFormat={battleFormat}
+            usageData={usage}
+            usageLoading={usageLoading}
+            usageError={usageError}
+            usageSettledKey={usageSettledKey}
+            usageIsFallback={usageIsFallback}
+            onFormIdChange={handleFormIdChange}
+            onSelectPokemon={handleSelectPokemon}
             hideClose
           />
         </MobileDetailShell>
@@ -550,7 +536,6 @@ export default function PokedexPage({
               sentinelRef={sentinelRef}
               topSentinelRef={topSentinelRef}
               activeCardRef={activeCardRef}
-              iconOnly={battleOpen && hasSelection}
             />
           ) : (
             <PokedexTableList
@@ -566,7 +551,7 @@ export default function PokedexPage({
           )}
         </div>
 
-        {/* Middle: Detail panel — sticky so it stays visible while list scrolls */}
+        {/* Right: Bento Detail Workbench — single sticky scroll container */}
         <PokedexDetailPanel
           hasSelection={hasSelection}
           detailRef={detailRef}
@@ -575,70 +560,17 @@ export default function PokedexPage({
           detailGeneration={detailGeneration}
           onDetailGenerationChange={setDetailGeneration}
           onClose={handleClose}
-          onToggleBattle={handleToggleBattle}
-          battleOpen={battleOpen}
-          battleApplyPreset={battleApply}
-          battleMoveSearch={moveSearch}
+          championsSeasonId={championsSeasonId}
+          battleFormat={battleFormat}
+          usageData={usage}
+          usageLoading={usageLoading}
+          usageError={usageError}
+          usageSettledKey={usageSettledKey}
+          usageIsFallback={usageIsFallback}
+          onFormIdChange={handleFormIdChange}
+          onSelectPokemon={handleSelectPokemon}
         />
-
-        {/* Right: Battle panel — 独立卡片，和详情面板同级 */}
-        <AnimatePresence>
-          {battleOpen && hasSelection && detail && !isNarrow && (
-            <motion.div
-              key="battle-panel"
-              className="dex-battle-panel panel"
-              initial={{ opacity: 0, x: 40, scale: 0.97 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 40, scale: 0.97 }}
-              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <button className="dex-detail-close" onClick={handleCloseBattle} title="关闭对战数据">
-                <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <line x1="4" y1="4" x2="14" y2="14" /><line x1="14" y1="4" x2="4" y2="14" />
-                </svg>
-              </button>
-              <div className="dex-battle-panel-header">
-                <h3 className="dex-battle-panel-title">对战数据</h3>
-              </div>
-              <BattleTab
-                pokemonId={detail.id}
-                formId={currentFormId}
-                pokemonMeta={currentBattleMeta}
-                championsSeasonId={championsSeasonId}
-                battleFormat={battleFormat}
-                championsSeasons={championsSeasons}
-                onApplyToCalc={handleBattleApplyToCalc}
-                onSearchMove={handleBattleSearchMove}
-                onSelectPokemon={(id, fid) => navigateToPokemon(String(id), true, fid)}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
-      )}
-
-      {isNarrow && battleOpen && hasSelection && detail && (
-        <div className="dex-battle-overlay">
-          <div className="dex-battle-overlay-header">
-            <h3 className="dex-battle-panel-title">对战数据</h3>
-            <button className="mobile-detail-close" onClick={handleCloseBattle} title="关闭对战数据">
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <line x1="4" y1="4" x2="14" y2="14" /><line x1="14" y1="4" x2="4" y2="14" />
-              </svg>
-            </button>
-          </div>
-          <BattleTab
-            pokemonId={detail.id}
-            formId={currentFormId}
-            pokemonMeta={currentBattleMeta}
-            championsSeasonId={championsSeasonId}
-            battleFormat={battleFormat}
-            championsSeasons={championsSeasons}
-            onApplyToCalc={handleBattleApplyToCalc}
-            onSearchMove={handleBattleSearchMove}
-            onSelectPokemon={(id, fid) => navigateToPokemon(String(id), true, fid)}
-          />
-        </div>
       )}
 
       {/* 回到顶部按钮 */}

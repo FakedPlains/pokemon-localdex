@@ -201,6 +201,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动；`initialOffset == null` 时先不请求 |
 | `useIsNarrow` | `hooks/useIsNarrow.ts` | 视口宽度 ≤ 900px 时为 true |
 | `useBoxStore` | `hooks/useBoxStore.ts` | 读取本地盒子并监听 `localdex-box-changed` / 迁移完成 |
+| `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
+| `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 用当前配置对使用率前列主流对手做页内简要算伤 |
 | `getApiBaseUrl` | `utils/runtimeConfig.ts` | 运行时 `runtime-config.js`，否则构建期 `VITE_API_BASE_URL`，默认同源 |
 | `proxyImageUrl` | `utils/imageProxy.ts` | 外链图片改写到 `/image-proxy` |
 
@@ -238,6 +240,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `groupAttackResults` / `groupDefenseResults` | `utils/koCalculation.ts` | KO 分析页的分组 |
 | `batchExecute` | `utils/koCalculation.ts` | 限制并发地跑一批异步任务 |
 | `buildMemberPatchFromUsage` | `utils/usagePreset.ts` | 使用率主流配置 → 可写回成员的补丁 |
+| `mergeLearnsetWithUsage` / `sortLearnsetByUsage` / `dedupeLearnsetByMove` / `pickDamagingUsageMoves` / `formatUsagePercent` | `utils/usageLearnset.ts` | 可学招式与使用率合并、按使用率排序、挑选攻击招式、格式化使用率 |
 | `saveDamageTransfer` / `consumeDamageTransfer` | `utils/usagePreset.ts` | 把一套配置送到伤害计算器，读一次后清除 |
 | `generateTeamShareImage` | `utils/teamCardImage.ts` | 队伍分享长图 |
 

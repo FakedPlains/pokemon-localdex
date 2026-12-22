@@ -7,6 +7,7 @@
 @import "./shared.css";
 @import "./nav.css";
 @import "./pokedex.css";
+@import "./pokedex-side.css";
 @import "./stat-calculator.css";
 @import "./abilities.css";
 @import "./moves.css";
@@ -21,6 +22,5 @@
 @import "./ko-analysis.css";
 @import "./type-chart.css";
 @import "./field-effects.css";
-@import "./battle-tab.css";
 @import "./box-drawer.css";
 @import "./mobile.css";

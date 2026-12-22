@@ -103,9 +103,10 @@
 - 共享工具：`parseExpandParam()`、`TYPE_BG_COLORS`、`TYPE_BG_COLORS_CARD`、`typeIconSrc()`、`categoryIconSrc()`。
 
 ### 5.5 复杂交互模块的特别约定
-- **图鉴详情抽屉（`DrawerContent`）跨 Tab 联动**：
-  - `BattleTab` 必须接收形态级 `formId`，并提供 `onApplyToCalc`（联动 `StatsTab` / `InlineStatCalculator` 的 `applyPreset`）与 `onSearchMove`（联动 `MovesTab` 的 `initialSearch`，整合在初始加载 effect 中，不另起冲突 effect）。
-  - 联动状态由 `DrawerContent` 统一管理，一次性消费后离开 Tab 时清空。
+- **图鉴详情 Bento 工作台（`PokedexDetailPanel` + `DrawerContent`）**：
+  - 选中宝可梦后桌面一次展开为「左紧凑列表（280px）+ 右单滚动 Bento 工作台」两栏结构，无 Tab 切换。
+  - 工作台顶部 Hero 卡片承载基础资料、形态、可点选装配的特性及（选赛季时）右侧紧凑排名趋势卡；主体双列网格左列为 `StatsTab`（种族值/能力值计算、道具/性格/SP 快捷配装、当前配装条、存盒子/入队/攻守速算），右列为 `SideMovesPanel`（带属性与分类图标，选赛季时按使用率排序，支持点 `+` 装配到当前 4 招）；底部双列展示属性克制、进化链与（选赛季时）常见队友卡片网格。
+  - 必须以形态级 `formId` 请求使用率与招式表；选赛季后首次自动预填 TOP1 主流配置，避免未配置直接算伤，并按 `(seasonId, format)` 前端缓存主流 TOP10 对手使用率配置。
 - **伤害计算页（`DamagePage`）**：
   - 保留经典 EV ↔ Champions SP 自动转换与形态切换自动绑定必须道具/特性。
   - 天气与场地分段按钮保持 toggle 行为（再次点击当前选项即清空）。

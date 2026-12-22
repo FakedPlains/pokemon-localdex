@@ -1,7 +1,7 @@
 /**
  * Champions 对战使用率主流配置转换 & 跨页面传参工具
  * - 将 PokemonUsageData 转换为伤害计算器 / 盒子配置补丁
- * - 通过 sessionStorage 支持从图鉴 BattleTab 一键发送到伤害计算器（攻/守）
+ * - 通过 sessionStorage 支持从图鉴详情页一键发送到伤害计算器（攻/守）
  */
 import type { PokemonUsageData } from "@pokemon-localdex/store-types";
 import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
