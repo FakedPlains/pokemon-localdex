@@ -641,7 +641,7 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 .dex-detail-panel {
   position: sticky;
   top: 72px; /* below the sticky nav */
-  padding: 20px 22px 84px;
+  padding: 0 0 84px;
   overflow-y: auto;
   max-height: calc(100vh - 84px);
   transform-origin: top center;

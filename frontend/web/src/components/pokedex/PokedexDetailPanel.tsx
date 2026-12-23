@@ -49,7 +49,7 @@ export default function PokedexDetailPanel({
       {hasSelection && (
         <motion.div
           key="detail-panel"
-          className="dex-detail-panel panel"
+          className="dex-detail-panel"
           ref={detailRef}
           initial={{ opacity: 0, y: 24, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}

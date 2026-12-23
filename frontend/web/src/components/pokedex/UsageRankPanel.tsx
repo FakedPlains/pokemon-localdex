@@ -1,5 +1,6 @@
 import type { PokemonUsageData, PokemonUsageRankHistoryPoint } from "@pokemon-localdex/store-types";
 import Loading from "../Loading.tsx";
+import { getUsageRankChartDomain } from "../../utils/usageRankChart.ts";
 
 function RankSparkline({ history }: { history: PokemonUsageRankHistoryPoint[] }) {
   if (history.length < 2) return null;
@@ -11,14 +12,15 @@ function RankSparkline({ history }: { history: PokemonUsageRankHistoryPoint[] })
   const ranks = history.map((p) => p.rank);
   const bestRank = Math.min(...ranks);
   const worstRank = Math.max(...ranks);
-  const span = Math.max(worstRank - bestRank, 1);
+  const isFlat = worstRank === bestRank;
+  const { topRank, bottomRank } = getUsageRankChartDomain(ranks);
+  const rankSpan = bottomRank - topRank;
 
   const coords = history.map((point, idx) => {
     const x = padX + (idx / (history.length - 1)) * (width - padX * 2);
-    const y =
-      worstRank === bestRank
-        ? height / 2
-        : padY + ((point.rank - bestRank) / span) * (height - padY * 2);
+    const y = isFlat
+      ? height / 2
+      : padY + ((point.rank - topRank) / rankSpan) * (height - padY * 2);
     return { ...point, x, y };
   });
 

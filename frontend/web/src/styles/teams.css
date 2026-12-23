@@ -44,7 +44,7 @@
   .dex-header { padding: 18px 18px 16px; }
   .dex-body { flex-direction: column; align-items: stretch; }
   .dex-list-panel-narrow { max-width: none; width: 100%; }
-  .dex-detail-panel { position: relative; top: auto; max-height: none; order: -1; width: 100%; padding: 18px; }
+  .dex-detail-panel { position: relative; top: auto; max-height: none; order: -1; width: 100%; }
   .dex-list { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
   .dex-list-compact { grid-template-columns: minmax(0, 1fr) !important; gap: 4px !important; }
   .dex-item { padding: 10px 8px; }

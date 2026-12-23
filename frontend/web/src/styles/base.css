@@ -55,7 +55,7 @@
   --panel-solid: #FFFFFF;
 
   /* ── Page gutters: full-bleed content with side inset ── */
-  --page-gutter: 32px;
+  --page-gutter: clamp(32px, 3vw, 96px);
   --narrow-bp: 900px;
 }
 

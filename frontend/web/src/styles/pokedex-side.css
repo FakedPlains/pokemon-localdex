@@ -14,7 +14,6 @@
   display: grid;
   gap: 14px;
   width: 100%;
-  max-width: 1480px;
 }
 
 .dex-bento-card {
@@ -1387,7 +1386,7 @@
 
 @media (max-width: 900px) {
   .dex-detail-panel {
-    padding: 12px 12px 24px;
+    padding: 0 0 24px;
   }
 
   .dex-bento-card {
