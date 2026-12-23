@@ -195,7 +195,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 1 320px;
+  flex: 0 1 clamp(260px, 28vw, 460px);
   min-width: 140px;
   /* 居中：左右两侧自动外边距吸收剩余空间，品牌靠左、导航项靠右 */
   margin-left: auto;
@@ -265,7 +265,8 @@
   top: calc(100% + 8px);
   left: 0;
   right: 0;
-  min-width: 360px;
+  min-width: min(360px, 100%);
+  max-width: calc(100vw - 24px);
   max-height: 480px;
   overflow-y: auto;
   padding: 8px;

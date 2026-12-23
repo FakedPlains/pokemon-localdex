@@ -283,104 +283,104 @@ export default function DrawerContent({
     : (detail.nameEn || "");
 
   return (
-    <div className="drawer-content dex-bento">
-      {/* ── Bento Row 1: Hero Profile + Compact Rank Sparkline ── */}
-      <section className={`dex-bento-card dex-bento-hero${hasSeason ? " has-rank" : ""}`}>
-        <div className="drawer-img-box">
-          <DrawerImage images={display.images} mode={imageMode} onModeChange={setImageMode} />
-        </div>
-
-        <div className="drawer-intro">
-          <div className="drawer-title-row">
-            <span className="drawer-dex">#{String(detail.dexNumber).padStart(4, "0")}</span>
-            <h3 className="drawer-name">{displayNameZh}</h3>
-            <span className="drawer-en">{displayNameEn}</span>
-            <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} className="drawer-wiki-link" />
+    <div className={`drawer-content dex-bento${hasUsagePresets ? " has-presets" : " is-compact-stats"}`}>
+      {/* ── Bento Two-Column Split: Row 1 (Hero | Rank), Row 2 (Stats+Coverage | Moves) ── */}
+      <div className={`dex-bento-columns${hasSeason ? " has-rank" : ""}`}>
+        <section className="dex-bento-card dex-bento-hero">
+          <div className="drawer-img-box">
+            <DrawerImage images={display.images} mode={imageMode} onModeChange={setImageMode} />
           </div>
 
-          <div className="drawer-types-meta-row">
-            <div className="drawer-types-row">
-              <TypeChip type={display.primaryType} />
-              <TypeChip type={display.secondaryType} />
+          <div className="drawer-intro">
+            <div className="drawer-title-row">
+              <span className="drawer-dex">#{String(detail.dexNumber).padStart(4, "0")}</span>
+              <h3 className="drawer-name">{displayNameZh}</h3>
+              <span className="drawer-en">{displayNameEn}</span>
+              <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} className="drawer-wiki-link" />
             </div>
-            <div className="drawer-meta-strip">
-              <MetaPill label="分类" value={detail.category} />
-              <MetaPill label="身高" value={detail.heightM ? `${detail.heightM}m` : null} />
-              <MetaPill label="体重" value={detail.weightKg ? `${detail.weightKg}kg` : null} />
-            </div>
-          </div>
 
-          <div className="drawer-abilities">
-            <span className="drawer-ability-label">特性</span>
-            {(display.abilitiesDetailed || []).map((ab, i) => {
-              const isSelected = loadout.abilityName === ab.nameZh;
-              const pct = hasSeason && abilityUsage.has(ab.nameZh)
-                ? formatUsagePercent(abilityUsage.get(ab.nameZh))
-                : null;
-              return (
-                <div
-                  key={`${currentFormId ?? "d"}-${ab.nameZh}-${i}`}
-                  className={`drawer-ability-pill${ab.isHidden ? " is-hidden" : ""}${isSelected ? " is-active" : ""}`}
-                >
-                  <button
-                    type="button"
-                    className="drawer-ability-pill-btn"
-                    onClick={() => handleToggleAbility(ab)}
-                    title={ab.description ? `${ab.description}（点击装配特性）` : "点击装配特性"}
-                  >
-                    <span className="drawer-ability-chip-text">
-                      {ab.nameZh}{ab.isHidden ? " ✦" : ""}
-                    </span>
-                    {pct && <em className="drawer-ability-pct">{pct}</em>}
-                    {ab.description && (
-                      <span className="ability-tooltip">{ab.description}</span>
-                    )}
-                  </button>
-                  <a
-                    className="drawer-ability-ext"
-                    href={ab.abilityId ? `#/abilities?expand=${ab.abilityId}` : "#/abilities"}
-                    title={`查看「${ab.nameZh}」详情`}
-                  >
-                    ↗
-                  </a>
-                </div>
-              );
-            })}
-          </div>
-
-          {display.formOptions.length > 1 && (
-            <div className="drawer-form-selector">
-              <span className="drawer-ability-label">形态</span>
-              <div className="drawer-form-chips">
-                {display.formOptions.map((form) => (
-                  <button
-                    key={form.id}
-                    type="button"
-                    className={`drawer-form-chip ${form.id === currentFormId ? "drawer-form-chip-active" : ""}`}
-                    onClick={() => handleFormChange(form.id)}
-                  >
-                    {form.nameZh}
-                  </button>
-                ))}
+            <div className="drawer-types-meta-row">
+              <div className="drawer-types-row">
+                <TypeChip type={display.primaryType} />
+                <TypeChip type={display.secondaryType} />
+              </div>
+              <div className="drawer-meta-strip">
+                <MetaPill label="分类" value={detail.category} />
+                <MetaPill label="身高" value={detail.heightM ? `${detail.heightM}m` : null} />
+                <MetaPill label="体重" value={detail.weightKg ? `${detail.weightKg}kg` : null} />
               </div>
             </div>
-          )}
-        </div>
+
+            <div className="drawer-abilities">
+              <span className="drawer-ability-label">特性</span>
+              {(display.abilitiesDetailed || []).map((ab, i) => {
+                const isSelected = loadout.abilityName === ab.nameZh;
+                const pct = hasSeason && abilityUsage.has(ab.nameZh)
+                  ? formatUsagePercent(abilityUsage.get(ab.nameZh))
+                  : null;
+                return (
+                  <div
+                    key={`${currentFormId ?? "d"}-${ab.nameZh}-${i}`}
+                    className={`drawer-ability-pill${ab.isHidden ? " is-hidden" : ""}${isSelected ? " is-active" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className="drawer-ability-pill-btn"
+                      onClick={() => handleToggleAbility(ab)}
+                      title={ab.description ? `${ab.description}（点击装配特性）` : "点击装配特性"}
+                    >
+                      <span className="drawer-ability-chip-text">
+                        {ab.nameZh}{ab.isHidden ? " ✦" : ""}
+                      </span>
+                      {pct && <em className="drawer-ability-pct">{pct}</em>}
+                      {ab.description && (
+                        <span className="ability-tooltip">{ab.description}</span>
+                      )}
+                    </button>
+                    <a
+                      className="drawer-ability-ext"
+                      href={ab.abilityId ? `#/abilities?expand=${ab.abilityId}` : "#/abilities"}
+                      title={`查看「${ab.nameZh}」详情`}
+                    >
+                      ↗
+                    </a>
+                  </div>
+                );
+              })}
+            </div>
+
+            {display.formOptions.length > 1 && (
+              <div className="drawer-form-selector">
+                <span className="drawer-ability-label">形态</span>
+                <div className="drawer-form-chips">
+                  {display.formOptions.map((form) => (
+                    <button
+                      key={form.id}
+                      type="button"
+                      className={`drawer-form-chip ${form.id === currentFormId ? "drawer-form-chip-active" : ""}`}
+                      onClick={() => handleFormChange(form.id)}
+                    >
+                      {form.nameZh}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
 
         {hasSeason && (
-          <UsageRankPanel
-            usage={effectiveUsage}
-            loading={effectiveUsageLoading}
-            error={effectiveUsageError}
-            isFallback={effectiveUsageIsFallback}
-          />
+          <section className="dex-bento-card dex-bento-rank">
+            <UsageRankPanel
+              usage={effectiveUsage}
+              loading={effectiveUsageLoading}
+              error={effectiveUsageError}
+              isFallback={effectiveUsageIsFallback}
+            />
+          </section>
         )}
-      </section>
 
-      {/* ── Bento Row 2: Main Workbench (Stats Left + Moves Right) ── */}
-      {/* 无使用率预设时把「属性克制」叠放在左侧种族值下方，避免与右侧招式表产生高度差空白 */}
-      <div className={`dex-bento-main${hasUsagePresets ? "" : " is-compact-stats"}`}>
-        <div className="dex-bento-col-stack">
+        <div className="dex-bento-left-body">
           <section className="dex-bento-card dex-bento-stats">
             <StatsTab
               detail={detail}
@@ -401,14 +401,12 @@ export default function DrawerContent({
             />
           </section>
 
-          {!hasUsagePresets && (
-            <section className="dex-bento-card">
-              <TypeCoverageSummary
-                primaryType={display.primaryType || null}
-                secondaryType={display.secondaryType || null}
-              />
-            </section>
-          )}
+          <section className="dex-bento-card dex-bento-coverage">
+            <TypeCoverageSummary
+              primaryType={display.primaryType || null}
+              secondaryType={display.secondaryType || null}
+            />
+          </section>
         </div>
 
         <section className="dex-bento-card dex-bento-moves">
@@ -426,42 +424,19 @@ export default function DrawerContent({
         </section>
       </div>
 
-      {/* ── Bento Row 3: Type Coverage + Evolution ── */}
-      {hasUsagePresets ? (
-        <div className="dex-bento-bottom">
-          <section className="dex-bento-card">
-            <TypeCoverageSummary
-              primaryType={display.primaryType || null}
-              secondaryType={display.secondaryType || null}
-            />
-          </section>
-          <section className="dex-bento-card">
-            <div className="dex-evolution-section">
-              <h4 className="ov-heading">进化链</h4>
-              <EvolutionTab
-                detail={detail}
-                evolutionChain={evolutionChain}
-                loading={evolutionLoading}
-                currentFormId={currentFormId}
-                onSelectForm={handleFormChange}
-              />
-            </div>
-          </section>
+      {/* ── Bento Bottom: Evolution (full width so multi-stage/branch chains never clip) ── */}
+      <section className="dex-bento-card dex-bento-evolution">
+        <div className="dex-evolution-section">
+          <h4 className="ov-heading">进化链</h4>
+          <EvolutionTab
+            detail={detail}
+            evolutionChain={evolutionChain}
+            loading={evolutionLoading}
+            currentFormId={currentFormId}
+            onSelectForm={handleFormChange}
+          />
         </div>
-      ) : (
-        <section className="dex-bento-card dex-bento-bottom-single">
-          <div className="dex-evolution-section">
-            <h4 className="ov-heading">进化链</h4>
-            <EvolutionTab
-              detail={detail}
-              evolutionChain={evolutionChain}
-              loading={evolutionLoading}
-              currentFormId={currentFormId}
-              onSelectForm={handleFormChange}
-            />
-          </div>
-        </section>
-      )}
+      </section>
     </div>
   );
 }

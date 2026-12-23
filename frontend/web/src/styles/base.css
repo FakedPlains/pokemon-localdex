@@ -55,7 +55,8 @@
   --panel-solid: #FFFFFF;
 
   /* ── Page gutters: full-bleed content with side inset ── */
-  --page-gutter: clamp(32px, 3vw, 96px);
+  --page-gutter: clamp(32px, 4vw, 128px);
+  --page-max-width: 1720px;
   --narrow-bp: 900px;
 }
 
@@ -79,8 +80,8 @@ body {
 
 .app-shell {
   width: 100%;
-  max-width: none;
-  margin: 0;
+  max-width: calc(var(--page-max-width) + var(--page-gutter) * 2);
+  margin: 0 auto;
   padding: 20px var(--page-gutter) 40px;
 }
 

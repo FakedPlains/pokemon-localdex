@@ -11,6 +11,13 @@
 
 /* ── Bento Container & Cards ── */
 .dex-bento {
+  --dex-fs-xs: 11px;
+  --dex-fs-sm: 12px;
+  --dex-fs-md: 12.5px;
+  --dex-fs-base: 13px;
+  --dex-fs-lg: 14px;
+  --dex-fs-hero: clamp(22px, 1.5vw, 28px);
+  --dex-fs-rank: clamp(24px, 1.6vw, 30px);
   display: grid;
   gap: 14px;
   width: 100%;
@@ -62,15 +69,74 @@
 
 /* ── Bento Row 1: Hero Card ── */
 .dex-bento-hero {
+  grid-column: 1;
+  grid-row: 1;
   display: grid;
   grid-template-columns: 152px minmax(0, 1fr);
   gap: 18px;
   align-items: center;
-  padding-right: 48px; /* leave room for .dex-detail-close */
 }
 
-.dex-bento-hero.has-rank {
-  grid-template-columns: 152px minmax(0, 1fr) 224px;
+.dex-bento-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.58fr) minmax(340px, 0.92fr);
+  grid-template-rows: auto auto;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.dex-bento-left-body {
+  grid-column: 1;
+  grid-row: 2;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  align-content: start;
+}
+
+.dex-bento-rank {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 48px 14px 16px; /* leave room on top-right for .dex-detail-close */
+}
+
+.dex-bento-rank .dex-hero-rank {
+  flex: 1 1 auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.dex-bento-rank .dex-hero-rank-loading,
+.dex-bento-rank .dex-hero-rank-empty {
+  justify-content: center;
+}
+
+.dex-bento-rank .dex-hero-rank-top {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.dex-bento-rank .dex-rank-spark {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.dex-bento-rank .dex-rank-spark-svg {
+  flex: 1 1 76px;
+  min-height: 76px;
+  height: auto;
+}
+
+.dex-bento-columns:not(.has-rank) .dex-bento-moves .dex-bento-card-head {
+  padding-right: 36px; /* leave room for .dex-detail-close when rank card is hidden */
 }
 
 .dex-bento-hero .drawer-img-inner img,
@@ -85,7 +151,24 @@
 }
 
 .dex-bento-hero .drawer-name {
-  font-size: 24px;
+  font-size: var(--dex-fs-hero);
+}
+
+.dex-bento-hero .drawer-dex,
+.dex-bento-hero .drawer-en {
+  font-size: var(--dex-fs-lg);
+}
+
+.dex-bento-hero .drawer-meta-pill {
+  font-size: var(--dex-fs-base);
+}
+
+.dex-bento-hero .drawer-meta-key {
+  font-size: var(--dex-fs-xs);
+}
+
+.dex-bento-hero .drawer-ability-label {
+  font-size: var(--dex-fs-sm);
 }
 
 .drawer-types-meta-row {
@@ -126,7 +209,7 @@
   border-radius: 999px 0 0 999px;
   background: transparent;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--dex-fs-md);
   font-weight: 600;
   cursor: pointer;
 }
@@ -145,7 +228,7 @@
 
 .drawer-ability-pct {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   font-weight: 700;
   color: var(--dex-teal);
   font-variant-numeric: tabular-nums;
@@ -158,7 +241,7 @@
   padding: 4px 8px 4px 4px;
   color: var(--muted);
   text-decoration: none;
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   border-radius: 0 999px 999px 0;
   transition: color 150ms;
 }
@@ -201,7 +284,7 @@
 }
 
 .dex-hero-rank-num {
-  font-size: 24px;
+  font-size: var(--dex-fs-rank);
   font-weight: 800;
   line-height: 1.05;
   color: var(--ink);
@@ -211,7 +294,7 @@
 .dex-hero-rank-delta {
   padding: 1px 7px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -232,7 +315,7 @@
 }
 
 .dex-hero-rank-season {
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -259,8 +342,21 @@
 
 .dex-rank-spark-svg {
   width: 100%;
-  height: 40px;
+  height: clamp(48px, 5vw, 84px);
   display: block;
+}
+
+.dex-rank-spark-grid line {
+  stroke: rgba(0, 0, 0, 0.08);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.dex-rank-spark-grid text,
+.dex-rank-spark-tick {
+  font-size: var(--dex-fs-xs);
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .dex-rank-spark-area {
@@ -288,32 +384,28 @@
 .dex-rank-spark-meta {
   display: flex;
   justify-content: space-between;
-  font-size: 10.5px;
+  font-size: var(--dex-fs-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Bento Row 2: Main Workbench (Stats Left + Moves Right) ── */
-.dex-bento-main {
-  display: grid;
-  grid-template-columns: minmax(0, 1.62fr) minmax(295px, 0.92fr);
-  gap: 14px;
-  align-items: start;
+.dex-bento-coverage .type-coverage-summary {
+  margin-top: 0;
 }
 
-.dex-bento-col-stack {
-  display: grid;
-  gap: 14px;
-  min-width: 0;
-}
-
-.dex-bento-col-stack .type-coverage-summary {
+.dex-bento-coverage .ov-heading {
   margin-top: 0;
 }
 
 .dex-bento-moves {
-  position: sticky;
-  top: 0;
+  grid-column: 2;
+  grid-row: 1 / 3;
+  position: relative;
+  min-height: 520px;
+}
+
+.dex-bento-columns.has-rank .dex-bento-moves {
+  grid-row: 2;
 }
 
 /* ── Usage Build Presets (Items / Natures / SP) ── */
@@ -338,7 +430,7 @@
 }
 
 .dex-usage-inline-label {
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   font-weight: 700;
   color: var(--muted);
 }
@@ -349,7 +441,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--dex-teal);
-  font-size: 11.5px;
+  font-size: var(--dex-fs-xs);
   font-weight: 600;
   cursor: pointer;
 }
@@ -394,7 +486,7 @@
   border-radius: 999px 0 0 999px;
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   font-weight: 600;
   cursor: pointer;
 }
@@ -405,7 +497,7 @@
 
 .dex-usage-pill-main em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   font-weight: 700;
   color: var(--dex-teal);
   font-variant-numeric: tabular-nums;
@@ -440,7 +532,7 @@
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid rgba(0, 0, 0, 0.08);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   cursor: pointer;
   transition: border-color 150ms, background 150ms, box-shadow 150ms;
 }
@@ -466,13 +558,13 @@
 }
 
 .dex-usage-chip-sub {
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   color: var(--muted);
 }
 
 .dex-usage-chip em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   font-weight: 700;
   color: var(--dex-teal);
   font-variant-numeric: tabular-nums;
@@ -523,7 +615,7 @@
   display: inline-flex;
   align-items: baseline;
   gap: 3px;
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -553,7 +645,7 @@
 .dex-usage-spread-pct {
   flex-shrink: 0;
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   font-weight: 700;
   color: var(--dex-teal);
   font-variant-numeric: tabular-nums;
@@ -583,7 +675,7 @@
 }
 
 .dex-loadout-title {
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   font-weight: 700;
   color: var(--muted);
   margin-right: 2px;
@@ -597,7 +689,7 @@
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.9);
   border: 1px solid rgba(0, 0, 0, 0.08);
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   font-weight: 600;
   color: var(--ink);
 }
@@ -629,7 +721,7 @@
   background: var(--dex-teal-soft);
   border: 1px solid var(--dex-teal-border);
   color: var(--dex-teal);
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   font-weight: 600;
 }
 
@@ -666,7 +758,7 @@
   border: 1px solid var(--dex-teal-border);
   background: rgba(255, 255, 255, 0.85);
   color: var(--dex-teal);
-  font-size: 11.5px;
+  font-size: var(--dex-fs-xs);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -718,7 +810,7 @@
   border-radius: 9px;
   background: transparent;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--dex-fs-md);
   font-weight: 600;
   cursor: pointer;
   transition: background 150ms, color 150ms, box-shadow 150ms;
@@ -764,12 +856,12 @@
 }
 
 .dex-meta-damage-title-wrap strong {
-  font-size: 13.5px;
+  font-size: var(--dex-fs-base);
   color: var(--ink);
 }
 
 .dex-meta-damage-note {
-  font-size: 11.5px;
+  font-size: var(--dex-fs-xs);
   color: var(--muted);
 }
 
@@ -881,7 +973,7 @@
   gap: 4px;
   padding: 3px 9px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: var(--dex-fs-xs);
   font-weight: 600;
 }
 
@@ -921,7 +1013,7 @@
   gap: 8px;
   align-items: center;
   padding: 7px 10px;
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   color: var(--ink);
   cursor: pointer;
 }
@@ -929,7 +1021,7 @@
 .dex-meta-damage-head {
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   font-weight: 700;
   padding: 2px 10px 4px;
   cursor: default;
@@ -1075,6 +1167,12 @@
   min-width: 0;
 }
 
+.dex-bento-moves > .dex-side-moves {
+  position: absolute;
+  inset: 16px 18px;
+  min-height: 0;
+}
+
 .dex-side-moves-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1089,7 +1187,7 @@
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.8);
-  font-size: 12.5px;
+  font-size: var(--dex-fs-md);
 }
 
 .dex-side-moves-fallback,
@@ -1103,7 +1201,7 @@
   grid-template-columns: minmax(0, 1fr) 34px 54px;
   gap: 6px;
   padding: 4px 8px 5px;
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   font-weight: 700;
   color: var(--muted);
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
@@ -1124,17 +1222,11 @@
   margin: 0;
   padding: 0 2px 0 0;
   display: grid;
+  align-content: start;
   gap: 4px;
-  max-height: calc(100vh - 260px);
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
-}
-
-.dex-bento-main.is-compact-stats .dex-side-move-list {
-  max-height: 465px;
-}
-
-.dex-bento-bottom-single {
-  width: 100%;
 }
 
 .evo-member-placeholder {
@@ -1200,18 +1292,18 @@
   white-space: nowrap;
   color: var(--ink);
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: var(--dex-fs-md);
 }
 
 .dex-side-move-power {
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   color: var(--muted);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
 .dex-side-move-method {
-  font-size: 11px;
+  font-size: var(--dex-fs-xs);
   color: var(--muted);
   text-align: right;
   white-space: nowrap;
@@ -1220,7 +1312,7 @@
 }
 
 .dex-side-move-usage {
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   color: var(--dex-teal);
   font-weight: 700;
   text-align: right;
@@ -1296,17 +1388,6 @@
   line-height: 1.5;
 }
 
-/* ── Bento Row 3: Type Coverage + Evolution (full-width stacked so 4-stage chains never clip) ── */
-.dex-bento-bottom {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-}
-
-.dex-bento-bottom .type-coverage-summary {
-  margin-top: 0;
-}
-
 .dex-evolution-section .ov-heading {
   margin-top: 0;
 }
@@ -1321,7 +1402,7 @@
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid rgba(0, 0, 0, 0.08);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--dex-fs-sm);
   font-weight: 600;
   text-decoration: none;
   transition: transform 150ms, border-color 150ms, background 150ms, box-shadow 150ms;
@@ -1353,32 +1434,105 @@
 }
 
 /* ── Responsive Breakpoints ── */
+@media (min-width: 1600px) {
+  .dex-bento {
+    --dex-fs-xs: 12px;
+    --dex-fs-sm: 13px;
+    --dex-fs-md: 13.5px;
+    --dex-fs-base: 14px;
+    --dex-fs-lg: 14.5px;
+  }
+
+  .dex-bento .isc-grid-header,
+  .dex-bento .isc-diff,
+  .dex-bento .isc-range {
+    font-size: var(--dex-fs-xs);
+  }
+
+  .dex-bento .isc-stat-label,
+  .dex-bento .isc-iv-input,
+  .dex-bento .isc-ev-input {
+    font-size: var(--dex-fs-sm);
+  }
+
+  .dex-bento .isc-base-val,
+  .dex-bento .isc-final,
+  .dex-bento .isc-nature-ind {
+    font-size: var(--dex-fs-base);
+  }
+
+  .dex-bento .tcs-row-label {
+    font-size: var(--dex-fs-lg);
+  }
+
+  .dex-bento .tcs-group-label,
+  .dex-bento .evo-member-name {
+    font-size: var(--dex-fs-base);
+  }
+
+  .dex-bento .tcs-chips .type-chip {
+    font-size: var(--dex-fs-sm);
+  }
+}
+
 @media (max-width: 1220px) {
-  .dex-bento-hero.has-rank {
-    grid-template-columns: 140px minmax(0, 1fr);
-  }
-
-  .dex-bento-hero.has-rank .dex-hero-rank {
-    grid-column: 1 / -1;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .dex-bento-hero.has-rank .dex-rank-spark {
-    width: 220px;
-  }
-
-  .dex-bento-main,
-  .dex-bento-bottom {
+  .dex-bento-columns {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    align-items: start;
   }
 
-  .dex-bento-moves {
+  .dex-bento-left-body {
+    display: contents;
+  }
+
+  .dex-bento-hero {
+    grid-column: auto;
+    grid-row: auto;
+    order: 1;
+    padding-right: 48px; /* leave room for .dex-detail-close */
+  }
+
+  .dex-bento-rank {
+    grid-column: auto;
+    grid-row: auto;
+    order: 2;
+    padding: 14px 16px;
+  }
+
+  .dex-bento-rank .dex-rank-spark-svg {
+    flex: 0 0 auto;
+    height: clamp(64px, 6.5vw, 84px);
+  }
+
+  .dex-bento-stats {
+    order: 3;
+  }
+
+  .dex-bento-moves,
+  .dex-bento-columns.has-rank .dex-bento-moves {
+    grid-column: auto;
+    grid-row: auto;
+    order: 4;
     position: static;
+    min-height: 0;
+  }
+
+  .dex-bento-moves > .dex-side-moves {
+    position: static;
+    inset: auto;
+  }
+
+  .dex-bento-columns:not(.has-rank) .dex-bento-moves .dex-bento-card-head {
+    padding-right: 0;
+  }
+
+  .dex-bento-coverage {
+    order: 5;
   }
 
   .dex-side-move-list {
+    flex: 0 1 auto;
     max-height: 400px;
     min-height: 0;
   }
@@ -1393,19 +1547,14 @@
     padding: 14px;
   }
 
-  .dex-bento-hero,
-  .dex-bento-hero.has-rank {
+  .dex-bento-hero {
     grid-template-columns: minmax(0, 1fr);
     padding-right: 14px;
   }
 
-  .dex-bento-hero.has-rank .dex-hero-rank {
+  .dex-bento-rank .dex-hero-rank-top {
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .dex-bento-hero.has-rank .dex-rank-spark {
-    width: 100%;
   }
 
   .dex-usage-spread-stats {

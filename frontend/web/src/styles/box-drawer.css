@@ -1,7 +1,7 @@
 /* ── Box FAB ── */
 .box-fab {
   position: fixed;
-  right: 24px;
+  right: max(24px, calc((100vw - var(--page-max-width, 1720px)) / 2 - 72px));
   bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   width: 52px;
   height: 52px;

@@ -637,6 +637,114 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   gap: 3px;
 }
 
+@media (min-width: 1600px) {
+  .dex-list:not(.dex-list-compact) {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 16px;
+    padding: 6px 16px 22px;
+  }
+
+  .dex-item:not(.dex-item-compact) {
+    gap: 7px;
+    padding: 20px 12px 18px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-img {
+    width: 94px;
+    height: 94px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-card-placeholder {
+    font-size: 31px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-dex {
+    top: 11px;
+    left: 13px;
+    font-size: 10.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-usage-rank {
+    top: 9px;
+    right: 9px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-rank-delta {
+    font-size: 9.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-info {
+    gap: 2px;
+    margin-top: 9px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-name {
+    font-size: 14.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-form {
+    font-size: 11.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-types {
+    gap: 5px;
+    margin-top: 3px;
+  }
+
+  .dex-list-panel-narrow {
+    flex: 0 0 clamp(320px, 20vw, 360px);
+    max-width: clamp(320px, 20vw, 360px);
+  }
+
+  .dex-list-compact {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .dex-item-compact {
+    gap: 10px;
+    padding: 11px 12px;
+  }
+
+  .dex-item-compact .dex-item-numbers {
+    min-width: 42px;
+    gap: 3px;
+  }
+
+  .dex-item-compact .dex-item-usage-rank {
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+
+  .dex-item-compact .dex-item-dex {
+    font-size: 11px;
+  }
+
+  .dex-item-compact .dex-item-img {
+    width: 56px;
+    height: 56px;
+    border-radius: 14px;
+  }
+
+  .dex-item-compact .dex-item-name {
+    font-size: 15px;
+  }
+
+  .dex-item-compact .dex-item-form {
+    font-size: 11.5px;
+  }
+
+  .dex-item-compact .dex-item-en {
+    font-size: 11px;
+  }
+
+  .dex-item-compact .dex-item-types {
+    gap: 4px;
+  }
+}
+
 /* ── Right: Detail Bento Workbench (single sticky scroll container) ── */
 .dex-detail-panel {
   position: sticky;
@@ -1520,7 +1628,7 @@ display: block;
 .dex-back-to-top {
   position: fixed;
   bottom: 32px;
-  right: 32px;
+  right: max(28px, calc((100vw - var(--page-max-width, 1720px)) / 2 - 68px));
   width: 44px;
   height: 44px;
   border-radius: 50%;
