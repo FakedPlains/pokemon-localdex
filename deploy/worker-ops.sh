@@ -275,7 +275,7 @@ cmd_trigger() {
 
   local resp_file http_code
   resp_file="$(mktemp)"
-  trap 'rm -f "$resp_file"' EXIT
+  trap "rm -f $(printf '%q' "$resp_file")" EXIT
 
   http_code="$(curl -sS -o "$resp_file" -w "%{http_code}" \
     -X POST "${WORKER_BASE_URL}/trigger/${JOB_NAME}" \
