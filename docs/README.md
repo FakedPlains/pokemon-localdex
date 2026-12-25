@@ -74,6 +74,6 @@
 
 1. **架构变更**：同步更新 `docs/architecture/` 对应文档；若影响硬性约束或命令，同步更新 `AGENTS.md`。
 2. **API 与定时任务**：新增或修改对外约定时，同一改动内更新 [`architecture/api.md`](./architecture/api.md) 或 [`architecture/worker.md`](./architecture/worker.md)。执行细则见 [`AGENTS.md`](../AGENTS.md) 第三节第 7 条。
-3. **任务推进**：新需求先核对 `docs/backlog/`。与本次一致的未完成条目一并完成并更新 `INDEX.md` 与明细；只是相似或相关的条目先询问。主动认领仍按 `INDEX.md` 优先级挑选。
+3. **任务推进（待办闭环）**：新需求前先核对 `docs/backlog/`（一致条目一并完成并勾选，相似条目先询问）；收尾时将遗留未完成项、约定后续事项或新发现问题登记回 `INDEX.md`（部分完成则更新原条目），形成闭环。细则见 [`AGENTS.md`](../AGENTS.md) 第三节第 7 条。
 4. **公共方法**：实现前先查 [`rules/shared.md`](./rules/shared.md)。新增跨调用方复用的通用方法时，同一改动内登记。细则见 [`AGENTS.md`](../AGENTS.md) 第三节第 8 条。
 5. **禁止跨文档重复拷贝长规范**：硬性红线写在 `AGENTS.md`，细则写在 `docs/rules/dev-guidelines.md`，架构事实写在 `docs/architecture/`，通过链接互指而非复制粘贴。

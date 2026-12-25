@@ -142,5 +142,5 @@
 - [ ] **微信小程序**：`cd frontend && npm run build:weapp` 无报错（涉及 Taro/页面结构改动在微信开发者工具核验）
 - [ ] **爬虫解析改动**：先小范围 `--dry-run` 验证输出，再按需小范围写库，确认目标 `DATABASE_URL` 为测试库而非生产库
 - [ ] **安全与文档**：未提交私密 `.env` 或临时产物；API 约定变更已写入 [`../architecture/api.md`](../architecture/api.md)，定时任务约定变更已写入 [`../architecture/worker.md`](../architecture/worker.md)
-- [ ] **待办核对**：已阅读 [`../backlog/`](../backlog/)；与本次一致的条目已完成并更新 `INDEX.md` 与明细，相似条目已询问用户
+- [ ] **待办闭环**：改造前已阅读 [`../backlog/`](../backlog/) 并勾选本次一致的已完成条目、询问相似条目；收尾时已将遗留未完成项及约定后续进行的事项登记回 `INDEX.md`（及对应明细）
 - [ ] **公共方法**：已查 [`shared.md`](./shared.md)；新写的跨调用方通用方法已登记，已删除的已从表中移除
