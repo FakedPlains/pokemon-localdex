@@ -12,8 +12,9 @@ import {
 } from "@pokemon-localdex/store-types/constants";
 import type { PokemonUsageData, PokemonUsageItem } from "@pokemon-localdex/store-types";
 import { getPokemonPreviewImage } from "../../utils/helpers.js";
-import { saveBoxConfig, saveTeam } from "../../utils/teamStorage.js";
+import { createTeamMemberSnapshot, saveBoxConfig, saveTeam } from "../../utils/teamStorage.js";
 import { flyPokemonToBox } from "../../utils/boxFly.ts";
+import { primeEntityCache } from "../../utils/entityHydration.ts";
 import { saveDamageTransfer } from "../../utils/usagePreset.ts";
 import { formatUsagePercent, pickDamagingUsageMoves } from "../../utils/usageLearnset.ts";
 import { convertEvsToSps } from "../../utils/statCalcModel";
@@ -305,26 +306,73 @@ export default function StatsTab({
 
   const buildConfig = useCallback(() => {
     const img = getPokemonPreviewImage({ images: display.images }) || getPokemonPreviewImage(detail);
+    const shinyUrl = display.images?.shinyOfficial?.url || display.images?.shinySprite?.url || "";
+    const nature = calcValues?.nature || "认真";
+    const champNature = calcValues?.champNature || nature;
+    const moveIds = loadout.moves
+      .map((m) => (m.id ? Number(m.id) : 0))
+      .filter((id) => id > 0);
+    const _movesInfo: Record<string, { moveId: number | null; type: string; category: string; power: string }> = {};
+    for (const m of loadout.moves) {
+      if (m.nameZh) {
+        _movesInfo[m.nameZh] = {
+          moveId: m.id ?? null,
+          type: m.type || "",
+          category: "",
+          power: "",
+        };
+      }
+    }
+
+    // 预热全局水合缓存，存盒子后立即可见
+    if (display.form?.id && detail.id) {
+      primeEntityCache({
+        pokemon: [{
+          pokemonId: Number(detail.id),
+          formId: Number(display.form.id),
+          formType: display.form.formType || "",
+          formName: display.form.displayNameZh || display.form.nameZh || "",
+          nameZh: detail.nameZh || "",
+          nameEn: detail.nameEn || "",
+          formNameEn: display.form.nameEn || "",
+          primaryType: display.primaryType || "",
+          secondaryType: display.secondaryType || "",
+          imageUrl: img?.url || "",
+          shinyImageUrl: shinyUrl,
+          baseStats: stats,
+        }],
+        items: loadout.itemId ? [{ id: Number(loadout.itemId), nameZh: loadout.itemName, imageUrl: loadout.itemImageUrl }] : [],
+        abilities: loadout.abilityId ? [{ id: Number(loadout.abilityId), nameZh: loadout.abilityName }] : [],
+        moves: loadout.moves
+          .filter((m) => m.id)
+          .map((m) => ({ id: Number(m.id), nameZh: m.nameZh, type: m.type || "" })),
+      });
+    }
+
     return {
       pokemonId: String(detail.id),
       formId: display.form?.id ? String(display.form.id) : "",
       formName: display.form?.nameZh || "",
       nameZh: display.form?.nameZh || detail.nameZh || "",
       level: calcValues?.level || 50,
-      nature: calcValues?.nature || "认真",
+      nature,
+      natureId: natureNameToId(nature) || 13,
       ivs: calcValues?.ivs || {},
       evs: calcValues?.evs || {},
       statMode: calcValues?.statMode || statMode,
       sps: calcValues?.sps || {},
-      champNature: calcValues?.champNature || "认真",
+      champNature,
+      champNatureId: natureNameToId(champNature) || 13,
+      moveIds,
       moves: loadout.moves.map((m) => m.nameZh),
+      _movesInfo,
       itemId: loadout.itemId,
       itemName: loadout.itemName,
       itemImageUrl: loadout.itemImageUrl,
       abilityId: loadout.abilityId,
       abilityName: loadout.abilityName,
       imageUrl: img?.url || "",
-      shinyImageUrl: display.images?.shinyOfficial?.url || display.images?.shinySprite?.url || "",
+      shinyImageUrl: shinyUrl,
       isShiny: false,
       primaryType: display.primaryType || "",
       secondaryType: display.secondaryType || "",
@@ -340,20 +388,22 @@ export default function StatsTab({
     setTimeout(() => setAddFeedback(""), 2000);
   }, [buildConfig]);
 
-  const handleAddToTeam = useCallback((team: { members?: Array<{ pokemonId: string; nameZh?: string; slot?: number; [k: string]: unknown }>; [k: string]: unknown }) => {
+  const handleAddToTeam = useCallback((team: { members?: Array<{ pokemonId: string | number; nameZh?: string; slot?: number; [k: string]: unknown }>; [k: string]: unknown }) => {
     const config = buildConfig();
     const members = [...(team.members || [])];
     if (members.length >= 6) {
       toast.error("该队伍已有 6 只宝可梦，无法继续添加。");
       return;
     }
-    const duplicate = members.find((m) => m.pokemonId === config.pokemonId);
+    const duplicate = members.find((m) => String(m.pokemonId) === String(config.pokemonId));
     if (duplicate) {
       toast.error(`该队伍中已存在「${config.nameZh || config.pokemonId}」，不能重复添加同一宝可梦。`);
       return;
     }
     const slot = members.length + 1;
-    members.push({ ...config, slot });
+    const snapshot = createTeamMemberSnapshot(config, slot);
+    if (!snapshot) return;
+    members.push(snapshot);
     saveTeam({ ...team, members });
     setShowTeamPicker(false);
     setAddFeedback("team");

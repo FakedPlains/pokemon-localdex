@@ -389,6 +389,38 @@ func TestServiceAgainstPostgres(t *testing.T) {
 		t.Fatalf("expected moves resolved, got %+v", resolved.Moves)
 	}
 
+	// Verify ID-only fast path in ResolveNames returns complete metadata including EN names & form info
+	resPokeID := resolved.Pokemon[0].PokemonID
+	resFormID := resolved.Pokemon[0].FormID
+	resPikaID := resolved.Pokemon[1].PokemonID
+	resItemID := resolved.Items[0].ID
+	resAbilityID := resolved.Abilities[0].ID
+	resMoveID := resolved.Moves[0].ID
+	resolvedByID, err := s.ResolveNames(ctx, ResolveNamesRequest{
+		Pokemon:   []ResolvePokemonQuery{{PokemonID: &resPokeID, FormID: &resFormID}, {PokemonID: &resPikaID}},
+		Items:     []ResolveEntityQuery{{ID: &resItemID}},
+		Abilities: []ResolveEntityQuery{{ID: &resAbilityID}},
+		Moves:     []ResolveEntityQuery{{ID: &resMoveID}},
+	})
+	if err != nil {
+		t.Fatalf("ResolveNames(id-only): %v", err)
+	}
+	if len(resolvedByID.Pokemon) != 2 || resolvedByID.Pokemon[0] == nil || resolvedByID.Pokemon[0].FormID != resFormID || resolvedByID.Pokemon[0].FormNameEn != "Indeedee-F" {
+		t.Fatalf("expected id-only Indeedee-F form resolved, got %+v", resolvedByID.Pokemon)
+	}
+	if resolvedByID.Pokemon[1] == nil || resolvedByID.Pokemon[1].PokemonID != resPikaID || resolvedByID.Pokemon[1].NameZh != "皮卡丘" {
+		t.Fatalf("expected id-only Pikachu default form resolved, got %+v", resolvedByID.Pokemon[1])
+	}
+	if resolvedByID.Items[0] == nil || resolvedByID.Items[0].ID != resItemID || resolvedByID.Items[0].NameEn == "" {
+		t.Fatalf("expected id-only item with nameEn resolved, got %+v", resolvedByID.Items)
+	}
+	if resolvedByID.Abilities[0] == nil || resolvedByID.Abilities[0].ID != resAbilityID || resolvedByID.Abilities[0].NameEn == "" {
+		t.Fatalf("expected id-only ability with nameEn resolved, got %+v", resolvedByID.Abilities)
+	}
+	if resolvedByID.Moves[0] == nil || resolvedByID.Moves[0].ID != resMoveID || resolvedByID.Moves[0].NameEn == "" {
+		t.Fatalf("expected id-only move with nameEn resolved, got %+v", resolvedByID.Moves)
+	}
+
 	// Verify canonical primary keys on pokemon, abilities, and moves
 	m622, err := s.GetMove(ctx, "622")
 	if err != nil || m622 == nil || m622.NameZh != "究极无敌大冲撞" || m622.Category != "物理" || m622.Number == nil || *m622.Number != 622 {

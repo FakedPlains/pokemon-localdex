@@ -17,6 +17,9 @@ interface TeamAnalysisPanelProps {
   teamName?: string;
   format?: string;
   compact?: boolean;
+  initialSubTab?: AnalysisSubTab;
+  externalSeasonId?: string;
+  onClickWeaknessType?: (typeName: string) => void;
 }
 
 type AnalysisSubTab = "defense" | "offense" | "speed" | "compliance";
@@ -46,14 +49,25 @@ export default function TeamAnalysisPanel({
   teamName,
   format,
   compact = false,
+  initialSubTab,
+  externalSeasonId,
+  onClickWeaknessType,
 }: TeamAnalysisPanelProps) {
-  const [subTab, setSubTab] = useState<AnalysisSubTab>("defense");
+  const [subTab, setSubTab] = useState<AnalysisSubTab>(initialSubTab || "defense");
   const [extraMoveInfo, setExtraMoveInfo] = useState<Record<string, { type?: string; category?: string; power?: number }>>({});
   const [baseStatsMap, setBaseStatsMap] = useState<Record<string, Record<string, number>>>({});
   const [seasons, setSeasons] = useState<ChampionsSeasonSummary[]>([]);
-  const [selectedSeasonId, setSelectedSeasonId] = useState<string>("");
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>(externalSeasonId ?? "");
   const [seasonRules, setSeasonRules] = useState<ChampionsSeasonRulesData | null>(null);
   const [rulesLoading, setRulesLoading] = useState(false);
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    if (externalSeasonId !== undefined) setSelectedSeasonId(externalSeasonId);
+  }, [externalSeasonId]);
 
   const validMembers = useMemo(
     () => (members || []).filter((m) => m && m.pokemonId),
@@ -68,7 +82,7 @@ export default function TeamAnalysisPanel({
         if (!cancelled) {
           const list = r?.data || [];
           setSeasons(list);
-          if (list.length > 0 && !selectedSeasonId) {
+          if (list.length > 0 && externalSeasonId === undefined && !selectedSeasonId) {
             setSelectedSeasonId(String(list[0].id));
           }
         }
@@ -253,7 +267,12 @@ export default function TeamAnalysisPanel({
               <div className="ta-summary-chips">
                 {defense.majorWeaknesses.length > 0 ? (
                   defense.majorWeaknesses.map((r) => (
-                    <span key={r.typeId} className="ta-summary-chip-wrap">
+                    <span
+                      key={r.typeId}
+                      className={`ta-summary-chip-wrap${onClickWeaknessType ? " ta-summary-chip-clickable" : ""}`}
+                      onClick={onClickWeaknessType ? () => onClickWeaknessType(r.typeName) : undefined}
+                      title={onClickWeaknessType ? `点击从盒子筛选抵抗「${r.typeName}」的宝可梦` : undefined}
+                    >
                       <TypeChip type={r.typeName} size="xs" />
                       <small>{r.weakTotal}弱</small>
                     </span>

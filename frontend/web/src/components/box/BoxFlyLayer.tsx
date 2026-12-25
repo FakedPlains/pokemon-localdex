@@ -9,30 +9,33 @@ interface FlyItem {
   imageUrl?: string;
   from: { x: number; y: number };
   to: { x: number; y: number };
+  toSelector: string;
 }
 
-export default function BoxFlyLayer({ onArrive }: { onArrive?: () => void }) {
+export default function BoxFlyLayer({ onArrive }: { onArrive?: (toSelector: string) => void }) {
   const [flies, setFlies] = useState<FlyItem[]>([]);
 
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<BoxFlyDetail>).detail || {};
+      const toSelector = detail.toSelector || ".box-fab";
       if (prefersReducedMotion()) {
-        onArrive?.();
+        onArrive?.(toSelector);
         return;
       }
-      const fab = document.querySelector(".box-fab");
+      const targetEl = document.querySelector(toSelector);
       const fromRect = detail.fromRect;
-      if (!fab || !fromRect) {
-        onArrive?.();
+      const toRect = detail.toRect || targetEl?.getBoundingClientRect() || null;
+      if (!toRect || !fromRect) {
+        onArrive?.(toSelector);
         return;
       }
-      const toRect = fab.getBoundingClientRect();
       const item: FlyItem = {
         id: Date.now() + Math.random(),
         imageUrl: detail.imageUrl,
         from: { x: fromRect.left + fromRect.width / 2, y: fromRect.top + fromRect.height / 2 },
         to: { x: toRect.left + toRect.width / 2, y: toRect.top + toRect.height / 2 },
+        toSelector,
       };
       setFlies((prev) => [...prev, item]);
     };
@@ -47,17 +50,17 @@ export default function BoxFlyLayer({ onArrive }: { onArrive?: () => void }) {
           <motion.div
             key={fly.id}
             className="box-fly-sprite"
-            initial={{ left: fly.from.x, top: fly.from.y, scale: 0.7, opacity: 0.9 }}
+            initial={{ left: fly.from.x, top: fly.from.y, scale: 0.72, opacity: 0.92 }}
             animate={{
               left: [fly.from.x, (fly.from.x + fly.to.x) / 2, fly.to.x],
-              top: [fly.from.y, Math.min(fly.from.y, fly.to.y) - 80, fly.to.y],
-              scale: [0.7, 1, 0.35],
+              top: [fly.from.y, Math.min(fly.from.y, fly.to.y) - 72, fly.to.y],
+              scale: [0.72, 1.04, 0.4],
               opacity: [0.95, 1, 0.2],
             }}
-            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
             onAnimationComplete={() => {
               setFlies((prev) => prev.filter((item) => item.id !== fly.id));
-              onArrive?.();
+              onArrive?.(fly.toSelector);
             }}
           >
             {fly.imageUrl

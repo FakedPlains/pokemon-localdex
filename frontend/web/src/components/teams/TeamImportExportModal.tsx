@@ -3,13 +3,16 @@ import Modal from "../Modal.tsx";
 import { useToast } from "../Toast.jsx";
 import { unifiedApi } from "../../utils/api.js";
 import {
+  createTeamMemberSnapshot,
   getBox,
   getTeams,
+  replaceAllLocalData,
   saveBoxConfig,
   saveTeam,
   resolveTeamMembers,
 } from "../../utils/teamStorage.js";
-import { notifyBoxChanged } from "../../utils/boxFly.ts";
+import { migrateRawLocalData } from "../../utils/migrateStorage.js";
+import { hydrateConfigs, primeEntityCache } from "../../utils/entityHydration.ts";
 import { createDefaultStats } from "../../utils/helpers.js";
 import {
   parseShowdownText,
@@ -108,81 +111,29 @@ export default function TeamImportExportModal({
     [teams, selectedTeamId],
   );
 
-  // 生成 Showdown 导出文本（英文模式下通过 /resolve-names 补齐标准英文名）
+  // 生成 Showdown 导出文本（统一经全局批量水合获取中英文标准名，免重复请求）
   useEffect(() => {
     if (!open || mode !== "export" || !selectedTeam) {
       setExportText("");
       return;
     }
-    const members = resolveTeamMembers(selectedTeam).filter((m: any) => m && m.pokemonId);
-    if (members.length === 0) {
+    const rawMembers = resolveTeamMembers(selectedTeam).filter((m: any) => m && m.pokemonId);
+    if (rawMembers.length === 0) {
       setExportText("");
-      return;
-    }
-
-    if (exportLang === "zh") {
-      setExportText(formatTeamToShowdown(members as ShowdownExportMember[], "zh"));
       return;
     }
 
     let cancelled = false;
     setExportLoading(true);
-
-    const allMoveNames: string[] = [];
-    const moveRanges: Array<{ start: number; count: number }> = [];
-    for (const m of members) {
-      const mvs = (m.moves || []).filter(Boolean);
-      moveRanges.push({ start: allMoveNames.length, count: mvs.length });
-      allMoveNames.push(...mvs);
-    }
-
-    unifiedApi<ResolveNamesApiResp>("/resolve-names", {
-      method: "POST",
-      body: JSON.stringify({
-        pokemon: members.map((m: any) => ({
-          pokemonId: Number(m.pokemonId) || undefined,
-          formId: Number(m.formId) || undefined,
-          query: m.nameZh || "",
-        })),
-        items: members.map((m: any) => ({
-          id: Number(m.itemId) || undefined,
-          query: m.itemName || "",
-        })),
-        abilities: members.map((m: any) => ({
-          id: Number(m.abilityId) || undefined,
-          query: m.abilityName || "",
-        })),
-        moves: allMoveNames.map((q) => ({ query: q })),
-      }),
-    })
-      .then((r) => {
+    hydrateConfigs(rawMembers)
+      .then((hydrated) => {
         if (cancelled) return;
-        const d = r?.data;
-        const enriched: ShowdownExportMember[] = members.map((m: any, idx: number) => {
-          const pk = d?.pokemon?.[idx];
-          const it = d?.items?.[idx];
-          const ab = d?.abilities?.[idx];
-          const range = moveRanges[idx];
-          const movesEn: string[] = [];
-          for (let j = 0; j < range.count; j++) {
-            const mv = d?.moves?.[range.start + j];
-            movesEn.push(mv?.nameEn || allMoveNames[range.start + j]);
-          }
-          return {
-            ...m,
-            nameEn: pk?.nameEn || m.nameEn,
-            formNameEn: pk?.formNameEn || pk?.nameEn || m.nameEn,
-            itemNameEn: it?.nameEn || m.itemName,
-            abilityNameEn: ab?.nameEn || m.abilityName,
-            movesEn,
-          };
-        });
-        setExportText(formatTeamToShowdown(enriched, "en"));
+        setExportText(formatTeamToShowdown(hydrated as unknown as ShowdownExportMember[], exportLang));
         setExportLoading(false);
       })
       .catch(() => {
         if (!cancelled) {
-          setExportText(formatTeamToShowdown(members as ShowdownExportMember[], "zh"));
+          setExportText("");
           setExportLoading(false);
         }
       });
@@ -216,6 +167,13 @@ export default function TeamImportExportModal({
       });
 
       const d = res.data;
+      primeEntityCache({
+        pokemon: (d.pokemon || []).filter(Boolean) as any,
+        items: (d.items || []).filter(Boolean) as any,
+        abilities: (d.abilities || []).filter(Boolean) as any,
+        moves: (d.moves || []).filter(Boolean) as any,
+      });
+
       const importedConfigs: any[] = [];
       const unmatchedNames: string[] = [];
 
@@ -228,43 +186,24 @@ export default function TeamImportExportModal({
         const it = d.items?.[idx];
         const ab = d.abilities?.[idx];
         const range = moveRanges[idx];
-        const resolvedMoves: string[] = [];
-        const movesInfo: Record<string, any> = {};
+        const resolvedMoveIds: number[] = [];
 
         for (let j = 0; j < range.count; j++) {
           const mv = d.moves?.[range.start + j];
-          const mvName = mv?.nameZh || allMoveNames[range.start + j];
-          resolvedMoves.push(mvName);
-          if (mv) {
-            movesInfo[mvName] = {
-              moveId: mv.id,
-              type: mv.type || "",
-              category: mv.category || "",
-              power: mv.power ?? 0,
-            };
-          }
+          if (mv?.id) resolvedMoveIds.push(mv.id);
         }
 
         const cfg = {
-          pokemonId: String(pk.pokemonId),
-          formId: pk.formId ? String(pk.formId) : "",
-          formName: pk.formName || "",
-          nameZh: pk.nameZh,
-          configName: s.nickname ? `${pk.nameZh} (${s.nickname})` : pk.nameZh,
-          primaryType: pk.primaryType || "",
-          secondaryType: pk.secondaryType || "",
-          imageUrl: pk.imageUrl || "",
-          baseStats: pk.baseStats || null,
+          pokemonId: pk.pokemonId,
+          formId: pk.formId,
+          configName: s.nickname || "",
           level: s.level || 50,
           isShiny: s.shiny || false,
           nature: s.nature || "认真",
-          abilityId: ab?.id ? String(ab.id) : "",
-          abilityName: ab?.nameZh || s.ability || "",
-          itemId: it?.id ? String(it.id) : "",
-          itemName: it?.nameZh || s.item || "",
-          itemImageUrl: it?.imageUrl || "",
-          moves: resolvedMoves,
-          _movesInfo: movesInfo,
+          teraType: s.teraType || "",
+          abilityId: ab?.id || null,
+          itemId: it?.id || null,
+          moveIds: resolvedMoveIds,
           ivs: { ...createDefaultStats("iv"), ...s.ivs },
           evs: { ...createDefaultStats("ev"), ...s.evs },
           statMode: "classic",
@@ -278,14 +217,14 @@ export default function TeamImportExportModal({
         return;
       }
 
-      // 全部保存到盒子以便复用
-      const savedBoxConfigs = importedConfigs.map((cfg) => saveBoxConfig({ ...cfg }));
+      // 全部以纯 ID 保存到盒子，队伍成员按策略 1 生成独立快照
+      const savedBoxConfigs = importedConfigs.map((cfg) => saveBoxConfig({ ...cfg })).filter(Boolean);
 
       if (importTarget === "team") {
-        const teamMembers = savedBoxConfigs.slice(0, 6).map((c, i) => ({
-          slot: i + 1,
-          configId: c.configId,
-        }));
+        const teamMembers = savedBoxConfigs
+          .slice(0, 6)
+          .map((c, i) => createTeamMemberSnapshot(c, i + 1))
+          .filter(Boolean);
         const teamName = importTeamName.trim() || `导入队伍 ${new Date().toLocaleDateString()}`;
         saveTeam({
           teamId: "",
@@ -330,7 +269,7 @@ export default function TeamImportExportModal({
     if (!selectedTeam) return;
     setGeneratingImg(true);
     try {
-      const members = resolveTeamMembers(selectedTeam);
+      const members = await hydrateConfigs(resolveTeamMembers(selectedTeam));
       const dataUrl = await generateTeamShareImage(selectedTeam.name, selectedTeam.format, members);
       setShareImgUrl(dataUrl);
     } catch (err: any) {
@@ -366,26 +305,24 @@ export default function TeamImportExportModal({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const parsed = parseLocalBackupPayload(String(reader.result || ""));
+        const migrated = await migrateRawLocalData(parsed.box, parsed.teams);
         if (backupMergeMode === "replace") {
-          localStorage.setItem("localdex_box", JSON.stringify(parsed.box));
-          localStorage.setItem("localdex_teams", JSON.stringify(parsed.teams));
+          replaceAllLocalData(migrated.box, migrated.teams);
         } else {
           // 合并模式：按 configId / teamId 去重追加
           const curBox = getBox();
           const curBoxIds = new Set(curBox.map((c: any) => c.configId));
-          const mergedBox = [...curBox, ...parsed.box.filter((c: any) => !curBoxIds.has(c.configId))];
+          const mergedBox = [...curBox, ...migrated.box.filter((c: any) => !curBoxIds.has(c.configId))];
           const curTeams = getTeams();
           const curTeamIds = new Set(curTeams.map((t: any) => t.teamId));
-          const mergedTeams = [...curTeams, ...parsed.teams.filter((t: any) => !curTeamIds.has(t.teamId))];
-          localStorage.setItem("localdex_box", JSON.stringify(mergedBox));
-          localStorage.setItem("localdex_teams", JSON.stringify(mergedTeams));
+          const mergedTeams = [...curTeams, ...migrated.teams.filter((t: any) => !curTeamIds.has(t.teamId))];
+          replaceAllLocalData(mergedBox, mergedTeams);
         }
-        notifyBoxChanged();
         onDataChanged();
-        toast.success(`备份恢复成功（${parsed.box.length} 个配置，${parsed.teams.length} 支队伍）`);
+        toast.success(`备份恢复成功（${migrated.box.length} 个配置，${migrated.teams.length} 支队伍）`);
         onClose();
       } catch (err: any) {
         toast.error(err?.message || "恢复失败");

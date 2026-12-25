@@ -52,9 +52,9 @@
 - **查询优先级**：
   - 宝可梦形态：`formId` → `pokemonId + formType` → `pokemonId` 默认形态 → 中文名 fallback。
   - 招式 / 特性 / 道具：`id` → 中文名 fallback。
-- **前端 state / localStorage 双字段存储**：同时保存数字 ID 与展示名（`pokemonId`+`nameZh`、`formId`+`formKey`/形态名、`abilityId`+`abilityName`、`itemId`+`itemName`、招式优先存 ID）。中文名仅用于展示和降级查询。
+- **前端 `localStorage` 纯 ID 存储与批量水合**：本地盒子（`localdex_box`）与队伍独立成员快照（`localdex_teams`）通过 `normalizeConfigForStorage()` 仅持久化数字 ID（`pokemonId`、`formId`、`itemId`、`abilityId`、`moveIds`、`natureId`、`champNatureId`、`teraTypeId`）与用户配置数值，剥离服务端名称、图片、属性与种族值冗余字段；页面展示统一经 `frontend/web/src/utils/entityHydration.ts` 合并去重后通过单次 `POST /api/resolve-names` 批量水合并内存缓存。
 - **招式表接口规范**：前端消费 `learnset/meta` 返回的 `forms: LearnsetFormMeta[]`，请求招式表时必须使用 `formId` 参数（旧 `formKeys` / `formType` / `form` 参数已废弃移除）。
-- **localStorage 迁移**：`frontend/web/src/main.jsx` 启动时异步执行迁移（当前版本 **v4**，标记 `localdex_migration_v4`），通过 `resolveFormId()` 多级匹配将旧中文 `formKey` 迁移到 `formId`，完成后派发 `localdex-migration-done` 事件。
+- **localStorage 迁移**：`frontend/web/src/main.jsx` 启动时异步执行迁移（当前版本 **v7**，标记 `localdex_migration_v7`），将旧名称/旧 `configId` 引用通过单次 `POST /api/resolve-names` 批量归一化为纯 ID 独立快照，完成后派发 `localdex-migration-done` 事件。
 
 ### 3.3 Schema 或 API 可见字段变更 5 步链路
 1. 修改 `backend/schema/schema.postgres.sql`（若涉及存量表变更，同步补充 `backend/schema/migrations/` 幂等增量 SQL）。
@@ -144,3 +144,4 @@
 - [ ] **安全与文档**：未提交私密 `.env` 或临时产物；API 约定变更已写入 [`../architecture/api.md`](../architecture/api.md)，定时任务约定变更已写入 [`../architecture/worker.md`](../architecture/worker.md)
 - [ ] **待办闭环**：改造前已阅读 [`../backlog/`](../backlog/) 并勾选本次一致的已完成条目、询问相似条目；收尾时已将遗留未完成项及约定后续进行的事项登记回 `INDEX.md`（及对应明细）
 - [ ] **公共方法**：已查 [`shared.md`](./shared.md)；新写的跨调用方通用方法已登记，已删除的已从表中移除
+- [ ] **复杂代码注释**：复杂逻辑已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 9 条补充必要注释（英文为主、关键中文领域词括注），且已同步更新或清理过时注释

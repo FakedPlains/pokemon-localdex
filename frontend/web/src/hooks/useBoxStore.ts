@@ -1,24 +1,22 @@
 import { useEffect, useState } from "react";
-import { getBox } from "../utils/teamStorage.js";
-import { BOX_CHANGED_EVENT } from "../utils/boxFly.ts";
+import { getBox, getTeams } from "../utils/teamStorage.js";
+import { BOX_CHANGED_EVENT, TEAMS_CHANGED_EVENT } from "../utils/boxFly.ts";
+import { useHydratedConfigs, type HydratedPokemonConfig, type StoredLikeConfig } from "../utils/entityHydration.ts";
 
-export interface BoxConfigItem {
-  configId?: string;
-  pokemonId?: string;
-  nameZh?: string;
-  configName?: string;
-  formName?: string;
-  formId?: string | number;
-  imageUrl?: string;
-  itemName?: string;
-  abilityName?: string;
-  primaryType?: string;
-  secondaryType?: string;
-  [key: string]: unknown;
+export type BoxConfigItem = HydratedPokemonConfig;
+
+export interface StoredTeam {
+  teamId: string;
+  name: string;
+  format: "singles" | "doubles" | string;
+  seasonId?: number | null;
+  members: StoredLikeConfig[];
+  createdAt?: number;
+  updatedAt?: number;
 }
 
-export function useBoxStore(): { box: BoxConfigItem[]; count: number } {
-  const [box, setBox] = useState<BoxConfigItem[]>(() => getBox());
+export function useRawBoxStore(): { box: StoredLikeConfig[]; count: number } {
+  const [box, setBox] = useState<StoredLikeConfig[]>(() => getBox());
 
   useEffect(() => {
     const refresh = () => setBox(getBox());
@@ -33,4 +31,28 @@ export function useBoxStore(): { box: BoxConfigItem[]; count: number } {
   }, []);
 
   return { box, count: box.length };
+}
+
+export function useBoxStore(): { box: BoxConfigItem[]; count: number; loading: boolean } {
+  const { box: rawBox, count } = useRawBoxStore();
+  const { items, loading } = useHydratedConfigs(rawBox);
+  return { box: items, count, loading };
+}
+
+export function useTeamsStore(): { teams: StoredTeam[]; count: number } {
+  const [teams, setTeams] = useState<StoredTeam[]>(() => getTeams());
+
+  useEffect(() => {
+    const refresh = () => setTeams(getTeams());
+    window.addEventListener(TEAMS_CHANGED_EVENT, refresh);
+    window.addEventListener("localdex-migration-done", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(TEAMS_CHANGED_EVENT, refresh);
+      window.removeEventListener("localdex-migration-done", refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
+  return { teams, count: teams.length };
 }

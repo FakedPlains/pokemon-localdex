@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { unifiedApi } from "../../utils/api.js";
 import { createLatestRequestGuard } from "../../utils/latestRequest.ts";
+import { hydrateConfigs } from "../../utils/entityHydration.ts";
 
 const EMPTY_MOVES = ["", "", "", ""];
 
@@ -155,41 +156,72 @@ export default function useDamageMoves() {
   }, [defMoves, defMovesInfo]);
 
   const syncMovesFromConfig = useCallback((cfg, side) => {
-    const moves = cfg.moves || EMPTY_MOVES;
-    const info = { ...(cfg._movesInfo || {}) };
     const syncGuard = side === "atk" ? atkSyncGuardRef.current : defSyncGuardRef.current;
     const token = syncGuard.next();
 
-    if (side === "atk") {
-      setAtkMoves(moves);
-      setAtkMovesInfo(info);
-      setAtkSelectedSlot(null);
-    } else {
-      setDefMoves(moves);
-      setDefMovesInfo(info);
-      setDefSelectedSlot(null);
+    const applyMoves = (movesList, infoObj) => {
+      const padded = [0, 1, 2, 3].map((i) => movesList[i] || "");
+      if (side === "atk") {
+        setAtkMoves(padded);
+        setAtkMovesInfo(infoObj);
+        setAtkSelectedSlot(null);
+      } else {
+        setDefMoves(padded);
+        setDefMovesInfo(infoObj);
+        setDefSelectedSlot(null);
+      }
+    };
+
+    const rawMoves = Array.isArray(cfg.moves) ? cfg.moves : [];
+    const rawMoveIds = Array.isArray(cfg.moveIds) ? cfg.moveIds.filter((id) => Number(id) > 0) : [];
+    const info = { ...(cfg._movesInfo || {}) };
+
+    // 如果只传了纯 ID 的 moveIds（未带招式名），走单次批量水合
+    if (rawMoves.filter(Boolean).length === 0 && rawMoveIds.length > 0) {
+      applyMoves(EMPTY_MOVES, {});
+      hydrateConfigs([cfg]).then(([hydrated]) => {
+        if (!token.isCurrent() || !hydrated) return;
+        applyMoves(hydrated.moves || EMPTY_MOVES, hydrated._movesInfo || {});
+      }).catch(() => {});
+      return;
     }
 
-    const missing = moves.filter((name) => name && (!info[name] || !info[name].type));
+    applyMoves(rawMoves, info);
+
+    const missing = rawMoves.filter((name) => name && (!info[name] || !info[name].type));
     if (missing.length === 0) return;
 
-    for (const name of missing) {
-      const moveId = info[name]?.moveId;
-      fetchMoveDetail(name, moveId, token.signal).then((found) => {
-        if (!token.isCurrent() || !found) return;
-        const patch = {
-          moveId: found.id || moveId,
+    // 合并缺失招式为单次批量解析请求
+    unifiedApi("/resolve-names", {
+      method: "POST",
+      body: JSON.stringify({
+        moves: missing.map((name) => {
+          const mid = Number(info[name]?.moveId || 0);
+          return mid > 0 ? { id: mid } : { query: name };
+        }),
+      }),
+      signal: token.signal,
+    }).then((r) => {
+      if (!token.isCurrent() || !r?.data?.moves) return;
+      const patchMap = {};
+      r.data.moves.forEach((found, idx) => {
+        if (!found) return;
+        const name = missing[idx];
+        patchMap[name] = {
+          ...(info[name] || {}),
+          moveId: found.id,
           type: found.type || "",
           power: found.power ?? 0,
           category: found.category || "",
         };
-        if (side === "atk") {
-          setAtkMovesInfo((prev) => ({ ...prev, [name]: { ...prev[name], ...patch } }));
-        } else {
-          setDefMovesInfo((prev) => ({ ...prev, [name]: { ...prev[name], ...patch } }));
-        }
-      }).catch(() => {});
-    }
+      });
+      if (Object.keys(patchMap).length === 0) return;
+      if (side === "atk") {
+        setAtkMovesInfo((prev) => ({ ...prev, ...patchMap }));
+      } else {
+        setDefMovesInfo((prev) => ({ ...prev, ...patchMap }));
+      }
+    }).catch(() => {});
   }, []);
 
   const clearAttackerMoves = useCallback(() => {

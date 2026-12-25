@@ -1,25 +1,63 @@
 import { useCallback, useEffect, useState } from "react";
-import { useBoxStore } from "../../hooks/useBoxStore";
-import { getBox } from "../../utils/teamStorage.js";
+import { useBoxStore, type BoxConfigItem } from "../../hooks/useBoxStore";
+import { useIsNarrow } from "../../hooks/useIsNarrow";
+import { useBoxWorkspace } from "../../contexts/BoxWorkspaceContext";
+import { createTeamMemberSnapshot, getBox, saveTeam } from "../../utils/teamStorage.js";
 import { BOX_CHANGED_EVENT } from "../../utils/boxFly.ts";
+import { useToast } from "../Toast.jsx";
 import BoxFab from "./BoxFab";
 import BoxDrawer from "./BoxDrawer";
 import BoxFlyLayer from "./BoxFlyLayer";
+import BoxManagerModal from "./BoxManagerModal";
+import MemberEditorDrawer from "../teams/MemberEditorDrawer";
+import TeamPickerModal from "../pokedex/TeamPickerModal.jsx";
 
 export default function BoxHost() {
-  const { box, count } = useBoxStore();
-  const [open, setOpen] = useState(false);
+  const toast = useToast();
+  const isNarrow = useIsNarrow();
+  const { box, count, loading } = useBoxStore();
+  const {
+    route,
+    drawerOpen,
+    pickSlot,
+    resistTypeFilter,
+    managerOpen,
+    editorTarget,
+    teamBridge,
+    toggleBoxDrawer,
+    closeBoxDrawer,
+    setPickSlot,
+    setResistTypeFilter,
+    openBoxManager,
+    closeBoxManager,
+    openBoxEditor,
+    closeEditor,
+  } = useBoxWorkspace();
+
   const [bouncing, setBouncing] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [pickingTeamFor, setPickingTeamFor] = useState<BoxConfigItem | null>(null);
 
-  const bounce = useCallback(() => {
-    setBouncing(true);
-    window.setTimeout(() => setBouncing(false), 420);
+  const handleFlyArrive = useCallback((toSelector: string) => {
+    if (toSelector === ".box-fab") {
+      setBouncing(true);
+      window.setTimeout(() => setBouncing(false), 420);
+      return;
+    }
+    const el = document.querySelector(toSelector);
+    if (el) {
+      el.classList.remove("team-slot-arrive-pulse");
+      // 强制回流以重播动画
+      void (el as HTMLElement).offsetWidth;
+      el.classList.add("team-slot-arrive-pulse");
+      window.setTimeout(() => el.classList.remove("team-slot-arrive-pulse"), 650);
+    }
   }, []);
 
   useEffect(() => {
     const onChanged = () => {
-      const latest = getBox().at(-1);
+      const boxList = getBox();
+      const latest = boxList[boxList.length - 1];
       if (latest?.configId) setHighlightId(String(latest.configId));
     };
     window.addEventListener(BOX_CHANGED_EVENT, onChanged);
@@ -32,11 +70,75 @@ export default function BoxHost() {
     return () => window.clearTimeout(timer);
   }, [highlightId]);
 
+  // 路由切离队伍页时自动收起停靠态抽屉，避免遮挡其他页面
+  useEffect(() => {
+    if (route !== "teams" && drawerOpen) {
+      closeBoxDrawer();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route]);
+
+  const handlePickTeamConfirm = useCallback((team: { teamId: string; name?: string; members?: Array<{ pokemonId?: string | number }> }) => {
+    if (!pickingTeamFor) return;
+    const members = [...(team.members || [])];
+    if (members.length >= 6) {
+      toast.error("该队伍已有 6 只宝可梦，无法继续添加。");
+      return;
+    }
+    if (members.some((m) => String(m.pokemonId) === String(pickingTeamFor.pokemonId))) {
+      toast.error(`「${team.name || "该队伍"}」中已存在「${pickingTeamFor.nameZh || pickingTeamFor.pokemonId}」。`);
+      return;
+    }
+    const snapshot = createTeamMemberSnapshot(pickingTeamFor, members.length + 1);
+    if (!snapshot) return;
+    saveTeam({ ...team, members: [...members, snapshot] });
+    setPickingTeamFor(null);
+    toast.success(`已将「${pickingTeamFor.configName || pickingTeamFor.nameZh}」加入「${team.name || "未命名队伍"}」`);
+  }, [pickingTeamFor, toast]);
+
+  // 在队伍页桌面端使用无遮罩停靠模式；其余情况用标准遮罩抽屉
+  const drawerMode: "overlay" | "docked" = route === "teams" && !isNarrow && Boolean(teamBridge)
+    ? "docked"
+    : "overlay";
+
   return (
     <>
-      <BoxFab count={count} bouncing={bouncing} onClick={() => setOpen(true)} />
-      <BoxDrawer open={open} onClose={() => setOpen(false)} box={box} highlightId={highlightId} />
-      <BoxFlyLayer onArrive={bounce} />
+      <BoxFab count={count} bouncing={bouncing} active={drawerOpen} onClick={toggleBoxDrawer} />
+      <BoxDrawer
+        open={drawerOpen}
+        mode={drawerMode}
+        onClose={closeBoxDrawer}
+        box={box}
+        loading={loading}
+        highlightId={highlightId}
+        teamBridge={teamBridge}
+        pickSlot={pickSlot}
+        onClearPickSlot={() => setPickSlot(null)}
+        resistTypeFilter={resistTypeFilter}
+        onResistTypeFilterChange={setResistTypeFilter}
+        onOpenManager={openBoxManager}
+        onNewConfig={() => openBoxEditor(null, true)}
+        onEditConfig={(cfg) => openBoxEditor(cfg, false)}
+        onPickTeamForConfig={(cfg) => setPickingTeamFor(cfg)}
+      />
+      <BoxManagerModal
+        open={managerOpen}
+        onClose={closeBoxManager}
+        box={box}
+        onNewConfig={() => openBoxEditor(null, true)}
+        onEditConfig={(cfg) => openBoxEditor(cfg, false)}
+        onAddToTeam={teamBridge ? (cfg) => {
+          teamBridge.onAddFromBox(cfg, pickSlot);
+        } : (cfg) => setPickingTeamFor(cfg)}
+      />
+      <MemberEditorDrawer target={editorTarget} onClose={closeEditor} />
+      {pickingTeamFor && (
+        <TeamPickerModal
+          onSelect={handlePickTeamConfirm}
+          onClose={() => setPickingTeamFor(null)}
+        />
+      )}
+      <BoxFlyLayer onArrive={handleFlyArrive} />
     </>
   );
 }

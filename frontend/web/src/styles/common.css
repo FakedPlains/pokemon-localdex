@@ -63,6 +63,25 @@
   flex-shrink: 0;
 }
 
+.toast-action-btn {
+  margin-left: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.72);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.toast-action-btn:hover {
+  background: #fff;
+  transform: translateY(-1px);
+}
+
 .toast-error .toast-icon { color: #cf1322; }
 .toast-success .toast-icon { color: #237804; }
 .toast-info .toast-icon { color: #1d39c4; }

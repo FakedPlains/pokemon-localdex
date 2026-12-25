@@ -201,7 +201,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `useApi` | `hooks/useApi.ts` | 路径变化时请求一次（带 `AbortController` 取消旧请求），返回 `data` / `loading` / `error` |
 | `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动（上下方向并发互不阻塞）；`initialOffset == null` 时先不请求 |
 | `useIsNarrow` | `hooks/useIsNarrow.ts` | 视口宽度 ≤ 900px 时为 true |
-| `useBoxStore` | `hooks/useBoxStore.ts` | 读取本地盒子并监听 `localdex-box-changed` / 迁移完成 |
+| `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
 | `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
 | `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 用当前配置对使用率前列主流对手做页内简要算伤 |
 | `usePokemonTheme` | `hooks/usePokemonTheme.ts` | 宝可梦详情页动态主题（属性色首屏 + 立绘 Canvas 取色渐进增强与缓存） |
@@ -231,9 +231,10 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `parseShowdownText` | `utils/showdownFormat.ts` | Showdown / Pokepaste 文本 → 配置数组 |
 | `formatPokemonToShowdown` / `formatTeamToShowdown` | `utils/showdownFormat.ts` | 单只或整队导出 |
 | `createLocalBackupPayload` / `parseLocalBackupPayload` | `utils/showdownFormat.ts` | 盒子与队伍的 JSON 备份 |
-| `getBox` / `saveBoxConfig` / `getTeams` / `saveTeam` / `resolveTeamMembers` | `utils/teamStorage.js` | 浏览器 `localStorage` 中的盒子与队伍；盒子写入后派发 `localdex-box-changed` |
-| `notifyBoxChanged` / `flyPokemonToBox` | `utils/boxFly.ts` | 通知盒子变更；从点击位置飞入右下角盒子按钮 |
-| `runMigrationIfNeeded` | `utils/migrateStorage.js` | 启动时把旧 `formKey` 迁到 `formId` |
+| `getBox` / `saveBoxConfig` / `getTeams` / `saveTeam` / `resolveTeamMembers` / `normalizeConfigForStorage` / `createTeamMemberSnapshot` / `syncMemberToBox` / `replaceAllLocalData` | `utils/teamStorage.js` | 浏览器 `localStorage` 中的纯 ID 盒子与独立快照队伍；写入后派发 `localdex-box-changed` / `localdex-teams-changed` |
+| `hydrateConfigs` / `hydrateConfigSync` / `primeEntityCache` / `useHydratedConfigs` | `utils/entityHydration.ts` | 全局内存缓存 + 单次 `POST /api/resolve-names` 批量按 ID 水合宝可梦形态、道具、特性与招式元数据 |
+| `notifyBoxChanged` / `notifyTeamsChanged` / `flyPokemonToBox` / `flyPokemonToTarget` | `utils/boxFly.ts` | 通知盒子/队伍变更；支持双向抛物线飞入动画（飞向右下角盒子或目标队伍槽位） |
+| `runMigrationIfNeeded` / `migrateRawLocalData` | `utils/migrateStorage.js` | 启动时与旧备份导入时单次批量解析并归一化为 v7 纯 ID 独立快照结构 |
 | `analyzeTeamDefense` / `analyzeTeamOffense` / `analyzeTeamSpeed` | `utils/teamAnalysis.ts` | 队伍联防、打击面、速度轴 |
 | `validateTeamCompliance` | `utils/teamAnalysis.ts` | 用赛季规则里的 ID 列表做合规检查 |
 | `calcMemberDefenseMultiplier` | `utils/teamAnalysis.ts` | 单只成员对某属性的防御倍率 |
@@ -271,8 +272,10 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `PokemonEditor` | `components/PokemonEditor.jsx` | 性格、努力值、招式等编辑 |
 | `PokemonPickerList` | `components/PokemonPickerList.jsx` | 选宝可梦列表 |
 | `StatCalculator` | `components/StatCalculator.jsx` | 能力值计算器 |
-| `BoxHost` / `BoxFab` / `BoxDrawer` | `components/box/` | 全局盒子悬浮按钮与只读右侧抽屉 |
-| `SideDrawer` | `components/layout/SideDrawer.tsx` | 左右侧滑抽屉，Esc / 遮罩关闭 |
+| `BoxWorkspaceProvider` / `useBoxWorkspace` | `contexts/BoxWorkspaceContext.tsx` | 全局盒子抽屉、队伍页停靠联动、抗性补盲筛选与成员编辑抽屉状态中枢 |
+| `BoxHost` / `BoxFab` / `BoxDrawer` / `BoxManagerModal` | `components/box/` | 全局三态情境盒子悬浮按钮、停靠/遮罩联动抽屉与全屏整理弹层 |
+| `MemberEditorDrawer` / `TeamSidebar` / `TeamHealthBar` / `TeamMemberSlot` | `components/teams/` | 队伍 Bento 工作台组件：右侧编辑抽屉、左栏队伍列表、实时联防健康条与支持拖拽的 6 槽成员卡 |
+| `SideDrawer` | `components/layout/SideDrawer.tsx` | 左右侧滑抽屉，支持 `overlay`（Esc/遮罩关闭）与 `docked`（无遮罩停靠）双模式 |
 | `MobileDetailShell` | `components/layout/MobileDetailShell.tsx` | 窄屏整页详情壳，左上三条杠打开列表 |
 | `HamburgerButton` | `components/layout/HamburgerButton.tsx` | 三条杠按钮 |
 | `MoveDetailContent` / `AbilityDetailContent` / `ItemDetailContent` / `FieldEffectDetailContent` | `components/catalog/` | 资料库详情正文，桌面展开与窄屏整页共用 |

@@ -88,7 +88,7 @@ func (s *Store) FindMovesByIDs(ctx context.Context, moveIDs []int) ([]MoveModel,
 	for _, chunk := range chunkInts(ids, inChunkSize) {
 		var rows []MoveModel
 		if err := s.gdb.WithContext(ctx).
-			Select("id", "name_zh", "type_name", "category", "power", "accuracy", "pp", "description").
+			Select("id", "name_zh", "name_en", "type_name", "category", "power", "accuracy", "pp", "description").
 			Where("id IN ?", chunk).
 			Find(&rows).Error; err != nil {
 			return nil, err

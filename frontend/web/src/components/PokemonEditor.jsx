@@ -2,10 +2,11 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { unifiedApi } from "../utils/api.js";
 import { isAbortError } from "../utils/latestRequest.ts";
-import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
+import { STAT_KEYS, natureNameToId } from "@pokemon-localdex/store-types/constants";
 import { createDefaultStats, getPokemonPreviewImage } from "../utils/helpers.js";
 import { proxyImageUrl } from "../utils/imageProxy.js";
 import { calculateFinalStat } from "../utils/statCalcModel";
+import { primeEntityCache } from "../utils/entityHydration.ts";
 import StatCalculator from "./StatCalculator.jsx";
 
 /**
@@ -166,6 +167,25 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
         const shinyObj = imgs?.shiny || imgs?.shinyOfficial || imgs?.shinySprite;
         const shinyUrl = shinyObj?.url || (typeof shinyObj === "string" ? shinyObj : "");
         const detailBaseStats = selectedForm?.baseStats || r.data?.baseStats;
+        const officialUrl = (imgs?.official || imgs?.sprite)?.url || getPokemonPreviewImage(r.data)?.url || "";
+        if (selectedForm?.id && r.data?.id) {
+          primeEntityCache({
+            pokemon: [{
+              pokemonId: Number(r.data.id),
+              formId: Number(selectedForm.id),
+              formType: selectedForm.formType || "",
+              formName: selectedForm.displayNameZh || selectedForm.nameZh || "",
+              nameZh: r.data.nameZh || "",
+              nameEn: r.data.nameEn || "",
+              formNameEn: selectedForm.nameEn || "",
+              primaryType: selectedForm.primaryType || r.data.primaryType || "",
+              secondaryType: selectedForm.secondaryType || r.data.secondaryType || "",
+              imageUrl: officialUrl,
+              shinyImageUrl: shinyUrl,
+              baseStats: detailBaseStats || null,
+            }],
+          });
+        }
         const updates = {};
         // 补全 formId
         if ((!config.formId || String(config.formId) !== String(selectedForm?.id)) && selectedForm?.id) updates.formId = String(selectedForm.id);
@@ -256,6 +276,24 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
       abilityId: defaultAbilityId,
       abilityName: defaultAbilityName,
     };
+    if (form.id && pokemonDetail.id) {
+      primeEntityCache({
+        pokemon: [{
+          pokemonId: Number(pokemonDetail.id),
+          formId: Number(form.id),
+          formType: form.formType || "",
+          formName: form.displayNameZh || form.nameZh || "",
+          nameZh: pokemonDetail.nameZh || "",
+          nameEn: pokemonDetail.nameEn || "",
+          formNameEn: form.nameEn || "",
+          primaryType: updates.primaryType,
+          secondaryType: updates.secondaryType,
+          imageUrl: updates.imageUrl,
+          shinyImageUrl: shinyUrl,
+          baseStats: updates.baseStats,
+        }],
+      });
+    }
     // 形态绑定道具：自动设置/清除道具
     if (form.requiredItem) {
       updates.itemId = form.requiredItem.id ? String(form.requiredItem.id) : "";
@@ -371,13 +409,40 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
   }, [pokemonDetail, currentForm]);
 
   const handleMove = (moveIndex, value, moveOpt) => {
-    const draft = { ...config, moves: [...(config.moves || ["", "", "", ""])] };
-    draft.moves[moveIndex] = value;
-    // 保存招式类型信息以便展示
+    const nextMoves = [...(config.moves || ["", "", "", ""])];
+    while (nextMoves.length < 4) nextMoves.push("");
+    nextMoves[moveIndex] = value || "";
+
+    const nextMoveIds = [0, 1, 2, 3].map((i) => {
+      if (i === moveIndex) return moveOpt?.moveId ? Number(moveOpt.moveId) : 0;
+      const existingId = Number(config.moveIds?.[i] || 0);
+      if (existingId > 0) return existingId;
+      const mvName = nextMoves[i];
+      return mvName ? Number(config._movesInfo?.[mvName]?.moveId || 0) : 0;
+    });
+
+    const draft = { ...config, moves: nextMoves, moveIds: nextMoveIds };
+    // 保存招式类型信息以便展示，同时预热全局缓存
     if (moveOpt && value) {
       const movesInfo = { ...(config._movesInfo || {}) };
-      movesInfo[value] = { moveId: moveOpt.moveId ?? null, type: moveOpt.moveType || "", power: moveOpt.movePower ?? "", category: moveOpt.moveCategory || "" };
+      movesInfo[value] = {
+        moveId: moveOpt.moveId ?? null,
+        type: moveOpt.moveType || "",
+        power: moveOpt.movePower ?? "",
+        category: moveOpt.moveCategory || "",
+      };
       draft._movesInfo = movesInfo;
+      if (moveOpt.moveId) {
+        primeEntityCache({
+          moves: [{
+            id: Number(moveOpt.moveId),
+            nameZh: value,
+            type: moveOpt.moveType || "",
+            category: moveOpt.moveCategory || "",
+            power: moveOpt.movePower ?? null,
+          }],
+        });
+      }
     }
     onChange(draft);
   };
@@ -385,13 +450,26 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
   const handleStatChange = useCallback(({ level, nature, ivs, evs, statMode, sps, champNature }) => {
     onChange((prev) => {
       if (prev.level === level && prev.nature === nature &&
+          prev.champNature === (champNature || nature) &&
           prev.statMode === statMode &&
           JSON.stringify(prev.ivs) === JSON.stringify(ivs) &&
           JSON.stringify(prev.evs) === JSON.stringify(evs) &&
           JSON.stringify(prev.sps) === JSON.stringify(sps)) {
         return prev;
       }
-      return { ...prev, level, nature, ivs, evs, statMode: statMode || "classic", sps: sps || {}, champNature: champNature || nature };
+      const nextChampNature = champNature || nature;
+      return {
+        ...prev,
+        level,
+        nature,
+        natureId: natureNameToId(nature) || 13,
+        champNature: nextChampNature,
+        champNatureId: natureNameToId(nextChampNature) || 13,
+        ivs,
+        evs,
+        statMode: statMode || "classic",
+        sps: sps || {},
+      };
     });
   }, [onChange]);
 
@@ -426,6 +504,7 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
       return moveSearchResults.map((m) => ({
         value: m.nameZh || String(m.id),
         label: m.nameZh || String(m.id),
+        moveId: m.id ?? null,
         moveType: m.type || "",
         moveCategory: m.category || "",
         movePower: m.power ?? null,
@@ -521,15 +600,21 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
                 {abilityGroups.normal.map((ab) => (
                   <button
                     key={ab.name}
-                    className={`te-ability-tab${(config.abilityName || config.abilityId) === ab.name || config.abilityId === String(ab.id) ? " te-ability-tab-active" : ""}`}
-                    onClick={() => onChange((prev) => ({ ...prev, abilityId: ab.id ? String(ab.id) : "", abilityName: ab.name }))}
+                    className={`te-ability-tab${(config.abilityName || String(config.abilityId || "")) === ab.name || (ab.id && String(config.abilityId || "") === String(ab.id)) ? " te-ability-tab-active" : ""}`}
+                    onClick={() => {
+                      if (ab.id) primeEntityCache({ abilities: [{ id: Number(ab.id), nameZh: ab.name }] });
+                      onChange((prev) => ({ ...prev, abilityId: ab.id ? String(ab.id) : "", abilityName: ab.name }));
+                    }}
                   >{ab.name}</button>
                 ))}
                 {abilityGroups.hidden.map((ab) => (
                   <button
                     key={ab.name}
-                    className={`te-ability-tab te-ability-tab-hidden${(config.abilityName || config.abilityId) === ab.name || config.abilityId === String(ab.id) ? " te-ability-tab-active" : ""}`}
-                    onClick={() => onChange((prev) => ({ ...prev, abilityId: ab.id ? String(ab.id) : "", abilityName: ab.name }))}
+                    className={`te-ability-tab te-ability-tab-hidden${(config.abilityName || String(config.abilityId || "")) === ab.name || (ab.id && String(config.abilityId || "") === String(ab.id)) ? " te-ability-tab-active" : ""}`}
+                    onClick={() => {
+                      if (ab.id) primeEntityCache({ abilities: [{ id: Number(ab.id), nameZh: ab.name }] });
+                      onChange((prev) => ({ ...prev, abilityId: ab.id ? String(ab.id) : "", abilityName: ab.name }));
+                    }}
                     title="隐藏特性"
                   >{ab.name}<span className="te-ha-badge">HA</span></button>
                 ))}
@@ -664,8 +749,16 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
               {panelFilteredItems.map((opt) => (
                 <div
                   key={opt.value}
-                  className={`cfg-item-panel-row${config.itemId === opt.value ? " cfg-item-panel-row-active" : ""}`}
-                  onClick={() => { const draft = { ...config, itemId: opt.value, itemName: opt.nameZh || opt.label, itemImageUrl: opt.imageUrl }; onChange(draft); setActivePanel(null); setPanelSearch(""); }}
+                  className={`cfg-item-panel-row${String(config.itemId || "") === String(opt.value) ? " cfg-item-panel-row-active" : ""}`}
+                  onClick={() => {
+                    if (opt.value) {
+                      primeEntityCache({ items: [{ id: Number(opt.value), nameZh: opt.nameZh || opt.label, imageUrl: opt.imageUrl || "" }] });
+                    }
+                    const draft = { ...config, itemId: opt.value, itemName: opt.nameZh || opt.label, itemImageUrl: opt.imageUrl };
+                    onChange(draft);
+                    setActivePanel(null);
+                    setPanelSearch("");
+                  }}
                 >
                   <div className="cfg-item-panel-img">
                     {opt.imageUrl && <img src={proxyImageUrl(opt.imageUrl)} alt="" loading="lazy" />}

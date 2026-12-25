@@ -41,7 +41,7 @@ export default function BoxListRow({ config, onEdit, onDelete, onDuplicate }) {
   }, [menuOpen]);
 
   useEffect(() => {
-    if (config.imageUrl || !config.pokemonId) return;
+    if (config._hydrated || config.imageUrl || !config.pokemonId) return;
     let cancelled = false;
     unifiedApi(`/pokemon/${config.pokemonId}`).then((r) => {
       if (cancelled) return;
@@ -62,7 +62,7 @@ export default function BoxListRow({ config, onEdit, onDelete, onDuplicate }) {
   }, [config.pokemonId, config.imageUrl]);
 
   useEffect(() => {
-    if (config.itemImageUrl || !config.itemId) return;
+    if (config._hydrated || config.itemImageUrl || !config.itemId) return;
     let cancelled = false;
     unifiedApi(`/items/${config.itemId}`).then((r) => {
       if (cancelled) return;

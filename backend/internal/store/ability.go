@@ -76,7 +76,7 @@ func (s *Store) FindAbilitiesByIDs(ctx context.Context, abilityIDs []int) ([]Abi
 	for _, chunk := range chunkInts(ids, inChunkSize) {
 		var rows []AbilityModel
 		if err := s.gdb.WithContext(ctx).
-			Select("id", "name_zh", "description").
+			Select("id", "name_zh", "name_en", "description").
 			Where("id IN ?", chunk).
 			Find(&rows).Error; err != nil {
 			return nil, err

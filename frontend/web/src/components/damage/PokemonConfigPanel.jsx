@@ -11,7 +11,9 @@ import { isAbortError } from "../../utils/latestRequest.ts";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
 import SearchSelect from "../SearchSelect.jsx";
 import TypeChip from "../TypeChip.jsx";
-import { getBox, getTeams, resolveTeamMembers } from "../../utils/teamStorage.js";
+import { resolveTeamMembers } from "../../utils/teamStorage.js";
+import { useBoxStore, useTeamsStore } from "../../hooks/useBoxStore.ts";
+import { useHydratedConfigs } from "../../utils/entityHydration.ts";
 import SimplePokemonList from "./SimplePokemonList.jsx";
 import SimpleStatEditor from "./SimpleStatEditor.jsx";
 import { NATURE_SELECT_OPTIONS, TERA_TYPE_OPTIONS } from "./damageConstants.ts";
@@ -288,9 +290,28 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
     setPickerSearch("");
   };
 
-  // 获取盒子和队伍数据
-  const boxConfigs = useMemo(() => getBox(), [pickerTab]);
-  const teams = useMemo(() => getTeams(), [pickerTab]);
+  // 获取盒子和队伍数据（统一经批量水合层还原详情，零 N+1 请求）
+  const { box: boxConfigs } = useBoxStore();
+  const { teams } = useTeamsStore();
+  const teamMembersFlat = useMemo(() => {
+    const arr = [];
+    for (const t of teams) {
+      for (const m of resolveTeamMembers(t)) {
+        arr.push({ ...m, __teamId: t.teamId });
+      }
+    }
+    return arr;
+  }, [teams]);
+  const { items: hydratedTeamMembers } = useHydratedConfigs(teamMembersFlat);
+  const membersByTeamId = useMemo(() => {
+    const map = new Map();
+    for (const m of hydratedTeamMembers) {
+      const list = map.get(m.__teamId) || [];
+      list.push(m);
+      map.set(m.__teamId, list);
+    }
+    return map;
+  }, [hydratedTeamMembers]);
 
   return (
     <div className="dc-pokemon-panel">
@@ -353,12 +374,12 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
             <div className="dc-simple-list">
               {teams.length === 0 && <div className="dc-simple-list-hint">没有队伍，请先在“我的队伍”页面创建</div>}
               {teams.map((team) => {
-                const members = resolveTeamMembers(team);
+                const members = membersByTeamId.get(team.teamId) || [];
                 return (
                   <div key={team.teamId} className="dc-team-group">
                     <div className="dc-team-group-title">{team.name || "未命名队伍"}</div>
                     {members.filter((m) => m.pokemonId).map((m, i) => (
-                      <button key={m.configId || i} className="dc-simple-list-item" onClick={() => handlePickFromConfig(m)}>
+                      <button key={m.memberId || m.configId || i} className="dc-simple-list-item" onClick={() => handlePickFromConfig(m)}>
                         {m.imageUrl && <img className="dc-simple-list-img" src={proxyImageUrl(m.imageUrl)} alt="" />}
                         <span className="dc-simple-list-name">{m.nameZh || m.pokemonId}</span>
                         <span className="dc-simple-list-types">

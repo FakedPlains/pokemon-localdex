@@ -597,7 +597,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 | 字段 | 元素 | 主要字段 |
 | --- | --- | --- |
-| `pokemon` | ResolvedPokemon \| null | `query?` `pokemonId` `formId` `formType?` `formName?` `nameZh` `nameEn?` `formNameEn?` `primaryType?` `secondaryType?` `imageUrl?` `baseStats?` |
+| `pokemon` | ResolvedPokemon \| null | `query?` `pokemonId` `formId` `formType?` `formName?` `nameZh` `nameEn?` `formNameEn?` `primaryType?` `secondaryType?` `imageUrl?` `shinyImageUrl?` `baseStats?` |
 | `items` | ResolvedItem \| null | `query?` `id` `nameZh` `nameEn?` `imageUrl?` |
 | `abilities` | ResolvedAbility \| null | `query?` `id` `nameZh` `nameEn?` |
 | `moves` | ResolvedMove \| null | `query?` `id` `nameZh` `nameEn?` `type?` `category?` `power?` |

@@ -4,6 +4,7 @@ import { ToastProvider } from "./components/Toast.jsx";
 import GlobalSearch from "./components/GlobalSearch.tsx";
 import Loading from "./components/Loading.tsx";
 import BoxHost from "./components/box/BoxHost.tsx";
+import { BoxWorkspaceProvider } from "./contexts/BoxWorkspaceContext.tsx";
 import HamburgerButton from "./components/layout/HamburgerButton.tsx";
 import SideDrawer from "./components/layout/SideDrawer.tsx";
 import { useIsNarrow } from "./hooks/useIsNarrow.ts";
@@ -208,6 +209,7 @@ export default function App() {
 
   return (
     <ToastProvider>
+    <BoxWorkspaceProvider route={route}>
     <div className="app-shell">
       <nav className="top-nav">
         {isNarrow && (
@@ -488,6 +490,7 @@ export default function App() {
       </main>
       <BoxHost />
     </div>
+    </BoxWorkspaceProvider>
     </ToastProvider>
   );
 }

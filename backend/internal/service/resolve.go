@@ -39,6 +39,7 @@ type ResolvedPokemon struct {
 	PrimaryType   string     `json:"primaryType,omitempty"`
 	SecondaryType string     `json:"secondaryType,omitempty"`
 	ImageURL      string     `json:"imageUrl,omitempty"`
+	ShinyImageURL string     `json:"shinyImageUrl,omitempty"`
 	BaseStats     *StatBlock `json:"baseStats,omitempty"`
 }
 
@@ -126,13 +127,59 @@ func (s *Service) ResolveNames(ctx context.Context, req ResolveNamesRequest) (*R
 }
 
 func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePokemonQuery, out []*ResolvedPokemon) error {
-	allPokemon, err := s.store.ListAllPokemonForResolve(ctx)
-	if err != nil {
-		return err
+	idOnly := true
+	for _, q := range queries {
+		if strings.TrimSpace(q.Query) != "" {
+			idOnly = false
+			break
+		}
 	}
-	allForms, err := s.store.ListAllFormsForResolve(ctx)
-	if err != nil {
-		return err
+
+	var allPokemon []store.PokemonModel
+	var allForms []store.PokemonFormModel
+	var err error
+
+	if idOnly {
+		formIDs := make([]int, 0, len(queries))
+		pokeIDs := make([]int, 0, len(queries))
+		for _, q := range queries {
+			if q.FormID != nil && *q.FormID > 0 {
+				formIDs = append(formIDs, *q.FormID)
+			}
+			if q.PokemonID != nil && *q.PokemonID > 0 {
+				pokeIDs = append(pokeIDs, *q.PokemonID)
+			}
+		}
+		if len(formIDs) > 0 {
+			rows, err := s.store.FindFormsByIDs(ctx, formIDs)
+			if err != nil {
+				return err
+			}
+			allForms = append(allForms, rows...)
+			for _, f := range rows {
+				pokeIDs = append(pokeIDs, f.PokemonID)
+			}
+		}
+		if len(pokeIDs) > 0 {
+			defForms, err := s.store.FindDefaultFormsByPokemonIDs(ctx, pokeIDs)
+			if err != nil {
+				return err
+			}
+			allForms = append(allForms, defForms...)
+			allPokemon, err = s.store.FindPokemonByIDs(ctx, pokeIDs)
+			if err != nil {
+				return err
+			}
+		}
+	} else {
+		allPokemon, err = s.store.ListAllPokemonForResolve(ctx)
+		if err != nil {
+			return err
+		}
+		allForms, err = s.store.ListAllFormsForResolve(ctx)
+		if err != nil {
+			return err
+		}
 	}
 
 	pokeByID := make(map[int]store.PokemonModel, len(allPokemon))
@@ -268,9 +315,16 @@ func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePoke
 	if err != nil {
 		return err
 	}
-	imgMap, err := s.officialImagesMap(ctx, matchedFormIDs)
+	imgRows, err := s.store.ListFormImagesByFormIDs(ctx, matchedFormIDs, "")
 	if err != nil {
 		return err
+	}
+	formImgs := make(map[int]map[string]string, len(matchedFormIDs))
+	for _, ir := range imgRows {
+		if _, ok := formImgs[ir.FormID]; !ok {
+			formImgs[ir.FormID] = make(map[string]string, 4)
+		}
+		formImgs[ir.FormID][ir.ImageKind] = ir.URL
 	}
 	typeMap, err := s.currentFormTypesMap(ctx, matchedFormIDs)
 	if err != nil {
@@ -281,15 +335,26 @@ func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePoke
 		if !m.ok {
 			continue
 		}
-		var primary, secondary, imgURL string
+		var primary, secondary, imgURL, shinyImgURL string
 		if types := typeMap[m.form.ID]; len(types) > 0 {
 			primary = types[0]
 			if len(types) > 1 {
 				secondary = types[1]
 			}
 		}
-		if img := imgMap[m.form.ID]; img != nil {
-			imgURL = img.URL
+		if imgs := formImgs[m.form.ID]; len(imgs) > 0 {
+			if u := imgs["official"]; u != "" {
+				imgURL = u
+			} else if u := imgs["sprite"]; u != "" {
+				imgURL = u
+			}
+			if u := imgs["shinyOfficial"]; u != "" {
+				shinyImgURL = u
+			} else if u := imgs["shinySprite"]; u != "" {
+				shinyImgURL = u
+			} else if u := imgs["shiny"]; u != "" {
+				shinyImgURL = u
+			}
 		}
 		formName := derefStr(m.form.DisplayNameZh)
 		if formName == "" {
@@ -307,6 +372,7 @@ func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePoke
 			PrimaryType:   primary,
 			SecondaryType: secondary,
 			ImageURL:      imgURL,
+			ShinyImageURL: shinyImgURL,
 			BaseStats:     statsMap[m.form.ID],
 		}
 	}
@@ -315,7 +381,28 @@ func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePoke
 }
 
 func (s *Service) resolveItemsBatch(ctx context.Context, queries []ResolveEntityQuery, out []*ResolvedItem) error {
-	rows, err := s.store.ListAllItemsForResolve(ctx)
+	idOnly := true
+	ids := make([]int, 0, len(queries))
+	for _, q := range queries {
+		if strings.TrimSpace(q.Query) != "" {
+			idOnly = false
+			break
+		}
+		if q.ID != nil && *q.ID > 0 {
+			ids = append(ids, *q.ID)
+		}
+	}
+
+	var rows []store.ItemModel
+	var err error
+	if idOnly {
+		if len(ids) == 0 {
+			return nil
+		}
+		rows, err = s.store.FindItemsByIDs(ctx, ids)
+	} else {
+		rows, err = s.store.ListAllItemsForResolve(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -361,7 +448,28 @@ func (s *Service) resolveItemsBatch(ctx context.Context, queries []ResolveEntity
 }
 
 func (s *Service) resolveAbilitiesBatch(ctx context.Context, queries []ResolveEntityQuery, out []*ResolvedAbility) error {
-	rows, err := s.store.ListAllAbilitiesForResolve(ctx)
+	idOnly := true
+	ids := make([]int, 0, len(queries))
+	for _, q := range queries {
+		if strings.TrimSpace(q.Query) != "" {
+			idOnly = false
+			break
+		}
+		if q.ID != nil && *q.ID > 0 {
+			ids = append(ids, *q.ID)
+		}
+	}
+
+	var rows []store.AbilityModel
+	var err error
+	if idOnly {
+		if len(ids) == 0 {
+			return nil
+		}
+		rows, err = s.store.FindAbilitiesByIDs(ctx, ids)
+	} else {
+		rows, err = s.store.ListAllAbilitiesForResolve(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -406,7 +514,28 @@ func (s *Service) resolveAbilitiesBatch(ctx context.Context, queries []ResolveEn
 }
 
 func (s *Service) resolveMovesBatch(ctx context.Context, queries []ResolveEntityQuery, out []*ResolvedMove) error {
-	rows, err := s.store.ListAllMovesForResolve(ctx)
+	idOnly := true
+	ids := make([]int, 0, len(queries))
+	for _, q := range queries {
+		if strings.TrimSpace(q.Query) != "" {
+			idOnly = false
+			break
+		}
+		if q.ID != nil && *q.ID > 0 {
+			ids = append(ids, *q.ID)
+		}
+	}
+
+	var rows []store.MoveModel
+	var err error
+	if idOnly {
+		if len(ids) == 0 {
+			return nil
+		}
+		rows, err = s.store.FindMovesByIDs(ctx, ids)
+	} else {
+		rows, err = s.store.ListAllMovesForResolve(ctx)
+	}
 	if err != nil {
 		return err
 	}
