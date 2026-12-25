@@ -319,6 +319,7 @@ func (s *Server) handleImageProxy(c *gin.Context) {
 	c.Header("ETag", img.etag)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cross-Origin-Resource-Policy", "cross-origin")
+	c.Writer.Header().Add("Vary", "Origin")
 
 	if inm := strings.TrimSpace(c.GetHeader("If-None-Match")); inm != "" && inm == img.etag {
 		c.Status(http.StatusNotModified)

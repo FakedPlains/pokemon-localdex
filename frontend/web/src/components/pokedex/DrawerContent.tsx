@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolvePokemonDisplayVariant } from "../../utils/helpers.js";
 import { unifiedApi } from "../../utils/api.js";
+import { proxyImageUrl } from "../../utils/imageProxy.ts";
 import { formatUsagePercent, pickDamagingUsageMoves } from "../../utils/usageLearnset.ts";
 import { buildUsageKey } from "../../hooks/usePokemonUsage.ts";
+import { usePokemonTheme } from "../../hooks/usePokemonTheme.ts";
 import TypeChip from "../TypeChip.jsx";
 import WikiLink from "../WikiLink.jsx";
-import DrawerImage from "./DrawerImage.jsx";
+import DrawerImage, { resolveDrawerImageAsset } from "./DrawerImage.jsx";
 import MetaPill from "./MetaPill.jsx";
 import UsageRankPanel from "./UsageRankPanel";
 import SideMovesPanel, { type SideMoveEquipPayload } from "./SideMovesPanel";
@@ -282,13 +284,33 @@ export default function DrawerContent({
     ? display.form.nameEn
     : (detail.nameEn || "");
 
+  const activeArtworkUrl = useMemo(() => {
+    const asset = resolveDrawerImageAsset(display.images, imageMode);
+    return asset?.url ? proxyImageUrl(asset.url) : "";
+  }, [display.images, imageMode]);
+
+  const { palette: themePalette, themeStyle, handleArtworkReady } = usePokemonTheme({
+    primaryType: display.primaryType,
+    secondaryType: display.secondaryType,
+    imageUrl: activeArtworkUrl,
+  });
+
   return (
-    <div className={`drawer-content dex-bento${hasUsagePresets ? " has-presets" : " is-compact-stats"}`}>
+    <div
+      className={`drawer-content dex-bento${hasUsagePresets ? " has-presets" : " is-compact-stats"}`}
+      style={themeStyle}
+      data-theme-source={themePalette.source}
+    >
       {/* ── Bento Two-Column Split: Row 1 (Hero | Rank), Row 2 (Stats+Coverage | Moves) ── */}
       <div className={`dex-bento-columns${hasSeason ? " has-rank" : ""}`}>
         <section className="dex-bento-card dex-bento-hero">
           <div className="drawer-img-box">
-            <DrawerImage images={display.images} mode={imageMode} onModeChange={setImageMode} />
+            <DrawerImage
+              images={display.images}
+              mode={imageMode}
+              onModeChange={setImageMode}
+              onArtworkReady={handleArtworkReady}
+            />
           </div>
 
           <div className="drawer-intro">

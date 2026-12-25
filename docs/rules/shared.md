@@ -203,8 +203,10 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `useBoxStore` | `hooks/useBoxStore.ts` | 读取本地盒子并监听 `localdex-box-changed` / 迁移完成 |
 | `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
 | `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 用当前配置对使用率前列主流对手做页内简要算伤 |
+| `usePokemonTheme` | `hooks/usePokemonTheme.ts` | 宝可梦详情页动态主题（属性色首屏 + 立绘 Canvas 取色渐进增强与缓存） |
 | `getApiBaseUrl` | `utils/runtimeConfig.ts` | 运行时 `runtime-config.js`，否则构建期 `VITE_API_BASE_URL`，默认同源 |
 | `proxyImageUrl` | `utils/imageProxy.ts` | 外链图片改写到 `/image-proxy` |
+| `buildTypeThemePalette` / `extractColorsFromPixels` / `extractThemeFromImageElement` / `pokemonThemeToCssVars` / `isCorsSafeImageUrl` | `utils/pokemonTheme.ts` | 宝可梦主题色提取、WCAG AA 可读性归一化与详情 CSS 变量派生 |
 
 ### 7.2 展示、能力值与队伍
 

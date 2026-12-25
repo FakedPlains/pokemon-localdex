@@ -144,4 +144,19 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("upstream 404 => %d, want 404", rec404.Code)
 	}
+
+	// 7. Cross-origin request returns CORS header and Vary: Origin so cached non-CORS responses never poison Canvas reads
+	reqCORS := httptest.NewRequest(http.MethodGet, target, nil)
+	reqCORS.Header.Set("Origin", "https://dex.example.com")
+	recCORS := httptest.NewRecorder()
+	h.ServeHTTP(recCORS, reqCORS)
+	if recCORS.Code != http.StatusOK {
+		t.Fatalf("CORS GET => %d, want 200", recCORS.Code)
+	}
+	if got := recCORS.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("Access-Control-Allow-Origin = %q, want *", got)
+	}
+	if !bytes.Contains([]byte(recCORS.Header().Get("Vary")), []byte("Origin")) {
+		t.Fatalf("Vary = %q, want to contain Origin", recCORS.Header().Get("Vary"))
+	}
 }
