@@ -135,7 +135,7 @@ export default function BoxDrawer({
       onClose={onClose}
       side="right"
       mode={mode}
-      width={mode === "docked" ? "360px" : "min(420px, 94vw)"}
+      width={mode === "docked" ? "344px" : "min(420px, 94vw)"}
       title={`宝可梦盒子 · ${box.length}`}
       className={`box-drawer-panel${isTeamsLinked ? " box-drawer-linked" : ""}`}
       headerActions={(
@@ -361,18 +361,34 @@ export default function BoxDrawer({
                 </div>
 
                 {/* 招式紧凑预览 */}
-                {config.moves && config.moves.length > 0 && (
-                  <div className="box-drawer-moves">
-                    {config.moves.slice(0, 4).map((mv, idx) => {
-                      const mvType = config._movesInfo?.[mv]?.type || "";
-                      return (
-                        <span key={`${mv}-${idx}`} className={`box-drawer-move-pill${mvType ? ` type-bg-${mvType}` : ""}`}>
-                          {mv}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
+                {(() => {
+                  const filledMoves = (config.moves || []).filter(Boolean).slice(0, 4);
+                  if (filledMoves.length === 0) return null;
+                  return (
+                    <div className="box-drawer-moves">
+                      {filledMoves.map((mv, idx) => {
+                        const mvInfo = config._movesInfo?.[mv];
+                        const mvType = mvInfo?.type || "";
+                        return (
+                          <span
+                            key={`${mv}-${idx}`}
+                            className={`box-drawer-move-pill${mvType ? ` is-typed type-bg-${mvType}` : ""}`}
+                            title={`${mv}${mvType ? ` · ${mvType}` : ""}${mvInfo?.power ? ` · 威力 ${mvInfo.power}` : ""}`}
+                          >
+                            {mvType && (
+                              <img
+                                className="box-drawer-move-icon"
+                                src={`${import.meta.env.BASE_URL}assets/type-icons/type-${mvType}@sm.png`}
+                                alt=""
+                              />
+                            )}
+                            <span className="box-drawer-move-name">{mv}</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* 展开快捷操作条 */}
                 {isMenuOpen && (

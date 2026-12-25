@@ -1,11 +1,18 @@
-import { forwardRef } from "react";
+import { forwardRef, useState } from "react";
 import PokemonEditor from "../PokemonEditor.jsx";
 import PokemonPickerList from "../PokemonPickerList.jsx";
 import { getPokemonPreviewImage } from "../../utils/helpers.js";
 
+/**
+ * 宝可梦配置两步编辑器壳组件（步骤 1 选宝可梦 → 步骤 2 配招与配点）
+ *
+ * 外层容器（MemberEditorDrawer / TeamInlineMemberEditor）已负责标题与关闭按钮，
+ * 本组件不再重复渲染顶部标题栏，避免双层表头错位。
+ */
 const PokemonConfigInlineEditor = forwardRef(function PokemonConfigInlineEditor({
   className = "cfg-inline-wrap",
-  title,
+  layout = "inline",
+  hideFooter = false,
   config,
   pickerSearch,
   onPickerSearchChange,
@@ -13,85 +20,86 @@ const PokemonConfigInlineEditor = forwardRef(function PokemonConfigInlineEditor(
   onSave,
   onCancel,
   saveLabel,
+  seasons = [],
+  seasonsLoading = false,
+  defaultSeasonId = "",
+  defaultFormat = "double",
+  onQuickAddUsage,
+  quickAddingKey = null,
 }, ref) {
-  const handleSelectPokemon = (pokemon) => {
+  const [pickedUsageCtx, setPickedUsageCtx] = useState(null);
+
+  const handleSelectPokemon = (pokemon, ctx) => {
     const img = getPokemonPreviewImage(pokemon);
+    if (ctx) setPickedUsageCtx(ctx);
     onChange({
       ...config,
       pokemonId: String(pokemon.id),
+      formId: pokemon.formId ? String(pokemon.formId) : "",
+      formName: pokemon.formName || "",
       nameZh: pokemon.nameZh || "",
       primaryType: pokemon.primaryType || "",
       secondaryType: pokemon.secondaryType || "",
       imageUrl: img?.url || "",
+      baseStats: pokemon.baseStats || null,
     });
     onPickerSearchChange("");
   };
 
+  // Reset species-coupled fields when switching to another Pokemon so stale abilities/moves do not leak.
   const handleChangePokemon = () => {
     onChange({
       ...config,
       pokemonId: "",
-      nameZh: "",
-      formKey: "",
+      formId: "",
       formName: "",
+      nameZh: "",
+      primaryType: "",
+      secondaryType: "",
+      imageUrl: "",
+      shinyImageUrl: "",
+      baseStats: null,
+      abilityId: "",
+      abilityName: "",
+      itemId: "",
+      itemName: "",
+      itemImageUrl: "",
+      moves: ["", "", "", ""],
+      moveIds: [0, 0, 0, 0],
+      _movesInfo: {},
     });
     onPickerSearchChange("");
   };
 
-  return (
-    <div className={className} ref={ref}>
-      <div className="cfg-toolbar">
-        <strong>{title}</strong>
-        {!config.pokemonId ? (
-          <div className="cfg-toolbar-search">
-            <svg className="cfg-toolbar-search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" />
-            </svg>
-            <input
-              className="cfg-toolbar-search-input"
-              placeholder="搜索宝可梦名称 / 编号…"
-              value={pickerSearch}
-              onChange={(e) => onPickerSearchChange(e.target.value)}
-              autoFocus
-            />
-            {pickerSearch && (
-              <button
-                type="button"
-                className="cfg-toolbar-search-clear"
-                onClick={() => onPickerSearchChange("")}
-                aria-label="清空搜索"
-              >
-                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                  <path d="M4 4l8 8M12 4l-8 8" />
-                </svg>
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="cfg-toolbar-pokemon">
-            <span className="cfg-toolbar-pokemon-name">{config.nameZh || config.pokemonId}</span>
-            <span id="cfg-form-slider-portal"></span>
-            <button className="cfg-toolbar-pokemon-change" onClick={handleChangePokemon}>更换</button>
-          </div>
-        )}
-        <input
-          className="cfg-toolbar-name"
-          value={config.configName || ""}
-          onChange={(e) => onChange({ ...config, configName: e.target.value })}
-          placeholder="配置名称（选填）"
-        />
-        <button type="button" className="cfg-toolbar-cancel" onClick={onCancel}>取消</button>
-      </div>
+  const effectiveSeasonId = pickedUsageCtx?.seasonId || defaultSeasonId || (seasons[0] ? String(seasons[0].id) : "");
+  const effectiveFormat = pickedUsageCtx?.format || defaultFormat || "double";
 
+  return (
+    <div className={`${className}${layout === "drawer" ? " is-drawer-layout" : ""}`} ref={ref}>
       {!config.pokemonId ? (
-        <PokemonPickerList search={pickerSearch} onSelect={handleSelectPokemon} />
+        <PokemonPickerList
+          search={pickerSearch}
+          onSearchChange={onPickerSearchChange}
+          onSelect={handleSelectPokemon}
+          onQuickAddUsage={onQuickAddUsage}
+          quickAddingKey={quickAddingKey}
+          seasons={seasons}
+          seasonsLoading={seasonsLoading}
+          defaultSeasonId={defaultSeasonId}
+          defaultFormat={defaultFormat}
+          layout={layout}
+        />
       ) : (
         <PokemonEditor
           config={config}
           onChange={onChange}
           onSave={onSave}
           onCancel={onCancel}
+          onChangePokemon={handleChangePokemon}
           saveLabel={saveLabel}
+          hideFooter={hideFooter}
+          seasonId={effectiveSeasonId}
+          format={effectiveFormat}
         />
       )}
     </div>

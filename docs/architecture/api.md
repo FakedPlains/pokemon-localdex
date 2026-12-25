@@ -254,13 +254,16 @@
 
 **RequiredItemInfo**：`id`（字符串）、`nameZh`、`imageUrl?`。
 
-**EvolutionStep**（仅详情的 `evolutionChain`）
+**EvolutionStep**（仅详情的 `evolutionChain` 与 `/pokemon/:id/evolution`；当链缺少 `stage = 0` 根记录时由服务端自动在头部补全链首 `stage = 0` 节点）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `fromPokemonId` | number? | 进化前物种；链首可空 |
+| `fromPokemonId` | number? | 进化前物种；链首（`stage = 0`）可空 |
 | `fromNameZh` | string? | |
 | `fromFormId` | number? | |
+| `fromFormName` | string? | 进化前非默认形态展示名 |
+| `fromTypes` | string[]? | 进化前当前世代属性 |
+| `fromImage` | ImageAsset? | 进化前官图 |
 | `toPokemonId` | number | |
 | `toNameZh` | string | |
 | `toFormId` | number? | |

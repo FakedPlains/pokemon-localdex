@@ -91,6 +91,10 @@ export type EvolutionStep = {
   fromPokemonId?: number;
   fromNameZh?: string;
   fromFormId?: number;
+  /** 进化前非默认形态展示名 */
+  fromFormName?: string;
+  fromTypes?: string[];
+  fromImage?: ImageAsset;
   toPokemonId: number;
   toNameZh: string;
   toFormId?: number;

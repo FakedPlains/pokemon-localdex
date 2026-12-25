@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
 import PokemonConfigInlineEditor from "./PokemonConfigInlineEditor.jsx";
 import type { StoredLikeConfig } from "../../utils/entityHydration.ts";
 
@@ -8,6 +9,24 @@ interface TeamInlineMemberEditorProps {
   isNew: boolean;
   draft: StoredLikeConfig;
   hasLinkedBoxSource: boolean;
+  seasons: ChampionsSeasonSummary[];
+  seasonsLoading?: boolean;
+  defaultSeasonId?: string;
+  defaultFormat?: "double" | "single";
+  quickAddingKey?: string | null;
+  onQuickAddUsage?: (
+    pokemon: {
+      id: number | string;
+      nameZh?: string;
+      nameEn?: string;
+      formId?: number | string | null;
+      formName?: string;
+      formType?: string;
+      primaryType?: string;
+      secondaryType?: string;
+    },
+    ctx: { seasonId: string; format: "double" | "single"; rowKey: string },
+  ) => void;
   onChange: (updater: StoredLikeConfig | ((prev: StoredLikeConfig) => StoredLikeConfig)) => void;
   onSave: () => void;
   onCancel: () => void;
@@ -16,10 +35,15 @@ interface TeamInlineMemberEditorProps {
 
 export default function TeamInlineMemberEditor({
   slot,
-  teamName,
   isNew,
   draft,
   hasLinkedBoxSource,
+  seasons,
+  seasonsLoading = false,
+  defaultSeasonId = "",
+  defaultFormat = "double",
+  quickAddingKey = null,
+  onQuickAddUsage,
   onChange,
   onSave,
   onCancel,
@@ -48,7 +72,9 @@ export default function TeamInlineMemberEditor({
             {isNew ? "新建队伍成员" : "编辑队伍成员"}
           </strong>
           <span className="tw-inline-editor-sub">
-            可对照上方 6 槽与健康条实时调整
+            {draft?.pokemonId
+              ? "配置参数时上方 6 槽与健康条实时联动"
+              : "点击宝可梦自定义配招，或点行尾「+ 主流」直接加入队伍"}
           </span>
         </div>
 
@@ -102,7 +128,7 @@ export default function TeamInlineMemberEditor({
 
       <InlineEditor
         className="cfg-inline-wrap tw-inline-editor-inner"
-        title={`${teamName || "当前队伍"} · 位置 #${slot}`}
+        layout="inline"
         config={draft}
         pickerSearch={pickerSearch}
         onPickerSearchChange={setPickerSearch}
@@ -110,6 +136,12 @@ export default function TeamInlineMemberEditor({
         onSave={onSave}
         onCancel={onCancel}
         saveLabel={isNew ? "确认加入队伍" : "保存成员修改"}
+        seasons={seasons}
+        seasonsLoading={seasonsLoading}
+        defaultSeasonId={defaultSeasonId}
+        defaultFormat={defaultFormat}
+        onQuickAddUsage={onQuickAddUsage}
+        quickAddingKey={quickAddingKey}
       />
     </section>
   );

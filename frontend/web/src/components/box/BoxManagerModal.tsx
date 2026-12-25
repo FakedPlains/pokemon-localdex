@@ -88,7 +88,11 @@ export default function BoxManagerModal({
                 placeholder="搜索宝可梦、形态或配置名称…"
               />
               {search && (
-                <button type="button" className="search-input-clear" onClick={() => setSearch("")}>✕</button>
+                <button type="button" className="search-input-clear" onClick={() => setSearch("")} aria-label="清空搜索">
+                  <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
               )}
             </div>
             <CustomSelect
@@ -96,6 +100,7 @@ export default function BoxManagerModal({
               value={sortMode}
               options={BOX_SORT_OPTIONS}
               onChange={setSortMode}
+              align="right"
             />
             <ViewToggle mode={viewMode} onChange={setViewMode} />
           </div>

@@ -267,9 +267,12 @@ test("buildMemberPatchFromUsage converts Champions usage data to preset patch", 
   assert.equal(patchChamp.abilityName, "威吓");
   assert.equal(patchChamp.itemName, "文柚果");
   assert.equal(patchChamp.nature, "慎重");
+  assert.equal(patchChamp.natureId, 23);
+  assert.equal(patchChamp.champNatureId, 23);
   assert.equal(patchChamp.sps.hp, 31);
   assert.equal(patchChamp.moves.length, 4);
   assert.equal(patchChamp.moves[0], "击掌奇袭");
+  assert.deepEqual(patchChamp.moveIds, [252, 394, 282, 575]);
 
   const patchLocked = buildMemberPatchFromUsage(usage, { isChampions: false, lockItem: true });
   assert.equal(patchLocked.statMode, "classic");

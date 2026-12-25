@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useBoxStore, type BoxConfigItem } from "../../hooks/useBoxStore";
-import { useIsNarrow } from "../../hooks/useIsNarrow";
+import { useCanDockBox } from "../../hooks/useIsNarrow";
 import { useBoxWorkspace } from "../../contexts/BoxWorkspaceContext";
 import { createTeamMemberSnapshot, getBox, saveTeam } from "../../utils/teamStorage.js";
 import { BOX_CHANGED_EVENT } from "../../utils/boxFly.ts";
@@ -14,7 +14,7 @@ import TeamPickerModal from "../pokedex/TeamPickerModal.jsx";
 
 export default function BoxHost() {
   const toast = useToast();
-  const isNarrow = useIsNarrow();
+  const canDockBox = useCanDockBox();
   const { box, count, loading } = useBoxStore();
   const {
     route,
@@ -96,8 +96,8 @@ export default function BoxHost() {
     toast.success(`已将「${pickingTeamFor.configName || pickingTeamFor.nameZh}」加入「${team.name || "未命名队伍"}」`);
   }, [pickingTeamFor, toast]);
 
-  // 在队伍页桌面端使用无遮罩停靠模式；其余情况用标准遮罩抽屉
-  const drawerMode: "overlay" | "docked" = route === "teams" && !isNarrow && Boolean(teamBridge)
+  // 仅在宽屏（≥ 1180px）队伍页启用无遮罩三栏停靠模式；中窄屏自动退回遮罩抽屉避免挤压卡片
+  const drawerMode: "overlay" | "docked" = route === "teams" && canDockBox && Boolean(teamBridge)
     ? "docked"
     : "overlay";
 

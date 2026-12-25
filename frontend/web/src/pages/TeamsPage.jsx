@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTeamsStore, useBoxStore } from "../hooks/useBoxStore.ts";
-import { useIsNarrow } from "../hooks/useIsNarrow.ts";
+import { useIsNarrow, useCanDockBox } from "../hooks/useIsNarrow.ts";
 import { useBoxWorkspace } from "../contexts/BoxWorkspaceContext.tsx";
 import { useToast } from "../components/Toast.jsx";
 import { unifiedApi } from "../utils/api.js";
@@ -16,7 +16,12 @@ import {
 } from "../utils/teamStorage.js";
 import { flyPokemonToBox, flyPokemonToTarget } from "../utils/boxFly.ts";
 import { hydrateConfigSync, useHydratedConfigs } from "../utils/entityHydration.ts";
-import { saveDamageTransfer } from "../utils/usagePreset.ts";
+import {
+  buildConfigWithUsagePreset,
+  getCachedChampionsSeasons,
+  loadChampionsSeasons,
+  saveDamageTransfer,
+} from "../utils/usagePreset.ts";
 import CustomSelect from "../components/CustomSelect.jsx";
 import SideDrawer from "../components/layout/SideDrawer.tsx";
 import TeamSidebar from "../components/teams/TeamSidebar.tsx";
@@ -29,6 +34,7 @@ import TeamImportExportModal from "../components/teams/TeamImportExportModal.tsx
 export default function TeamsPage() {
   const toast = useToast();
   const isNarrow = useIsNarrow();
+  const canDockBox = useCanDockBox();
   const { teams } = useTeamsStore();
   const { box } = useBoxStore();
   const {
@@ -48,17 +54,31 @@ export default function TeamsPage() {
   const [ioModalMode, setIoModalMode] = useState("import");
   const [ioModalTeamId, setIoModalTeamId] = useState("");
 
-  // Champions 赛季列表与规则（用于健康条实时合规校验）
-  const [seasons, setSeasons] = useState([]);
+  // Champions 赛季列表与规则（用于健康条实时合规校验与新建成员使用率榜单）
+  const [seasons, setSeasons] = useState(() => getCachedChampionsSeasons() || []);
+  const [seasonsLoading, setSeasonsLoading] = useState(() => getCachedChampionsSeasons() === null);
+  const [quickAddingInlineKey, setQuickAddingInlineKey] = useState(null);
   const [seasonRulesCache, setSeasonRulesCache] = useState({});
 
   useEffect(() => {
+    const cached = getCachedChampionsSeasons();
+    if (cached !== null) {
+      setSeasons(cached);
+      setSeasonsLoading(false);
+      return;
+    }
     let cancelled = false;
-    unifiedApi("/champions/seasons")
-      .then((r) => {
-        if (!cancelled) setSeasons(r?.data || []);
+    setSeasonsLoading(true);
+    loadChampionsSeasons()
+      .then((list) => {
+        if (!cancelled) {
+          setSeasons(list);
+          setSeasonsLoading(false);
+        }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setSeasonsLoading(false);
+      });
     return () => { cancelled = true; };
   }, []);
 
@@ -373,6 +393,46 @@ export default function TeamsPage() {
     toast.success(wasNew ? "已添加至队伍" : "已保存成员配置");
   }, [activeTeam, inlineEditor, sixSlots, persistTeamPatch, flashSlot, toast]);
 
+  const handleQuickAddInlineUsage = useCallback(async (pokemon, ctx) => {
+    if (!activeTeam || !inlineEditor || quickAddingInlineKey) return;
+    const current = [...sixSlots];
+    const slotIdx = Math.max(0, Math.min(5, inlineEditor.slot - 1));
+    const duplicate = current.find(
+      (m, idx) => idx !== slotIdx && m && String(m.pokemonId) === String(pokemon.id),
+    );
+    if (duplicate) {
+      toast.error(`队伍中已存在「${pokemon.nameZh || pokemon.id}」，不能重复添加。`);
+      return;
+    }
+
+    setQuickAddingInlineKey(ctx.rowKey);
+    try {
+      const { config, usage } = await buildConfigWithUsagePreset({
+        pokemon,
+        seasonId: ctx.seasonId,
+        format: ctx.format,
+        baseDraft: inlineEditor.draft,
+        isChampions: Boolean(activeTeam.seasonId || ctx.seasonId),
+      });
+      current[slotIdx] = {
+        ...config,
+        slot: inlineEditor.slot,
+        memberId: inlineEditor.memberId || config.memberId,
+      };
+      const nextMembers = current.filter(Boolean).map((m, i) => ({ ...m, slot: i + 1 }));
+      persistTeamPatch(activeTeam, { members: nextMembers });
+      const savedSlot = inlineEditor.slot;
+      setInlineEditor(null);
+      flashSlot(savedSlot);
+      const label = config.nameZh || pokemon.nameZh || String(pokemon.id);
+      toast.success(usage ? `已按主流配置添加「${label}」至位置 #${savedSlot}` : `已添加「${label}」至位置 #${savedSlot}`);
+    } catch {
+      toast.error("读取主流配置失败，请重试或点击该行手动配置。");
+    } finally {
+      setQuickAddingInlineKey(null);
+    }
+  }, [activeTeam, inlineEditor, quickAddingInlineKey, sixSlots, persistTeamPatch, flashSlot, toast]);
+
   const handleSyncInlineDraftToBox = useCallback((draft, createNew, fromEl) => {
     if (!draft?.pokemonId) {
       toast.error("请先选择一只宝可梦。");
@@ -489,7 +549,7 @@ export default function TeamsPage() {
     />
   );
 
-  const isDockedDesktop = !isNarrow && drawerOpen && Boolean(activeTeam);
+  const isDockedDesktop = canDockBox && drawerOpen && Boolean(activeTeam);
 
   return (
     <section className={`teams-workbench-shell${isDockedDesktop ? " is-box-docked" : ""}`}>
@@ -696,6 +756,12 @@ export default function TeamsPage() {
                   (inlineEditor.draft?.sourceConfigId || inlineEditor.sourceConfigId) &&
                   getBoxConfig(inlineEditor.draft?.sourceConfigId || inlineEditor.sourceConfigId),
                 )}
+                seasons={seasons}
+                seasonsLoading={seasonsLoading}
+                defaultSeasonId={activeSeasonId || (seasons[0] ? String(seasons[0].id) : "")}
+                defaultFormat={activeTeam.format === "singles" ? "single" : "double"}
+                quickAddingKey={quickAddingInlineKey}
+                onQuickAddUsage={handleQuickAddInlineUsage}
                 onChange={handleInlineDraftChange}
                 onSave={handleSaveInlineMember}
                 onCancel={() => setInlineEditor(null)}

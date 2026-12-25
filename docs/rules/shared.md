@@ -200,7 +200,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `createLatestRequestGuard` / `createBidirectionalCoordinator` / `isAbortError` | `utils/latestRequest.ts` | 异步请求 latest-win 保护（递增序号 + `AbortController`）与双向无限滚动会话/方向独立协调器 |
 | `useApi` | `hooks/useApi.ts` | 路径变化时请求一次（带 `AbortController` 取消旧请求），返回 `data` / `loading` / `error` |
 | `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动（上下方向并发互不阻塞）；`initialOffset == null` 时先不请求 |
-| `useIsNarrow` | `hooks/useIsNarrow.ts` | 视口宽度 ≤ 900px 时为 true |
+| `useIsNarrow` / `useCanDockBox` | `hooks/useIsNarrow.ts` | 视口断点：`useIsNarrow`（≤ 900px 窄屏折叠）与 `useCanDockBox`（≥ 1180px 允许队伍页三栏停靠盒子） |
 | `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
 | `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
 | `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 用当前配置对使用率前列主流对手做页内简要算伤 |
@@ -243,7 +243,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `checkImmunity` | `utils/koCalculation.ts` | 属性或特性免疫 |
 | `groupAttackResults` / `groupDefenseResults` | `utils/koCalculation.ts` | KO 分析页的分组 |
 | `batchExecute` | `utils/koCalculation.ts` | 限制并发地跑一批异步任务 |
-| `buildMemberPatchFromUsage` | `utils/usagePreset.ts` | 使用率主流配置 → 可写回成员的补丁 |
+| `buildMemberPatchFromUsage` / `loadChampionsSeasons` / `getCachedChampionsSeasons` / `buildConfigWithUsagePreset` | `utils/usagePreset.ts` | 使用率主流配置补丁（含 `natureId`/`moveIds`）、赛季列表内存缓存与一步拉取主流完整配置 |
 | `mergeLearnsetWithUsage` / `sortLearnsetByUsage` / `dedupeLearnsetByMove` / `pickDamagingUsageMoves` / `formatUsagePercent` | `utils/usageLearnset.ts` | 可学招式与使用率合并、按使用率排序、挑选攻击招式、格式化使用率 |
 | `getUsageRankChartDomain` / `sliceUsageRankHistory` / `findNearestRankPointIndex` / `computeRankDayDelta` / `computeRankIntervalCompare` / `getUsageRankSummary` / `computeRankTooltipPosition` | `utils/usageRankChart.ts` | 排名趋势图纯函数：纵轴留白范围、时间窗口裁切、指针坐标吸附、日环比与跨日区间对比、极值/均值统计、悬浮窗防溢出定位 |
 | `saveDamageTransfer` / `consumeDamageTransfer` | `utils/usagePreset.ts` | 把一套配置送到伤害计算器，读一次后清除 |
@@ -269,8 +269,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `CustomSelect` | `components/CustomSelect.jsx` | 自定义下拉选择器（Portal `position: fixed` 浮层，自动贴底翻折，防裁剪容器截断） |
 | `SearchSelect` | `components/SearchSelect.tsx` | 可搜索下拉 |
 | `PokemonConfigCard` | `components/PokemonConfigCard.jsx` | 单只配置摘要卡 |
-| `PokemonEditor` | `components/PokemonEditor.jsx` | 性格、努力值、招式等编辑 |
-| `PokemonPickerList` | `components/PokemonPickerList.jsx` | 选宝可梦列表 |
+| `PokemonEditor` | `components/PokemonEditor.jsx` | 形态、特性、道具（可清空）、2×2 招式（可清空）、能力值摘要与一键套用赛季主流配置编辑 |
+| `PokemonPickerList` | `components/PokemonPickerList.jsx` | 选宝可梦横向数值表（默认按当前赛季使用率排行、支持单双打/属性/世代筛选与行尾一步添加主流配置） |
 | `StatCalculator` | `components/StatCalculator.jsx` | 能力值计算器 |
 | `BoxWorkspaceProvider` / `useBoxWorkspace` | `contexts/BoxWorkspaceContext.tsx` | 全局盒子抽屉、队伍页停靠联动、抗性补盲筛选与成员编辑抽屉状态中枢 |
 | `BoxHost` / `BoxFab` / `BoxDrawer` / `BoxManagerModal` | `components/box/` | 全局三态情境盒子悬浮按钮、停靠/遮罩联动抽屉与全屏整理弹层 |

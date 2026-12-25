@@ -80,17 +80,21 @@ function buildTree(chain, detail) {
       ? null
       : (item.step.fromFormId || null);
 
-    // 若根节点正是当前查看的宝可梦，复用 detail 中的图片与属性
-    let toImage = null;
-    let toTypes = [];
-    let toFormName = null;
-    if (detail && Number(detail.id) === pid) {
+    // 优先使用接口返回的 fromImage/fromTypes/fromFormName；缺失且正好是当前查看宝可梦时再从 detail 兜底
+    let toImage = item.step.fromImage || null;
+    let toTypes = Array.isArray(item.step.fromTypes) ? item.step.fromTypes : [];
+    let toFormName = item.step.fromFormName || null;
+    if ((!toImage || toTypes.length === 0) && detail && Number(detail.id) === pid) {
       const form = fid
         ? (detail.forms || []).find((f) => Number(f.id) === Number(fid))
         : (detail.forms || []).find((f) => f.isDefault) || detail.forms?.[0];
-      toImage = form?.images?.official || detail.images?.official || detail.image || null;
-      toTypes = [form?.primaryType || detail.primaryType, form?.secondaryType || detail.secondaryType].filter(Boolean);
-      if (form && !form.isDefault) toFormName = form.nameZh;
+      if (!toImage) {
+        toImage = form?.images?.official || detail.images?.official || detail.image || null;
+      }
+      if (toTypes.length === 0) {
+        toTypes = [form?.primaryType || detail.primaryType, form?.secondaryType || detail.secondaryType].filter(Boolean);
+      }
+      if (!toFormName && form && !form.isDefault) toFormName = form.displayNameZh || form.nameZh;
     }
 
     rootMap.set(item.fromKey, {
