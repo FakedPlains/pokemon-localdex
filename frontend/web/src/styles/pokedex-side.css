@@ -372,12 +372,42 @@
   color: var(--muted);
 }
 
+.dex-hero-rank-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .dex-hero-rank-season {
   font-size: var(--dex-fs-xs);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.dex-rank-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 150ms, border-color 150ms, background-color 150ms, transform 150ms;
+}
+
+.dex-rank-expand-btn:hover {
+  color: var(--dex-theme);
+  border-color: var(--dex-theme-border);
+  background: var(--dex-theme-soft);
 }
 
 .dex-hero-rank-fallback {
@@ -395,13 +425,33 @@
 .dex-rank-spark {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
+}
+
+.dex-rank-spark-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .dex-rank-spark-svg {
   width: 100%;
-  height: clamp(48px, 5vw, 84px);
+  height: clamp(54px, 5vw, 88px);
   display: block;
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+  outline: none;
+  border-radius: 8px;
+}
+
+.dex-rank-spark-svg:focus-visible {
+  box-shadow: 0 0 0 2px var(--dex-theme-border);
+}
+
+.dex-rank-spark-svg.is-expanded {
+  height: 268px;
 }
 
 .dex-rank-spark-grid line {
@@ -412,13 +462,19 @@
 
 .dex-rank-spark-grid text,
 .dex-rank-spark-tick {
-  font-size: var(--dex-fs-xs);
+  font-size: var(--dex-fs-xs, 11px);
   fill: var(--muted);
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.dex-rank-spark-compare-band {
+  fill: rgba(var(--dex-theme-rgb), 0.14);
+  pointer-events: none;
 }
 
 .dex-rank-spark-area {
-  fill: rgba(var(--dex-theme-rgb), 0.1);
+  pointer-events: none;
   transition: fill 280ms ease;
 }
 
@@ -428,26 +484,364 @@
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+  pointer-events: none;
   transition: stroke 280ms ease;
+}
+
+.dex-rank-spark-compare-line {
+  fill: none;
+  stroke: var(--dex-theme-strong);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.dex-rank-spark-guide {
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
+.dex-rank-spark-guide.is-active {
+  stroke: rgba(var(--dex-theme-rgb), 0.65);
+}
+
+.dex-rank-spark-guide.is-pinned {
+  stroke: rgba(var(--dex-theme-rgb), 0.45);
+}
+
+.dex-rank-spark-halo {
+  pointer-events: none;
+}
+
+.dex-rank-spark-halo.is-active {
+  fill: rgba(var(--dex-theme-rgb), 0.22);
+}
+
+.dex-rank-spark-halo.is-pinned {
+  fill: rgba(var(--dex-theme-rgb), 0.16);
 }
 
 .dex-rank-spark-dot {
   fill: #fff;
   stroke: var(--dex-theme);
   stroke-width: 1.5;
-  transition: stroke 280ms ease, fill 280ms ease;
+  pointer-events: none;
+  transition: stroke 200ms ease, fill 200ms ease, r 140ms ease;
 }
 
 .dex-rank-spark-dot.is-latest {
   fill: var(--dex-theme);
 }
 
+.dex-rank-spark-dot.is-pinned {
+  fill: #fff;
+  stroke: var(--dex-theme-strong);
+  stroke-width: 2.2;
+}
+
+.dex-rank-spark-dot.is-active {
+  fill: var(--dex-theme);
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+/* Floating Glass Tooltip */
+.dex-rank-tooltip {
+  position: absolute;
+  z-index: 12;
+  pointer-events: none;
+  min-width: 128px;
+  max-width: 224px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(var(--dex-theme-rgb), 0.24);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: grid;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dex-rank-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.dex-rank-tooltip-date {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dex-rank-tooltip-tag,
+.dex-rank-tooltip-pin {
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--dex-theme);
+  background: var(--dex-theme-soft);
+}
+
+.dex-rank-tooltip-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.dex-rank-tooltip-rank {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.dex-rank-tooltip-compare {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 3px;
+  margin-top: 1px;
+  border-top: 1px dashed rgba(0, 0, 0, 0.08);
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dex-rank-tooltip-compare em {
+  font-style: normal;
+  font-weight: 700;
+}
+
+.dex-rank-tooltip-compare em.is-up {
+  color: #15803d;
+}
+
+.dex-rank-tooltip-compare em.is-down {
+  color: #b91c1c;
+}
+
+.dex-rank-tooltip-compare em.is-flat {
+  color: var(--muted);
+}
+
 .dex-rank-spark-meta {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  font-size: var(--dex-fs-xs);
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: var(--dex-fs-xs, 11px);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.dex-rank-spark-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dex-rank-range-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.045);
+}
+
+.dex-rank-range-btn {
+  padding: 2px 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.35;
+  transition: background-color 140ms, color 140ms, box-shadow 140ms;
+}
+
+.dex-rank-range-btn:hover {
+  color: var(--ink);
+}
+
+.dex-rank-range-btn.is-active {
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--dex-theme);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.dex-rank-loading-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dex-rank-error-hint {
+  font-size: 11px;
+  color: #b91c1c;
+}
+
+.dex-rank-spark-extremes {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.dex-rank-extreme-btn {
+  padding: 1px 5px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--dex-fs-xs, 11px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms, color 140ms;
+}
+
+.dex-rank-extreme-btn:hover,
+.dex-rank-extreme-btn.is-active {
+  background: var(--dex-theme-soft);
+  color: var(--dex-theme);
+}
+
+.dex-rank-extreme-sep {
+  opacity: 0.55;
+}
+
+.dex-rank-unpin-btn {
+  margin-left: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--dex-theme-border);
+  border-radius: 999px;
+  background: var(--dex-theme-soft);
+  color: var(--dex-theme);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms;
+}
+
+.dex-rank-unpin-btn:hover {
+  background: rgba(var(--dex-theme-rgb), 0.18);
+}
+
+/* Expanded Rank Trend Modal */
+.dex-rank-modal-header-extra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+}
+
+.dex-rank-modal-season-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dex-rank-modal-body {
+  display: grid;
+  gap: 14px;
+}
+
+.dex-rank-modal-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dex-rank-stat-card {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  text-align: left;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dex-rank-stat-card.is-clickable {
+  cursor: pointer;
+  transition: border-color 150ms, background-color 150ms, box-shadow 150ms;
+}
+
+.dex-rank-stat-card.is-clickable:hover {
+  border-color: var(--dex-theme-border);
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.dex-rank-stat-card.is-active {
+  background: var(--dex-theme-soft);
+  border-color: var(--dex-theme-border);
+  box-shadow: 0 2px 10px rgba(var(--dex-theme-rgb), 0.12);
+}
+
+.dex-rank-stat-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dex-rank-stat-val-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.dex-rank-stat-val-row strong {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.dex-rank-stat-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dex-rank-modal-hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dex-rank-modal-chart-wrap {
+  padding: 12px 14px 8px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.dex-rank-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
 .dex-bento-coverage .type-coverage-summary {
@@ -1627,6 +2021,18 @@
   .dex-bento-rank .dex-hero-rank-top {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .dex-hero-rank-actions {
+    justify-content: space-between;
+  }
+
+  .dex-rank-modal-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dex-rank-spark-svg.is-expanded {
+    height: 220px;
   }
 
   .dex-usage-spread-stats {

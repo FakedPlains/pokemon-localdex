@@ -243,7 +243,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `batchExecute` | `utils/koCalculation.ts` | 限制并发地跑一批异步任务 |
 | `buildMemberPatchFromUsage` | `utils/usagePreset.ts` | 使用率主流配置 → 可写回成员的补丁 |
 | `mergeLearnsetWithUsage` / `sortLearnsetByUsage` / `dedupeLearnsetByMove` / `pickDamagingUsageMoves` / `formatUsagePercent` | `utils/usageLearnset.ts` | 可学招式与使用率合并、按使用率排序、挑选攻击招式、格式化使用率 |
-| `getUsageRankChartDomain`     | `utils/usageRankChart.ts`     | 排名趋势图纵轴范围：保留最小窗口与留白，避免小幅排名波动被拉伸成陡峭折线     |
+| `getUsageRankChartDomain` / `sliceUsageRankHistory` / `findNearestRankPointIndex` / `computeRankDayDelta` / `computeRankIntervalCompare` / `getUsageRankSummary` / `computeRankTooltipPosition` | `utils/usageRankChart.ts` | 排名趋势图纯函数：纵轴留白范围、时间窗口裁切、指针坐标吸附、日环比与跨日区间对比、极值/均值统计、悬浮窗防溢出定位 |
 | `saveDamageTransfer` / `consumeDamageTransfer` | `utils/usagePreset.ts` | 把一套配置送到伤害计算器，读一次后清除 |
 | `generateTeamShareImage` | `utils/teamCardImage.ts` | 队伍分享长图 |
 

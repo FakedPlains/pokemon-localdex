@@ -109,6 +109,10 @@ export default function DrawerContent({
   );
 
   const currentFormId = display.form?.id ?? null;
+  const defaultFormId = useMemo(
+    () => detail.forms?.find((f) => f.isDefault)?.id ?? detail.forms?.[0]?.id ?? null,
+    [detail.forms],
+  );
 
   useEffect(() => {
     onFormIdChange?.(currentFormId);
@@ -125,6 +129,7 @@ export default function DrawerContent({
   const effectiveUsageLoading = hasSeason && (!isUsageSettledForForm || usageLoading);
   const effectiveUsageError = isUsageSettledForForm ? usageError : null;
   const effectiveUsageIsFallback = isUsageSettledForForm ? usageIsFallback : false;
+  const effectiveUsageFormId = effectiveUsageIsFallback ? defaultFormId : currentFormId;
 
   // 切换宝可梦/形态/赛季/赛制时清空当前配装；若新形态只有一个特性（如超级进化），自动默认选上该特性
   useEffect(() => {
@@ -398,6 +403,10 @@ export default function DrawerContent({
               loading={effectiveUsageLoading}
               error={effectiveUsageError}
               isFallback={effectiveUsageIsFallback}
+              pokemonId={detail.id}
+              pokemonName={displayNameZh}
+              effectiveFormId={effectiveUsageFormId}
+              themeStyle={themeStyle}
             />
           </section>
         )}

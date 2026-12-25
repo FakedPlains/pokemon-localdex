@@ -45,6 +45,7 @@
 | `[ ]` | **FEAT-07** | P2 | **实战选出辅助（Team Preview 6v6 速查面板）**：双方 12 只速度线同屏对比 + 对手赛季主流配置摘要 + 点击跳入伤害计算器 | `frontend/web/src/` | `make build-web && make test-web` |
 | `[ ]` | **FEAT-08** | P2 | **环境 Meta 仪表盘与多赛季趋势**：热门双人/三人 Core 组合、全局道具/招式/特性热榜、跨赛季排名涨跌榜 | `backend/internal/store/champions.go`, `backend/internal/api/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-09** | P2 | **微信小程序功能对齐**：优先同步 Champions 对战数据（BattleTab）、速度线列表与队伍属性联防概览 | `frontend/miniprogram/` | `cd frontend && npm run build:weapp` |
+| `[ ]` | **FEAT-10** | P2 | **详情页排名趋势支持跨赛季与规则维度**：基于本次详情页排名折线图交互与大图弹窗升级（前端 `UsageRankPoint` 已预留 `seasonCode`/`regulationCode` 字段，当前 `/usage/history` 仅支持单 `seasonId`），后续新增后端按多赛季/规则维度聚合的历史排名查询接口（逐点返回赛季与规则标识），前端 `UsageRankPanel` 接入跨赛季/按规则切换与分段展示 | `backend/internal/{store,service,api}/`, `frontend/shared-types/`, `frontend/web/src/components/pokedex/UsageRankPanel.tsx` | `make test-go && make build-web && make test-web` |
 
 ### 2.3 数据模型与爬虫演进（`DATA-*`）
 
