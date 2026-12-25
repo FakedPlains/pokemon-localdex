@@ -89,10 +89,14 @@
 - 页面级组件在 `App.jsx` 中保持 `React.lazy` + `Suspense` 按需分包加载。
 - 能力值与 EV/SP 计算统一从 `frontend/web/src/utils/statCalcModel.ts` 导入（`convertEvsToSps`、`convertSpsToEvs`、`calculateFinalStat` 等），禁止在其他组件重复实现。
 
-### 5.3 CSS 模块化规范
+### 5.3 CSS 模块化与防坑规范
 - 全部 CSS 放在 `frontend/web/src/styles/`，通过 `index.css` 汇总导入 Vite 打包，**禁止把应用 CSS 放进 `public/`**。
 - 遵循模块前缀命名空间：`shared-`、`nav-`、`pokedex-`、`stat-calc-`、`move-`、`ability-`、`item-`、`team-`、`box-`、`modal-`、`editor-`、`btd-`、`dc-`、`ko-`、`type-chart-`。
 - 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；响应式 `@media` 集中放进 `responsive.css`。
+- **禁止新增裸 `<button>` 或依赖旧全局 `.secondary`**：历史 `nav.css` 对裸 `button` 声明了 `padding: 12px 16px`、渐变背景与 `14px` 圆角；新增任何按钮必须显式挂载模块前缀类并明确声明 `padding`、`font-size`、`border-radius`、`background` 与 `:hover` 态。
+- **固定尺寸小图标按钮必须清零内边距并优先用 SVG**：所有固定宽高图标按钮（菜单、清除、关闭等）必须显式声明 `padding: 0; line-height: 1; display: grid; place-items: center;`（避免被全局 `button` 的 `padding` 挤偏），图标优先使用固定 `viewBox` 的内联 SVG（`display: block`），禁止依赖 `⋯` / `✕` 等 Unicode 字符排版居中。
+- **滚动/裁剪容器内的浮层必须 Portal 固定定位**：位于 `overflow: hidden / auto / scroll` 容器（如侧栏列表、表格行、可滚卡片）内的下拉菜单或气泡，严禁直接用容器内 `position: absolute`（0–1 条数据或首尾项必被裁切并撑出滚动条）；必须使用 `createPortal(..., document.body)` + `position: fixed` 按触发按钮 `getBoundingClientRect()` 定位（含贴底自动向上翻折，以及点击外部 / `Esc` / 滚动关闭）。
+- **UI 改动四态核验要求**：涉及页面/组件视觉改动时，须覆盖 **空态（0 条）**、**极少数据态（1 条）**、**常规满载态** 与 **窄屏态（≤900px）** 核验；重点检查按钮是否命中全局旧样式、图标是否居中、浮层是否被容器裁切。
 
 ### 5.4 必须复用的公共组件与工具
 

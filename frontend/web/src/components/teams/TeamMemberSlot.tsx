@@ -194,7 +194,11 @@ export default function TeamMemberSlot({
               title="更多操作"
               aria-label="更多操作"
             >
-              ⋯
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                <circle cx="3" cy="7" r="1.25" />
+                <circle cx="7" cy="7" r="1.25" />
+                <circle cx="11" cy="7" r="1.25" />
+              </svg>
             </button>
             {menuOpen && (
               <div className="tm-dropdown">

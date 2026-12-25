@@ -461,23 +461,50 @@ export default function TeamsPage() {
       <div className="team-workspace panel">
         {!activeTeam ? (
           <div className="team-empty-stage">
+            <div className="team-empty-emblem" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+                <rect x="3" y="5" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="11" y="5" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="19" y="5" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="3" y="15" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="11" y="15" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="19" y="15" width="6" height="6" rx="2" fill="var(--accent)" />
+              </svg>
+            </div>
             <h3>开始构筑你的第一支对战队伍</h3>
-            <p>队伍成员以独立快照保存，可随时与右下角「宝可梦盒子」拖拽联动、实时查看属性联防与速度线。</p>
+            <p>队伍成员以独立快照保存，可与右下角宝可梦盒子拖拽联动、实时查看属性联防与速度线。</p>
             <div className="team-empty-stage-actions">
-              <button type="button" onClick={handleCreateTeam}>+ 新建空白队伍</button>
               <button
                 type="button"
-                className="secondary"
-                onClick={() => { setIoModalMode("import"); setIoModalTeamId(""); setIoModalOpen(true); }}
+                className="team-empty-btn team-empty-btn-primary"
+                onClick={handleCreateTeam}
               >
-                Showdown / Pokepaste 导入
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                  <path d="M8 3v10M3 8h10" />
+                </svg>
+                <span>新建空白队伍</span>
               </button>
               <button
                 type="button"
-                className="secondary"
+                className="team-empty-btn team-empty-btn-secondary"
+                onClick={() => { setIoModalMode("import"); setIoModalTeamId(""); setIoModalOpen(true); }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10" />
+                </svg>
+                <span>Showdown / Pokepaste 导入</span>
+              </button>
+              <button
+                type="button"
+                className="team-empty-btn team-empty-btn-soft"
                 onClick={() => openBoxDrawer()}
               >
-                打开宝可梦盒子（{box.length}）
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="4.5" width="12" height="9" rx="1.5" />
+                  <path d="M2 7.5h12M6 4.5V3a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5v1.5" />
+                </svg>
+                <span>打开宝可梦盒子</span>
+                <span className="team-empty-btn-count">{box.length}</span>
               </button>
             </div>
           </div>

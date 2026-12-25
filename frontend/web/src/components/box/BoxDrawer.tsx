@@ -220,8 +220,11 @@ export default function BoxDrawer({
             className="box-drawer-resist-clear"
             onClick={() => onResistTypeFilterChange("")}
             title="清除抗性筛选"
+            aria-label="清除抗性筛选"
           >
-            ✕
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
           </button>
         )}
       </div>
@@ -346,7 +349,11 @@ export default function BoxDrawer({
                       title="更多操作"
                       aria-label="更多操作"
                     >
-                      ⋯
+                      <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                        <circle cx="3" cy="7" r="1.25" />
+                        <circle cx="7" cy="7" r="1.25" />
+                        <circle cx="11" cy="7" r="1.25" />
+                      </svg>
                     </button>
                   </div>
                 </div>

@@ -69,6 +69,7 @@
 | `[ ]` | **ARCH-03** | P2 | **检索体验与写库性能增强**：图鉴属性筛选明确 AND/OR 与异形态匹配、`GetPokemonByMove` 支持形态展示、`GlobalSearch` 精确>前缀>包含排序、API 轻量只读内存缓存、`UpsertPokemonMoves` 事务内预缓存 | `backend/internal/{store,api,crawler}/` | `make test-go` |
 | `[ ]` | **ARCH-04** | P3 | **数据库增量 Schema 迁移机制**：引入 `backend/schema/migrations/` 编号迁移（配合 `schema_migrations` 表），支撑生产 PostgreSQL 安全执行 `ALTER TABLE` | `backend/schema/`, `backend/cmd/migrate/` | 本地 PG 迁移演练 |
 | `[ ]` | **ARCH-05** | P3 | **前端与 CI 工程优化**：`unifiedApi` 轻量请求缓存与并发去重；评估 `helpers.ts` 与 `shared-types` 去重；在保持 Linux native binding 兼容的前提下评估 CI lockfile 锁定方案 | `frontend/web/src/utils/`, `.github/workflows/build-and-deploy.yml` | `make build-web && make test-web` |
+| `[ ]` | **ARCH-06** | P2 | **治理 `nav.css` 全局裸标签样式污染**：将 `frontend/web/src/styles/nav.css` 中作用于全站的裸 `button` / `button.secondary` / `input` / `select` / `textarea` 规则逐步收敛到显式公共按钮与表单类（如 `shared-btn*`），消除新组件漏写 `padding: 0` 或 class 时隐式继承旧样式的隐患（由队伍空态按钮违和与侧栏三点按钮错位问题暴露） | `frontend/web/src/styles/{nav.css,shared.css}`, `frontend/web/src/` | `make build-web && make test-web` + 浏览器全页回归 |
 
 ---
 

@@ -372,11 +372,20 @@
 .box-drawer-resist-clear {
   width: 26px;
   height: 26px;
+  padding: 0;
+  line-height: 1;
   border-radius: 8px;
   border: 1px solid rgba(0, 0, 0, 0.08);
   background: rgba(255, 255, 255, 0.8);
   color: var(--muted);
   cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.box-drawer-resist-clear svg {
+  display: block;
 }
 
 .box-drawer-loading-hint {
@@ -553,14 +562,20 @@
 .box-drawer-more-btn {
   width: 26px;
   height: 26px;
+  padding: 0;
+  line-height: 1;
   border-radius: 8px;
   border: none;
   background: transparent;
   color: var(--muted);
-  font-size: 15px;
   cursor: pointer;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
+}
+
+.box-drawer-more-btn svg {
+  display: block;
 }
 
 .box-drawer-more-btn:hover {
