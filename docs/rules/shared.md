@@ -266,7 +266,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `Loading` | `components/Loading.tsx` | 加载占位 |
 | `Toast` | `components/Toast.jsx` | 短提示 |
 | `GlobalSearch` | `components/GlobalSearch.tsx` | 顶栏跨类搜索 |
-| `CustomSelect` | `components/CustomSelect.jsx` | 自定义下拉 |
+| `CustomSelect` | `components/CustomSelect.jsx` | 自定义下拉选择器（Portal `position: fixed` 浮层，自动贴底翻折，防裁剪容器截断） |
 | `SearchSelect` | `components/SearchSelect.tsx` | 可搜索下拉 |
 | `PokemonConfigCard` | `components/PokemonConfigCard.jsx` | 单只配置摘要卡 |
 | `PokemonEditor` | `components/PokemonEditor.jsx` | 性格、努力值、招式等编辑 |
@@ -274,7 +274,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `StatCalculator` | `components/StatCalculator.jsx` | 能力值计算器 |
 | `BoxWorkspaceProvider` / `useBoxWorkspace` | `contexts/BoxWorkspaceContext.tsx` | 全局盒子抽屉、队伍页停靠联动、抗性补盲筛选与成员编辑抽屉状态中枢 |
 | `BoxHost` / `BoxFab` / `BoxDrawer` / `BoxManagerModal` | `components/box/` | 全局三态情境盒子悬浮按钮、停靠/遮罩联动抽屉与全屏整理弹层 |
-| `MemberEditorDrawer` / `TeamSidebar` / `TeamHealthBar` / `TeamMemberSlot` | `components/teams/` | 队伍 Bento 工作台组件：右侧编辑抽屉、左栏队伍列表、实时联防健康条与支持拖拽的 6 槽成员卡 |
+| `MemberEditorDrawer` / `TeamInlineMemberEditor` / `TeamSidebar` / `TeamHealthBar` / `TeamMemberSlot` | `components/teams/` | 队伍 Bento 工作台组件：盒子编辑抽屉、6 槽下方内联成员编辑器、左栏队伍列表、实时联防健康条与支持拖拽的 6 槽成员卡 |
 | `SideDrawer` | `components/layout/SideDrawer.tsx` | 左右侧滑抽屉，支持 `overlay`（Esc/遮罩关闭）与 `docked`（无遮罩停靠）双模式 |
 | `MobileDetailShell` | `components/layout/MobileDetailShell.tsx` | 窄屏整页详情壳，左上三条杠打开列表 |
 | `HamburgerButton` | `components/layout/HamburgerButton.tsx` | 三条杠按钮 |

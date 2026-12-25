@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import Modal from "../Modal.tsx";
+import CustomSelect from "../CustomSelect.jsx";
 import { useToast } from "../Toast.jsx";
 import { unifiedApi } from "../../utils/api.js";
 import {
@@ -409,14 +410,16 @@ export default function TeamImportExportModal({
                     value={importTeamName}
                     onChange={(e) => setImportTeamName(e.target.value)}
                   />
-                  <select
-                    className="tie-select"
+                  <CustomSelect
+                    className="tie-custom-select"
                     value={importFormat}
-                    onChange={(e) => setImportFormat(e.target.value as "doubles" | "singles")}
-                  >
-                    <option value="doubles">双打</option>
-                    <option value="singles">单打</option>
-                  </select>
+                    options={[
+                      { value: "doubles", label: "双打" },
+                      { value: "singles", label: "单打" },
+                    ]}
+                    onChange={(val) => setImportFormat(val as "doubles" | "singles")}
+                    align="right"
+                  />
                 </div>
               )}
             </div>
@@ -442,17 +445,15 @@ export default function TeamImportExportModal({
             ) : (
               <>
                 <div className="tie-export-controls">
-                  <select
-                    className="tie-select tie-select-grow"
+                  <CustomSelect
+                    className="tie-custom-select tie-select-grow"
                     value={selectedTeamId}
-                    onChange={(e) => { setSelectedTeamId(e.target.value); setShareImgUrl(""); }}
-                  >
-                    {teams.map((t) => (
-                      <option key={t.teamId} value={t.teamId}>
-                        {t.name || "未命名队伍"} ({t.format === "doubles" ? "双打" : "单打"})
-                      </option>
-                    ))}
-                  </select>
+                    options={teams.map((t) => ({
+                      value: t.teamId,
+                      label: `${t.name || "未命名队伍"} (${t.format === "doubles" ? "双打" : "单打"})`,
+                    }))}
+                    onChange={(val) => { setSelectedTeamId(val); setShareImgUrl(""); }}
+                  />
                   <div className="tie-lang-toggle">
                     <button
                       type="button"

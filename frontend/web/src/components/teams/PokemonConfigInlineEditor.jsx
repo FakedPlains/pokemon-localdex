@@ -55,7 +55,16 @@ const PokemonConfigInlineEditor = forwardRef(function PokemonConfigInlineEditor(
               autoFocus
             />
             {pickerSearch && (
-              <button className="cfg-toolbar-search-clear" onClick={() => onPickerSearchChange("")}>✕</button>
+              <button
+                type="button"
+                className="cfg-toolbar-search-clear"
+                onClick={() => onPickerSearchChange("")}
+                aria-label="清空搜索"
+              >
+                <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
+              </button>
             )}
           </div>
         ) : (
@@ -69,9 +78,9 @@ const PokemonConfigInlineEditor = forwardRef(function PokemonConfigInlineEditor(
           className="cfg-toolbar-name"
           value={config.configName || ""}
           onChange={(e) => onChange({ ...config, configName: e.target.value })}
-          placeholder="配置名称"
+          placeholder="配置名称（选填）"
         />
-        <button className="cfg-toolbar-cancel" onClick={onCancel}>取消</button>
+        <button type="button" className="cfg-toolbar-cancel" onClick={onCancel}>取消</button>
       </div>
 
       {!config.pokemonId ? (

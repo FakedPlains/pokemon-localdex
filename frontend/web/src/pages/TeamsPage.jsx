@@ -15,12 +15,14 @@ import {
   syncMemberToBox,
 } from "../utils/teamStorage.js";
 import { flyPokemonToBox, flyPokemonToTarget } from "../utils/boxFly.ts";
-import { useHydratedConfigs } from "../utils/entityHydration.ts";
+import { hydrateConfigSync, useHydratedConfigs } from "../utils/entityHydration.ts";
 import { saveDamageTransfer } from "../utils/usagePreset.ts";
+import CustomSelect from "../components/CustomSelect.jsx";
 import SideDrawer from "../components/layout/SideDrawer.tsx";
 import TeamSidebar from "../components/teams/TeamSidebar.tsx";
 import TeamHealthBar from "../components/teams/TeamHealthBar.tsx";
 import TeamMemberSlot from "../components/teams/TeamMemberSlot.tsx";
+import TeamInlineMemberEditor from "../components/teams/TeamInlineMemberEditor.tsx";
 import TeamAnalysisPanel from "../components/teams/TeamAnalysisPanel.tsx";
 import TeamImportExportModal from "../components/teams/TeamImportExportModal.tsx";
 
@@ -33,7 +35,6 @@ export default function TeamsPage() {
     drawerOpen,
     openBoxDrawer,
     toggleBoxDrawer,
-    openTeamMemberEditor,
     registerTeamBridge,
   } = useBoxWorkspace();
 
@@ -42,6 +43,7 @@ export default function TeamsPage() {
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const [analysisTab, setAnalysisTab] = useState("defense");
   const [highlightedSlot, setHighlightedSlot] = useState(null);
+  const [inlineEditor, setInlineEditor] = useState(null); // { slot, isNew, memberId?, sourceConfigId?, draft }
   const [ioModalOpen, setIoModalOpen] = useState(false);
   const [ioModalMode, setIoModalMode] = useState("import");
   const [ioModalTeamId, setIoModalTeamId] = useState("");
@@ -139,6 +141,32 @@ export default function TeamsPage() {
     }
     return arr;
   }, [activeMembers]);
+
+  // 切换队伍时关闭当前内联编辑器
+  useEffect(() => {
+    setInlineEditor(null);
+  }, [activeTeamId]);
+
+  const seasonSelectOptions = useMemo(
+    () => [
+      { value: "", label: "通用排位规则" },
+      ...seasons.map((s) => ({
+        value: String(s.id),
+        label: `${s.seasonCode} · ${s.regulationCode}`,
+      })),
+    ],
+    [seasons],
+  );
+
+  // 内联编辑草稿时实时合并到健康条预览成员中，选人/配招即见联防变化
+  const healthBarMembers = useMemo(() => {
+    if (!inlineEditor?.draft?.pokemonId) return activeMembers;
+    const previewDraft = hydrateConfigSync(inlineEditor.draft);
+    const nextSlots = [...sixSlots];
+    const idx = Math.max(0, Math.min(5, inlineEditor.slot - 1));
+    nextSlots[idx] = { ...previewDraft, slot: inlineEditor.slot };
+    return nextSlots.filter(Boolean);
+  }, [activeMembers, inlineEditor, sixSlots]);
 
   // 队伍名称本地输入态（失焦或节流写入，避免频繁重渲染）
   const [nameInput, setNameInput] = useState("");
@@ -293,35 +321,80 @@ export default function TeamsPage() {
   const handleCreateOrEditMember = useCallback((slot, existingMember) => {
     if (!activeTeam) return;
     const isNew = !existingMember;
-    openTeamMemberEditor({
-      teamId: activeTeam.teamId,
-      teamName: activeTeam.name || "未命名队伍",
+    const initial = existingMember
+      ? hydrateConfigSync(existingMember)
+      : { ...createDraftMember(), statMode: activeTeam.seasonId ? "champions" : "classic" };
+    setAnalysisOpen(false);
+    setInlineEditor({
       slot,
-      config: existingMember || { ...createDraftMember(), statMode: activeTeam.seasonId ? "champions" : "classic" },
       isNew,
-      onSaveMember: (updatedDraft) => {
-        const current = [...sixSlots];
-        const slotIdx = Math.max(0, Math.min(5, slot - 1));
-        const duplicate = current.find(
-          (m, idx) => idx !== slotIdx && m && String(m.pokemonId) === String(updatedDraft.pokemonId),
-        );
-        if (duplicate) {
-          toast.error(`队伍中已存在「${updatedDraft.nameZh || updatedDraft.pokemonId}」，不能重复添加。`);
-          return;
-        }
-        current[slotIdx] = {
-          ...updatedDraft,
-          slot,
-          memberId: existingMember?.memberId || updatedDraft.memberId,
-          sourceConfigId: updatedDraft.sourceConfigId ?? existingMember?.sourceConfigId,
-        };
-        const nextMembers = current.filter(Boolean).map((m, i) => ({ ...m, slot: i + 1 }));
-        persistTeamPatch(activeTeam, { members: nextMembers });
-        flashSlot(slot);
-        toast.success(isNew ? "已添加至队伍" : "已保存成员配置");
-      },
+      memberId: existingMember?.memberId,
+      sourceConfigId: existingMember?.sourceConfigId,
+      draft: initial,
     });
-  }, [activeTeam, sixSlots, openTeamMemberEditor, persistTeamPatch, flashSlot, toast]);
+  }, [activeTeam]);
+
+  const handleInlineDraftChange = useCallback((updater) => {
+    setInlineEditor((prev) => {
+      if (!prev) return prev;
+      const nextDraft = typeof updater === "function" ? updater(prev.draft) : updater;
+      return { ...prev, draft: nextDraft };
+    });
+  }, []);
+
+  const handleSaveInlineMember = useCallback(() => {
+    if (!activeTeam || !inlineEditor) return;
+    const updatedDraft = inlineEditor.draft;
+    if (!updatedDraft?.pokemonId) {
+      toast.error("请先选择一只宝可梦。");
+      return;
+    }
+    const current = [...sixSlots];
+    const slotIdx = Math.max(0, Math.min(5, inlineEditor.slot - 1));
+    const duplicate = current.find(
+      (m, idx) => idx !== slotIdx && m && String(m.pokemonId) === String(updatedDraft.pokemonId),
+    );
+    if (duplicate) {
+      toast.error(`队伍中已存在「${updatedDraft.nameZh || updatedDraft.pokemonId}」，不能重复添加。`);
+      return;
+    }
+    current[slotIdx] = {
+      ...updatedDraft,
+      slot: inlineEditor.slot,
+      memberId: inlineEditor.memberId || updatedDraft.memberId,
+      sourceConfigId: updatedDraft.sourceConfigId ?? inlineEditor.sourceConfigId,
+    };
+    const nextMembers = current.filter(Boolean).map((m, i) => ({ ...m, slot: i + 1 }));
+    persistTeamPatch(activeTeam, { members: nextMembers });
+    const savedSlot = inlineEditor.slot;
+    const wasNew = inlineEditor.isNew;
+    setInlineEditor(null);
+    flashSlot(savedSlot);
+    toast.success(wasNew ? "已添加至队伍" : "已保存成员配置");
+  }, [activeTeam, inlineEditor, sixSlots, persistTeamPatch, flashSlot, toast]);
+
+  const handleSyncInlineDraftToBox = useCallback((draft, createNew, fromEl) => {
+    if (!draft?.pokemonId) {
+      toast.error("请先选择一只宝可梦。");
+      return;
+    }
+    const res = syncMemberToBox(draft, { createNew });
+    if (!res) return;
+    flyPokemonToBox({
+      imageUrl: draft.isShiny && draft.shinyImageUrl ? draft.shinyImageUrl : (draft.imageUrl || ""),
+      fromEl,
+    });
+    if (res.mode === "created") {
+      setInlineEditor((prev) => (prev ? {
+        ...prev,
+        sourceConfigId: res.config.configId,
+        draft: { ...prev.draft, sourceConfigId: res.config.configId },
+      } : prev));
+      toast.success("已另存为新的盒子配置");
+    } else {
+      toast.success("已同步更新回来源盒子配置");
+    }
+  }, [toast]);
 
   const handleSyncMemberToBox = useCallback((member, createNew, fromEl) => {
     const res = syncMemberToBox(member, { createNew });
@@ -541,22 +614,15 @@ export default function TeamsPage() {
                   </button>
                 </div>
                 {seasons.length > 0 && (
-                  <select
+                  <CustomSelect
                     className="tw-season-select"
                     value={activeSeasonId}
-                    onChange={(e) => {
-                      const val = e.target.value ? Number(e.target.value) : null;
-                      persistTeamPatch(activeTeam, { seasonId: val });
+                    options={seasonSelectOptions}
+                    onChange={(val) => {
+                      const num = val ? Number(val) : null;
+                      persistTeamPatch(activeTeam, { seasonId: num });
                     }}
-                    title="选择赛制用于实时合规校验"
-                  >
-                    <option value="">通用排位规则</option>
-                    {seasons.map((s) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {s.seasonCode} · {s.regulationCode}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 )}
               </div>
 
@@ -583,9 +649,9 @@ export default function TeamsPage() {
               </div>
             </header>
 
-            {/* 实时健康摘要条 */}
+            {/* 实时健康摘要条（内联编辑时实时预览联防与速度变化） */}
             <TeamHealthBar
-              members={activeMembers}
+              members={healthBarMembers}
               seasonRules={activeSeasonRules}
               analysisOpen={analysisOpen}
               activeSubTab={analysisTab}
@@ -604,6 +670,7 @@ export default function TeamsPage() {
                     slot={slot}
                     member={member}
                     highlighted={highlightedSlot === slot}
+                    editing={inlineEditor?.slot === slot}
                     hasLinkedBoxSource={hasLinked}
                     onPickFromBox={(s) => openBoxDrawer({ pickSlot: s })}
                     onCreateMember={(s) => handleCreateOrEditMember(s, null)}
@@ -617,6 +684,24 @@ export default function TeamsPage() {
                 );
               })}
             </div>
+
+            {/* 6 槽下方内联成员新建/编辑器（全程保持上方 6 槽与健康条可见） */}
+            {inlineEditor && (
+              <TeamInlineMemberEditor
+                slot={inlineEditor.slot}
+                teamName={activeTeam.name || "未命名队伍"}
+                isNew={inlineEditor.isNew}
+                draft={inlineEditor.draft}
+                hasLinkedBoxSource={Boolean(
+                  (inlineEditor.draft?.sourceConfigId || inlineEditor.sourceConfigId) &&
+                  getBoxConfig(inlineEditor.draft?.sourceConfigId || inlineEditor.sourceConfigId),
+                )}
+                onChange={handleInlineDraftChange}
+                onSave={handleSaveInlineMember}
+                onCancel={() => setInlineEditor(null)}
+                onSyncToBox={handleSyncInlineDraftToBox}
+              />
+            )}
 
             {/* 可展开完整联防 / 打击 / 速度轴 / 合规面板 */}
             {analysisOpen && (

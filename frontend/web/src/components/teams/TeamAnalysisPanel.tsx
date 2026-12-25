@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
 import { unifiedApi } from "../../utils/api.js";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
+import CustomSelect from "../CustomSelect.jsx";
 import TypeChip from "../TypeChip.tsx";
 import {
   analyzeTeamDefense,
@@ -188,6 +189,17 @@ export default function TeamAnalysisPanel({
   const compliance = useMemo(
     () => validateTeamCompliance(validMembers, selectedSeasonId ? seasonRules : null),
     [validMembers, selectedSeasonId, seasonRules],
+  );
+
+  const seasonSelectOptions = useMemo(
+    () => [
+      { value: "", label: "仅通用排位规则（Species / Item Clause）" },
+      ...seasons.map((s) => ({
+        value: String(s.id),
+        label: `${s.seasonCode} · ${s.regulationCode}${s.regulationName && s.regulationName !== s.regulationCode ? ` (${s.regulationName})` : ""}`,
+      })),
+    ],
+    [seasons],
   );
 
   if (validMembers.length === 0) {
@@ -484,19 +496,13 @@ export default function TeamAnalysisPanel({
         <div className="team-analysis-body">
           <div className="ta-compliance-toolbar">
             <label className="ta-compliance-label" htmlFor="ta-season-select">校验赛制：</label>
-            <select
+            <CustomSelect
               id="ta-season-select"
               className="ta-season-select"
               value={selectedSeasonId}
-              onChange={(e) => setSelectedSeasonId(e.target.value)}
-            >
-              <option value="">仅通用排位规则（Species / Item Clause）</option>
-              {seasons.map((s) => (
-                <option key={s.id} value={String(s.id)}>
-                  {s.seasonCode} · {s.regulationCode}{s.regulationName && s.regulationName !== s.regulationCode ? ` (${s.regulationName})` : ""}
-                </option>
-              ))}
-            </select>
+              options={seasonSelectOptions}
+              onChange={setSelectedSeasonId}
+            />
             {rulesLoading && <span className="ta-rules-loading">加载赛制池…</span>}
             {seasonRules && !rulesLoading && (
               <span className="ta-rules-meta">

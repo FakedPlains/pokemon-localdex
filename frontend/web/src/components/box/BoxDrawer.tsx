@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { TYPE_OPTIONS } from "@pokemon-localdex/store-types/constants";
 import SideDrawer from "../layout/SideDrawer";
+import CustomSelect from "../CustomSelect.jsx";
 import TypeChip from "../TypeChip.tsx";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
 import { BOX_SORT_OPTIONS, getDisplayedBoxConfigs } from "../teams/boxSort.ts";
@@ -118,6 +119,14 @@ export default function BoxDrawer({
     toast.success("已复制配置");
   };
 
+  const resistOptions = useMemo(
+    () => [
+      { value: "", label: "全部属性" },
+      ...TYPE_OPTIONS.map((t) => ({ value: t.nameZh, label: `抵抗 / 免疫：${t.nameZh}` })),
+    ],
+    [],
+  );
+
   const isTeamsLinked = Boolean(teamBridge);
 
   return (
@@ -189,31 +198,24 @@ export default function BoxDrawer({
           onChange={(e) => setSearch(e.target.value)}
           placeholder="搜索宝可梦 / 配置名…"
         />
-        <select
-          className="box-drawer-sort"
+        <CustomSelect
+          className="box-drawer-sort-select"
           value={sortMode}
-          onChange={(e) => setSortMode(e.target.value)}
-          aria-label="排序方式"
-        >
-          {BOX_SORT_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>{opt.label}</option>
-          ))}
-        </select>
+          options={BOX_SORT_OPTIONS}
+          onChange={setSortMode}
+          align="right"
+        />
       </div>
 
       <div className="box-drawer-resist-bar">
         <label className="box-drawer-resist-label" htmlFor="box-resist-select">抗性补盲</label>
-        <select
+        <CustomSelect
           id="box-resist-select"
           className="box-drawer-resist-select"
           value={resistTypeFilter}
-          onChange={(e) => onResistTypeFilterChange(e.target.value)}
-        >
-          <option value="">全部属性</option>
-          {TYPE_OPTIONS.map((t) => (
-            <option key={t.id} value={t.nameZh}>抵抗 / 免疫：{t.nameZh}</option>
-          ))}
-        </select>
+          options={resistOptions}
+          onChange={onResistTypeFilterChange}
+        />
         {resistTypeFilter && (
           <button
             type="button"

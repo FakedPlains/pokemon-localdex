@@ -17,34 +17,38 @@
 .cfg-toolbar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-bottom: 14px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-l3);
 }
 
 .cfg-toolbar strong {
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
   flex-shrink: 0;
 }
 
 .cfg-toolbar-search {
-  flex: 0 1 320px;
-  min-width: 0;
+  flex: 1 1 220px;
+  max-width: 340px;
+  min-width: 160px;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 0 12px;
-  height: 30px;
+  height: 32px;
   border: 1px solid rgba(0, 0, 0, 0.10);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.02);
+  background: rgba(255, 255, 255, 0.72);
   transition: border-color 200ms, background 200ms, box-shadow 200ms;
 }
 
 .cfg-toolbar-search:focus-within {
   border-color: rgba(232, 69, 60, 0.4);
-  background: rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.96);
   box-shadow: 0 0 0 3px rgba(232, 69, 60, 0.08);
 }
 
@@ -55,11 +59,17 @@
   flex-shrink: 0;
 }
 
+/* Override global nav.css input padding/width so text aligns inside the 32px pill. */
 .cfg-toolbar-search-input {
   flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
   border: none;
+  border-radius: 0;
   background: transparent;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--ink);
   outline: none;
   line-height: 1.4;
@@ -67,21 +77,27 @@
 
 .cfg-toolbar-search-input::placeholder {
   color: var(--muted);
-  opacity: 0.7;
+  opacity: 0.75;
 }
 
 .cfg-toolbar-search-clear {
   width: 18px;
   height: 18px;
+  padding: 0;
+  line-height: 1;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   border: none;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.08);
   color: var(--muted);
-  font-size: 10px;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.15s, color 0.15s;
+}
+
+.cfg-toolbar-search-clear svg {
+  display: block;
 }
 
 .cfg-toolbar-search-clear:hover {
@@ -121,14 +137,14 @@
 }
 
 .cfg-toolbar-name {
-  width: 140px;
+  width: 156px;
   flex-shrink: 0;
   padding: 0 12px;
-  height: 30px;
+  height: 32px;
   border: 1px solid rgba(0, 0, 0, 0.10);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.02);
-  font-size: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 12.5px;
   color: var(--ink);
   outline: none;
   transition: border-color 200ms, background 200ms, box-shadow 200ms;
@@ -213,8 +229,8 @@
 .cfg-picker {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 0;
+  gap: 10px;
+  padding: 4px 0 0;
 }
 
 .cfg-picker-search {
@@ -256,6 +272,9 @@
 .cfg-picker-clear {
   width: 20px;
   height: 20px;
+  padding: 0;
+  line-height: 1;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   border: none;
@@ -280,15 +299,16 @@
 
 .cfg-picker-table-wrap {
   max-height: 420px;
-  overflow-y: auto;
+  overflow: auto;
   border: 1px solid var(--border-l3);
   border-radius: var(--radius-sm);
-  background: var(--glass-l3);
+  background: rgba(255, 255, 255, 0.52);
   backdrop-filter: var(--blur-sm);
 }
 
 .cfg-picker-table {
   width: 100%;
+  min-width: 640px;
   border-collapse: collapse;
   font-size: 13px;
   table-layout: fixed;
@@ -303,9 +323,9 @@
 }
 
 .cfg-picker-table th {
-  padding: 8px 4px;
+  padding: 9px 6px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--muted);
   text-align: left;
   border-bottom: 1px solid var(--border-l3);
@@ -314,19 +334,20 @@
 }
 
 .cfg-picker-table th:first-child {
-padding-left: 18px;
+  padding-left: 10px;
 }
 
-.cfg-th-img { width: 6%; }
-.cfg-th-name { width: 12%; }
-.cfg-th-types { width: 14%; }
-.cfg-th-abilities { width: 20%; }
+/* Fixed pixel columns prevent sprite images from colliding with the name cell inside 740px drawers. */
+.cfg-th-img { width: 54px; }
+.cfg-th-name { width: 128px; }
+.cfg-th-types { width: 128px; }
+.cfg-th-abilities { width: auto; }
 
 .cfg-picker-table th.cfg-th-stat {
-width: 6.8%;
-text-align: center;
-cursor: pointer;
-transition: color 0.15s;
+  width: 44px;
+  text-align: center;
+  cursor: pointer;
+  transition: color 0.15s;
 }
 
 .cfg-th-stat:hover {
@@ -356,18 +377,26 @@ transition: color 0.15s;
 }
 
 .cfg-picker-row td {
-padding: 6px 4px;
-border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-vertical-align: middle;
+  padding: 7px 6px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.045);
+  vertical-align: middle;
 }
 
 .cfg-picker-row td:first-child {
-padding-left: 18px;
+  padding-left: 10px;
+  padding-right: 6px;
+}
+
+.cfg-td-img {
+  width: 54px;
+  text-align: center;
 }
 
 .cfg-td-img img {
-  width: 34px;
-  height: 34px;
+  display: block;
+  margin: 0 auto;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
 }
 
@@ -468,12 +497,12 @@ text-overflow: clip;
 
 .cfg-top {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: minmax(220px, 1.25fr) minmax(180px, 1fr) minmax(168px, 0.9fr);
   gap: 0;
   align-items: stretch;
-  padding: 20px 0;
+  padding: 16px 0;
   border-bottom: 1px solid var(--border-l3);
-  background: var(--glass-l3);
+  background: rgba(255, 255, 255, 0.5);
   border-radius: var(--radius-sm);
 }
 
@@ -489,7 +518,7 @@ text-overflow: clip;
 /* 第一栏：图片 + 特性 + 道具 */
 .cfg-col-first {
   gap: 0;
-  padding: 0 24px;
+  padding: 0 16px;
   justify-content: flex-start;
 }
 
@@ -577,7 +606,7 @@ text-overflow: clip;
 /* 第二栏：招式 */
 .cfg-col-moves {
   gap: 8px;
-  padding: 0 24px;
+  padding: 0 16px;
   border-left: 1px solid var(--border-l3);
   border-right: 1px solid var(--border-l3);
   justify-content: center;
@@ -739,7 +768,7 @@ text-overflow: clip;
 /* 第三栏：能力值概览 */
 .cfg-col-stats {
   cursor: pointer;
-  padding: 0 24px;
+  padding: 0 16px;
   transition: background 0.15s;
   justify-content: center;
 }
@@ -993,9 +1022,9 @@ text-overflow: clip;
 .cfg-panel-close {
   width: 28px;
   height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  padding: 0;
+  display: grid;
+  place-items: center;
   border: none;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.06);
@@ -1003,6 +1032,7 @@ text-overflow: clip;
   cursor: pointer;
   font-size: 14px;
   line-height: 1;
+  flex-shrink: 0;
   transition: background 0.15s;
 }
 
@@ -1127,11 +1157,12 @@ text-overflow: clip;
 /* ── 招式面板表格 ── */
 .cfg-move-panel-wrap {
   max-height: 280px;
-  overflow-y: auto;
+  overflow: auto;
 }
 
 .cfg-move-panel-table {
   width: 100%;
+  min-width: 560px;
   border-collapse: collapse;
   font-size: 13px;
   table-layout: fixed;
@@ -1177,10 +1208,10 @@ padding-left: 16px;
 .cfg-move-panel-table .cfg-mtd-cat,
 .cfg-move-panel-table .cfg-mtd-num { text-align: center; }
 
-.cfg-mth-name { width: 13%; }
-.cfg-mth-type { width: 10%; }
-.cfg-mth-cat { width: 5%; }
-.cfg-mth-num { width: 7%; }
+.cfg-mth-name { width: 112px; }
+.cfg-mth-type { width: 82px; }
+.cfg-mth-cat { width: 44px; }
+.cfg-mth-num { width: 46px; }
 .cfg-mth-desc { width: auto; overflow: hidden; }
 
 .cfg-move-panel-table .cfg-mtd-desc {
@@ -1274,21 +1305,57 @@ padding-left: 16px;
 /* ── 底部操作栏 ── */
 .cfg-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin-top: 12px;
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-l3);
 }
 
 .cfg-actions button {
-  padding: 6px 14px;
-  font-size: 12px;
-  border-radius: 8px;
+  padding: 8px 18px;
+  font-size: 12.5px;
+  font-weight: 700;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cfg-actions button:hover {
+  background: var(--accent-strong);
 }
 
 .cfg-actions button.secondary {
-  padding: 6px 14px;
-  font-size: 12px;
-  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--ink);
+}
+
+.cfg-actions button.secondary:hover {
+  background: #fff;
+  border-color: rgba(232, 69, 60, 0.35);
+  color: var(--accent-strong);
+}
+
+@media (max-width: 720px) {
+  .cfg-top {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .cfg-col-first,
+  .cfg-col-moves,
+  .cfg-col-stats {
+    padding: 0;
+    border: none;
+  }
 }
 

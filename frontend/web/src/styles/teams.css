@@ -550,6 +550,10 @@ gap: 6px;
   transition: transform 0.2s;
 }
 
+.cs-trigger-open .cs-arrow {
+  transform: rotate(180deg);
+}
+
 .cs-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -562,7 +566,7 @@ gap: 6px;
   transform: translateX(-50%);
   z-index: 210;
   min-width: 100%;
-  max-height: 180px;
+  max-height: 240px;
   overflow-y: auto;
   background: var(--glass-l5);
   border: 1px solid var(--border-l4);
@@ -572,6 +576,19 @@ gap: 6px;
   -webkit-backdrop-filter: var(--blur-lg);
   padding: 4px;
   animation: cs-fade-in 0.12s ease-out;
+}
+
+.cs-dropdown-fixed {
+  position: fixed;
+  z-index: 340;
+  left: auto;
+  transform: none;
+  animation-name: cs-fade-in-right;
+}
+
+.cs-dropdown-fixed.cs-dropdown-flip {
+  transform: translateY(-100%);
+  animation: none;
 }
 
 @keyframes cs-fade-in {
@@ -2583,14 +2600,41 @@ white-space: nowrap;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
 }
 
-.tw-season-select {
-  padding: 6px 10px;
-  border-radius: 10px;
+.tw-season-select .cs-trigger {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
   border: 1px solid rgba(0, 0, 0, 0.09);
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.8);
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
+}
+
+.ta-season-select .cs-trigger {
+  height: 32px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.tie-custom-select {
+  display: inline-block;
+}
+
+.tie-custom-select .cs-trigger {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  font-size: 13px;
+  width: 100%;
+  justify-content: space-between;
+}
+
+.tie-select-grow.cs-wrap {
+  flex: 1;
+  min-width: 0;
 }
 
 .tw-topbar-right {
@@ -2796,6 +2840,34 @@ white-space: nowrap;
 
 .tm-slot.is-highlighted {
   box-shadow: 0 0 0 2px var(--accent), var(--shadow-hover);
+}
+
+.tm-slot.is-editing {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px rgba(232, 69, 60, 0.22), var(--shadow-hover);
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.tm-editing-badge {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(232, 69, 60, 0.12);
+  color: var(--accent-strong);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.tm-editing-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(232, 69, 60, 0.12);
+  color: var(--accent-strong);
+  font-size: 10px;
+  font-weight: 800;
+  flex-shrink: 0;
 }
 
 .team-slot-arrive-pulse {
@@ -3222,6 +3294,96 @@ white-space: nowrap;
   margin-top: 4px;
   padding-top: 12px;
   border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+/* ── 6 槽下方内联成员编辑器 ── */
+.tw-inline-editor {
+  margin-top: 4px;
+  padding: 14px 16px 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1.5px solid rgba(232, 69, 60, 0.28);
+  box-shadow: var(--shadow);
+  scroll-margin-top: 84px;
+}
+
+.tw-inline-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.tw-inline-editor-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tw-inline-slot-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.tw-inline-editor-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.tw-inline-editor-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tw-inline-editor-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tw-inline-close-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  line-height: 1;
+  border: none;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tw-inline-close-btn:hover {
+  background: rgba(232, 69, 60, 0.1);
+  color: var(--accent-strong);
+}
+
+.tw-inline-close-btn svg {
+  display: block;
+}
+
+.tw-inline-editor-inner {
+  margin-top: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
 }
 
 /* ── 移动端适配 ── */

@@ -12,6 +12,7 @@ interface TeamMemberSlotProps {
   slot: number;
   member: HydratedPokemonConfig | null;
   highlighted?: boolean;
+  editing?: boolean;
   hasLinkedBoxSource?: boolean;
   onPickFromBox: (slot: number) => void;
   onCreateMember: (slot: number) => void;
@@ -27,6 +28,7 @@ export default function TeamMemberSlot({
   slot,
   member,
   highlighted = false,
+  editing = false,
   hasLinkedBoxSource = false,
   onPickFromBox,
   onCreateMember,
@@ -104,14 +106,15 @@ export default function TeamMemberSlot({
     return (
       <div
         data-team-slot={slot}
-        className={`tm-slot tm-slot-empty${dragOver ? " is-drag-over" : ""}${highlighted ? " is-highlighted" : ""}`}
+        className={`tm-slot tm-slot-empty${dragOver ? " is-drag-over" : ""}${highlighted ? " is-highlighted" : ""}${editing ? " is-editing" : ""}`}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
         <span className="tm-slot-num">#{slot}</span>
+        {editing && <span className="tm-editing-badge">新建中</span>}
         <div className="tm-empty-content">
-          <div className="tm-empty-hint">{dragOver ? "松开以放入此槽位" : `空槽位 ${slot}`}</div>
+          <div className="tm-empty-hint">{dragOver ? "松开以放入此槽位" : editing ? "正在下方配置此槽位" : `空槽位 ${slot}`}</div>
           <div className="tm-empty-actions">
             <button
               type="button"
@@ -142,7 +145,7 @@ export default function TeamMemberSlot({
   return (
     <article
       data-team-slot={slot}
-      className={`tm-slot tm-slot-filled${dragOver ? " is-drag-over" : ""}${highlighted ? " is-highlighted" : ""}`}
+      className={`tm-slot tm-slot-filled${dragOver ? " is-drag-over" : ""}${highlighted ? " is-highlighted" : ""}${editing ? " is-editing" : ""}`}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData(TEAM_SLOT_DRAG_MIME, String(slot));
@@ -165,6 +168,7 @@ export default function TeamMemberSlot({
 
         <div className="tm-title-group" onClick={() => onEditMember(slot, member)} role="button" tabIndex={0}>
           <strong className="tm-name" title={displayTitle}>{displayTitle}</strong>
+          {editing && <span className="tm-editing-pill">编辑中</span>}
           {formSub && <span className="tm-form-sub">{formSub}</span>}
           <span className="tm-lv">Lv.{member.level || 50}</span>
         </div>
