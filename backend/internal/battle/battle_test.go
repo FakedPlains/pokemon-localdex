@@ -497,3 +497,60 @@ func TestBattleConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestInvalidPokemonAndMoveRejected(t *testing.T) {
+	ctx := context.Background()
+	basic := mockLookup{withModifiers: false}
+	gen9 := 9
+
+	cases := []struct {
+		name  string
+		input DamageCalcInput
+	}{
+		{
+			name: "invalid attacker pokemonId without name",
+			input: DamageCalcInput{
+				Generation: &gen9,
+				Attacker:   &PokemonCalcInput{PokemonID: "999999", Level: 50},
+				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+				Move:       &MoveCalcInput{Name: "十万伏特"},
+			},
+		},
+		{
+			name: "invalid defender pokemonId without name",
+			input: DamageCalcInput{
+				Generation: &gen9,
+				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+				Defender:   &PokemonCalcInput{PokemonID: "999999", Level: 50},
+				Move:       &MoveCalcInput{Name: "十万伏特"},
+			},
+		},
+		{
+			name: "empty move id and name",
+			input: DamageCalcInput{
+				Generation: &gen9,
+				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+				Move:       &MoveCalcInput{},
+			},
+		},
+		{
+			name: "invalid move id without name",
+			input: DamageCalcInput{
+				Generation: &gen9,
+				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+				Move:       &MoveCalcInput{ID: "999999"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := CalculateDamage(ctx, tc.input, basic)
+			if err == nil {
+				t.Fatalf("expected error for %s, got result: %+v", tc.name, res)
+			}
+		})
+	}
+}

@@ -27,11 +27,59 @@ const (
 )
 
 var allowedImageProxyHosts = map[string]bool{
-	"s1.52poke.com":             true,
-	"s2.52poke.com":             true,
-	"media.52poke.com":          true,
-	"wiki.52poke.com":           true,
-	"raw.githubusercontent.com": true,
+	"s1.52poke.com":    true,
+	"s2.52poke.com":    true,
+	"media.52poke.com": true,
+	"wiki.52poke.com":  true,
+}
+
+var allowedImageProxyContentTypes = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/gif":  true,
+	"image/webp": true,
+	"image/avif": true,
+}
+
+const imageProxyCSPHeader = "default-src 'none'; sandbox"
+
+func detectSafeImageContentType(data []byte) (string, bool) {
+	if len(data) == 0 {
+		return "", false
+	}
+	detected := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
+	if allowedImageProxyContentTypes[detected] {
+		return detected, true
+	}
+	if isAVIFImage(data) {
+		return "image/avif", true
+	}
+	return "", false
+}
+
+func isAVIFImage(data []byte) bool {
+	if len(data) < 12 || string(data[4:8]) != "ftyp" {
+		return false
+	}
+	major := string(data[8:12])
+	if major == "avif" || major == "avis" {
+		return true
+	}
+	// ISO BMFF ftyp box: size (4) + "ftyp" (4) + major_brand (4) + minor_version (4) + compatible_brands (4*N)
+	boxSize := int(data[0])<<24 | int(data[1])<<16 | int(data[2])<<8 | int(data[3])
+	if boxSize < 16 || boxSize > len(data) {
+		boxSize = len(data)
+	}
+	if boxSize > 128 {
+		boxSize = 128
+	}
+	for i := 16; i+4 <= boxSize; i += 4 {
+		brand := string(data[i : i+4])
+		if brand == "avif" || brand == "avis" {
+			return true
+		}
+	}
+	return false
 }
 
 type cachedImage struct {
@@ -116,7 +164,7 @@ func validateImageProxyURL(raw string) (*url.URL, error) {
 
 func applyUpstreamImageHeaders(req *http.Request) {
 	req.Header.Set("User-Agent", imageProxyUserAgent)
-	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/png,image/jpeg,image/gif,*/*;q=0.8")
 	host := strings.ToLower(req.URL.Hostname())
 	if host == "52poke.com" || strings.HasSuffix(host, ".52poke.com") {
 		req.Header.Set("Referer", imageProxyReferer52P)
@@ -144,17 +192,21 @@ func (p *imageProxy) readFromDisk(key, etag string) (*cachedImage, bool) {
 	if err != nil {
 		return nil, false
 	}
-	ct := strings.TrimSpace(string(ctBytes))
-	if !strings.HasPrefix(strings.ToLower(ct), "image/") {
+	ct := strings.ToLower(strings.TrimSpace(string(ctBytes)))
+	if !allowedImageProxyContentTypes[ct] {
 		return nil, false
 	}
 	data, err := os.ReadFile(dataPath)
 	if err != nil || len(data) == 0 {
 		return nil, false
 	}
+	detected, ok := detectSafeImageContentType(data)
+	if !ok {
+		return nil, false
+	}
 	return &cachedImage{
 		data:        data,
-		contentType: ct,
+		contentType: detected,
 		etag:        etag,
 	}, true
 }
@@ -280,15 +332,12 @@ func (p *imageProxy) fetch(ctx context.Context, parsed *url.URL) (*cachedImage, 
 		return nil, flight.code, flight.err
 	}
 
-	ct := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
-	if ct == "" || !strings.HasPrefix(strings.ToLower(ct), "image/") {
-		detected := http.DetectContentType(data)
-		if !strings.HasPrefix(strings.ToLower(detected), "image/") {
-			flight.code = http.StatusBadGateway
-			flight.err = fmt.Errorf("upstream returned non-image content-type %q", ct)
-			return nil, flight.code, flight.err
-		}
-		ct = detected
+	ct, ok := detectSafeImageContentType(data)
+	if !ok {
+		upstreamCT := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+		flight.code = http.StatusBadGateway
+		flight.err = fmt.Errorf("upstream returned unsupported or non-image content (header=%q)", upstreamCT)
+		return nil, flight.code, flight.err
 	}
 
 	img := &cachedImage{
@@ -317,6 +366,7 @@ func (s *Server) handleImageProxy(c *gin.Context) {
 
 	c.Header("Cache-Control", imageProxyCacheHeader)
 	c.Header("ETag", img.etag)
+	c.Header("Content-Security-Policy", imageProxyCSPHeader)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cross-Origin-Resource-Policy", "cross-origin")
 	c.Writer.Header().Add("Vary", "Origin")

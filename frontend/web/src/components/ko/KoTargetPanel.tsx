@@ -4,6 +4,7 @@
  */
 import { useState, useEffect, useCallback } from "react";
 import { unifiedApi } from "../../utils/api.js";
+import { isAbortError } from "../../utils/latestRequest.ts";
 import { createDraftMember, getPokemonPreviewImage } from "../../utils/helpers.js";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
 import TypeChip from "../TypeChip.jsx";
@@ -35,21 +36,32 @@ export default function KoTargetPanel({ targets, onTargetsChange }: KoTargetPane
   useEffect(() => {
     if (!search.trim()) {
       setSearchResults([]);
+      setSearching(false);
       return;
     }
+    let cancelled = false;
+    const controller = new AbortController();
     setSearching(true);
     const timer = setTimeout(() => {
-      unifiedApi(`/pokemon?q=${encodeURIComponent(search.trim())}&limit=20`)
+      unifiedApi(`/pokemon?q=${encodeURIComponent(search.trim())}&limit=20`, {
+        signal: controller.signal,
+      })
         .then((r: any) => {
+          if (cancelled) return;
           setSearchResults(r.data || []);
           setSearching(false);
         })
-        .catch(() => {
+        .catch((err) => {
+          if (cancelled || isAbortError(err)) return;
           setSearchResults([]);
           setSearching(false);
         });
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [search]);
 
   const handleAddTarget = useCallback((pokemon: PokemonSearchResult) => {

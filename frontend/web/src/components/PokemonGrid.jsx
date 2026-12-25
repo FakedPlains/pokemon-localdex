@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
+import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { TYPE_BG_COLORS_CARD } from "@pokemon-localdex/store-types/constants";
 import { typeIconSrc } from "../utils/iconPaths.js";
 import { proxyImageUrl } from "../utils/imageProxy.js";
@@ -21,22 +22,54 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const requestGuardRef = useRef(null);
+  if (!requestGuardRef.current) requestGuardRef.current = createLatestRequestGuard();
 
   const fetchPage = useCallback((newOffset) => {
+    const token = requestGuardRef.current.next();
     setLoading(true);
-    unifiedApi(`${apiPath}?limit=${POKEMON_PAGE_SIZE}&offset=${newOffset}`)
+    setError(null);
+    unifiedApi(`${apiPath}?limit=${POKEMON_PAGE_SIZE}&offset=${newOffset}`, {
+      signal: token.signal,
+    })
       .then((r) => {
+        if (!token.isCurrent()) return;
         setPokemon(r.data || []);
         setHasMore(r.hasMore ?? false);
         setOffset(newOffset);
       })
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!token.isCurrent() || isAbortError(err)) return;
+        setError(err instanceof Error ? err.message : "加载失败");
+      })
+      .finally(() => {
+        if (token.isCurrent()) {
+          setLoading(false);
+        }
+      });
   }, [apiPath]);
 
-  useEffect(() => { fetchPage(0); }, [fetchPage]);
+  useEffect(() => {
+    fetchPage(0);
+    return () => {
+      requestGuardRef.current.invalidate();
+    };
+  }, [fetchPage]);
 
   if (loading && pokemon.length === 0) {
     return <Loading variant="inline" text="加载中…" />;
+  }
+
+  if (error && pokemon.length === 0) {
+    return (
+      <div className="detail-error-state detail-error-state-compact" role="alert">
+        <span className="detail-error-text">加载失败：{error}</span>
+        <button type="button" className="detail-retry-btn" onClick={() => fetchPage(offset)}>
+          重试
+        </button>
+      </div>
+    );
   }
 
   if (!loading && pokemon.length === 0) {

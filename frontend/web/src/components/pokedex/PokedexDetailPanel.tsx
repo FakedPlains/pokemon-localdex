@@ -9,6 +9,9 @@ interface PokedexDetailPanelProps {
   hasSelection: boolean;
   detailRef: RefObject<HTMLDivElement | null>;
   detail: PokemonDetail | null;
+  detailLoading?: boolean;
+  detailError?: string | null;
+  onRetryDetail?: () => void;
   initialFormId?: number;
   detailGeneration: string;
   onDetailGenerationChange: (gen: string) => void;
@@ -29,6 +32,9 @@ export default function PokedexDetailPanel({
   hasSelection,
   detailRef,
   detail,
+  detailLoading = false,
+  detailError = null,
+  onRetryDetail,
   initialFormId,
   detailGeneration,
   onDetailGenerationChange,
@@ -80,8 +86,27 @@ export default function PokedexDetailPanel({
               onFormIdChange={onFormIdChange}
               onSelectPokemon={onSelectPokemon}
             />
-          ) : (
+          ) : detailError ? (
+            <div className="detail-error-state" role="alert">
+              <div className="detail-error-title">加载宝可梦详情失败</div>
+              <p className="detail-error-text">{detailError}</p>
+              {onRetryDetail && (
+                <button type="button" className="detail-retry-btn" onClick={onRetryDetail}>
+                  重新加载
+                </button>
+              )}
+            </div>
+          ) : detailLoading ? (
             <Loading variant="inline" text="加载详情…" style={{ padding: 40 }} />
+          ) : (
+            <div className="detail-error-state">
+              <p className="detail-error-text">暂无宝可梦详情数据</p>
+              {onRetryDetail && (
+                <button type="button" className="detail-retry-btn" onClick={onRetryDetail}>
+                  重新加载
+                </button>
+              )}
+            </div>
           )}
         </motion.div>
       )}

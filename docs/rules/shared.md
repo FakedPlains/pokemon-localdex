@@ -197,8 +197,9 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
 | `unifiedApi` | `utils/api.ts` | 拼 `/api`、解析 `{ data }`、非 2xx 抛错。`api` 是同函数的旧名字 |
-| `useApi` | `hooks/useApi.ts` | 路径变化时请求一次，返回 `data` / `loading` / `error` |
-| `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动；`initialOffset == null` 时先不请求 |
+| `createLatestRequestGuard` / `createBidirectionalCoordinator` / `isAbortError` | `utils/latestRequest.ts` | 异步请求 latest-win 保护（递增序号 + `AbortController`）与双向无限滚动会话/方向独立协调器 |
+| `useApi` | `hooks/useApi.ts` | 路径变化时请求一次（带 `AbortController` 取消旧请求），返回 `data` / `loading` / `error` |
+| `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动（上下方向并发互不阻塞）；`initialOffset == null` 时先不请求 |
 | `useIsNarrow` | `hooks/useIsNarrow.ts` | 视口宽度 ≤ 900px 时为 true |
 | `useBoxStore` | `hooks/useBoxStore.ts` | 读取本地盒子并监听 `localdex-box-changed` / 迁移完成 |
 | `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |

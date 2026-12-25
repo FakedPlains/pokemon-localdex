@@ -51,6 +51,20 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 					Body:       io.NopCloser(bytes.NewReader([]byte("<html>blocked</html>"))),
 				}, nil
 			}
+			if req.URL.Path == "/wiki/xss.svg" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/svg+xml"}},
+					Body:       io.NopCloser(bytes.NewReader([]byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>`))),
+				}, nil
+			}
+			if req.URL.Path == "/wiki/spoofed.png" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/png"}},
+					Body:       io.NopCloser(bytes.NewReader([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))),
+				}, nil
+			}
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"image/png"}},
@@ -66,11 +80,12 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 	})
 	h := srv.Handler()
 
-	// 1. Reject missing or non-whitelisted URLs (SSRF protection)
+	// 1. Reject missing or non-whitelisted URLs (SSRF / XSS host protection)
 	badURLs := []string{
 		"/api/image-proxy",
 		"/api/image-proxy?url=http://127.0.0.1:3030/health",
 		"/api/image-proxy?url=https://evil.example.com/a.png",
+		"/api/image-proxy?url=https://raw.githubusercontent.com/attacker/repo/main/xss.svg",
 		"/api/image-proxy?url=file:///etc/passwd",
 		"/api/image-proxy?url=https://s1.52poke.com:8443/wiki/a.png",
 		"/api/image-proxy?url=https://user:pass@s1.52poke.com/wiki/a.png",
@@ -97,6 +112,9 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 	}
 	if rec1.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("Content-Type = %q, want image/png", rec1.Header().Get("Content-Type"))
+	}
+	if rec1.Header().Get("Content-Security-Policy") != imageProxyCSPHeader {
+		t.Fatalf("Content-Security-Policy = %q, want %q", rec1.Header().Get("Content-Security-Policy"), imageProxyCSPHeader)
 	}
 	if !bytes.Equal(rec1.Body.Bytes(), samplePNG) {
 		t.Fatalf("response body mismatch")
@@ -129,12 +147,18 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 		t.Fatalf("If-None-Match => %d, want 304", rec3.Code)
 	}
 
-	// 5. Non-image HTML response is rejected with 502 and never cached
-	reqHTML := httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fcf-block.png", nil)
-	recHTML := httptest.NewRecorder()
-	h.ServeHTTP(recHTML, reqHTML)
-	if recHTML.Code != http.StatusBadGateway {
-		t.Fatalf("non-image response => %d, want 502", recHTML.Code)
+	// 5. Non-image HTML, SVG, and spoofed image/png responses are rejected with 502 and never cached
+	for _, rejected := range []string{
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fcf-block.png",
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fxss.svg",
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fspoofed.png",
+	} {
+		reqBad := httptest.NewRequest(http.MethodGet, rejected, nil)
+		recBad := httptest.NewRecorder()
+		h.ServeHTTP(recBad, reqBad)
+		if recBad.Code != http.StatusBadGateway {
+			t.Fatalf("GET %s => %d, want 502", rejected, recBad.Code)
+		}
 	}
 
 	// 6. Upstream 404 propagates as 404

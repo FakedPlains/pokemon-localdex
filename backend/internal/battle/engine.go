@@ -220,26 +220,32 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 	if input.Generation == nil || input.Attacker == nil || input.Defender == nil || input.Move == nil {
 		return nil, fmt.Errorf("缺少必填字段：generation, attacker, defender, move")
 	}
-	if input.Attacker.PokemonID == "" && input.Attacker.Name == "" {
+	if input.Attacker.PokemonID == "" && strings.TrimSpace(input.Attacker.Name) == "" {
 		return nil, fmt.Errorf("attacker 必须提供 pokemonId 或 name")
 	}
-	if input.Defender.PokemonID == "" && input.Defender.Name == "" {
+	if input.Defender.PokemonID == "" && strings.TrimSpace(input.Defender.Name) == "" {
 		return nil, fmt.Errorf("defender 必须提供 pokemonId 或 name")
+	}
+	if input.Move.ID == "" && strings.TrimSpace(input.Move.Name) == "" {
+		return nil, fmt.Errorf("move 必须提供 id 或 name")
 	}
 
 	gen := *input.Generation
 
 	// Resolve names
-	atkNameEn, _ := lookup.PokemonNameEn(ctx, PokemonLookupOpts{
+	atkNameEn, err := lookup.PokemonNameEn(ctx, PokemonLookupOpts{
 		PokemonID: string(input.Attacker.PokemonID),
 		FormID:    string(input.Attacker.FormID),
 		Name:      input.Attacker.Name,
 	})
-	if atkNameEn == "" {
-		atkNameEn = input.Attacker.Name
+	if err != nil {
+		return nil, fmt.Errorf("解析攻击方宝可梦失败: %w", err)
 	}
 	if atkNameEn == "" {
-		atkNameEn = "Pikachu"
+		atkNameEn = strings.TrimSpace(input.Attacker.Name)
+	}
+	if atkNameEn == "" {
+		return nil, fmt.Errorf("未找到攻击方宝可梦（pokemonId=%q, formId=%q）", string(input.Attacker.PokemonID), string(input.Attacker.FormID))
 	}
 
 	atkAbilityEn, _ := lookup.EntityNameEn(ctx, "ability", string(input.Attacker.AbilityID), input.Attacker.Ability)
@@ -252,16 +258,19 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 		atkItemEn = input.Attacker.Item
 	}
 
-	defNameEn, _ := lookup.PokemonNameEn(ctx, PokemonLookupOpts{
+	defNameEn, err := lookup.PokemonNameEn(ctx, PokemonLookupOpts{
 		PokemonID: string(input.Defender.PokemonID),
 		FormID:    string(input.Defender.FormID),
 		Name:      input.Defender.Name,
 	})
-	if defNameEn == "" {
-		defNameEn = input.Defender.Name
+	if err != nil {
+		return nil, fmt.Errorf("解析防守方宝可梦失败: %w", err)
 	}
 	if defNameEn == "" {
-		defNameEn = "Pikachu"
+		defNameEn = strings.TrimSpace(input.Defender.Name)
+	}
+	if defNameEn == "" {
+		return nil, fmt.Errorf("未找到防守方宝可梦（pokemonId=%q, formId=%q）", string(input.Defender.PokemonID), string(input.Defender.FormID))
 	}
 
 	defAbilityEn, _ := lookup.EntityNameEn(ctx, "ability", string(input.Defender.AbilityID), input.Defender.Ability)
@@ -274,12 +283,15 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 		defItemEn = input.Defender.Item
 	}
 
-	moveNameEn, _ := lookup.EntityNameEn(ctx, "move", string(input.Move.ID), input.Move.Name)
-	if moveNameEn == "" {
-		moveNameEn = input.Move.Name
+	moveNameEn, err := lookup.EntityNameEn(ctx, "move", string(input.Move.ID), input.Move.Name)
+	if err != nil {
+		return nil, fmt.Errorf("解析招式失败: %w", err)
 	}
 	if moveNameEn == "" {
-		moveNameEn = "Tackle"
+		moveNameEn = strings.TrimSpace(input.Move.Name)
+	}
+	if moveNameEn == "" {
+		return nil, fmt.Errorf("未找到招式（id=%q）", string(input.Move.ID))
 	}
 
 	moveOpts := map[string]any{

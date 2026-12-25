@@ -4,7 +4,19 @@ import PokemonGrid from "../PokemonGrid.jsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
 import WikiLink from "../WikiLink.jsx";
 
-export default function AbilityDetailContent({ detail, abilityId, pokemonExpanded, onTogglePokemon }) {
+export default function AbilityDetailContent({ detail, error, onRetry, abilityId, pokemonExpanded, onTogglePokemon }) {
+  if (error && !detail) {
+    return (
+      <div className="detail-error-state detail-error-state-compact" role="alert">
+        <span className="detail-error-text">特性详情加载失败：{error}</span>
+        {onRetry && (
+          <button type="button" className="detail-retry-btn" onClick={onRetry}>
+            重试
+          </button>
+        )}
+      </div>
+    );
+  }
   if (!detail) return <Loading variant="inline" text="加载中…" />;
   return (
     <>

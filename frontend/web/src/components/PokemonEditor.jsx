@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { unifiedApi } from "../utils/api.js";
+import { isAbortError } from "../utils/latestRequest.ts";
 import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
 import { createDefaultStats, getPokemonPreviewImage } from "../utils/helpers.js";
 import { proxyImageUrl } from "../utils/imageProxy.js";
@@ -77,16 +78,30 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
     if (activePanel !== "item") return;
     if (!panelSearch.trim()) {
       setItemSearchResults(null);
+      setItemsLoading(false);
       return;
     }
+    let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       setItemsLoading(true);
-      unifiedApi(`/items?q=${encodeURIComponent(panelSearch.trim())}&limit=50`).then((r) => {
+      unifiedApi(`/items?q=${encodeURIComponent(panelSearch.trim())}&limit=50`, {
+        signal: controller.signal,
+      }).then((r) => {
+        if (cancelled) return;
         setItemSearchResults(r.data || []);
         setItemsLoading(false);
-      }).catch(() => { setItemSearchResults([]); setItemsLoading(false); });
+      }).catch((err) => {
+        if (cancelled || isAbortError(err)) return;
+        setItemSearchResults([]);
+        setItemsLoading(false);
+      });
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [panelSearch, activePanel]);
 
   // 招式搜索（防抖，走 /moves API）
@@ -94,16 +109,30 @@ export default function PokemonEditor({ config, onChange, onSave, onCancel, save
     if (!activePanel?.startsWith("move-")) return;
     if (!panelSearch.trim()) {
       setMoveSearchResults(null);
+      setMovesLoading(false);
       return;
     }
+    let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       setMovesLoading(true);
-      unifiedApi(`/moves?q=${encodeURIComponent(panelSearch.trim())}&limit=50`).then((r) => {
+      unifiedApi(`/moves?q=${encodeURIComponent(panelSearch.trim())}&limit=50`, {
+        signal: controller.signal,
+      }).then((r) => {
+        if (cancelled) return;
         setMoveSearchResults(r.data || []);
         setMovesLoading(false);
-      }).catch(() => { setMoveSearchResults([]); setMovesLoading(false); });
+      }).catch((err) => {
+        if (cancelled || isAbortError(err)) return;
+        setMoveSearchResults([]);
+        setMovesLoading(false);
+      });
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [panelSearch, activePanel]);
 
   // 道具列表滚动加载更多（仅在非搜索模式下）

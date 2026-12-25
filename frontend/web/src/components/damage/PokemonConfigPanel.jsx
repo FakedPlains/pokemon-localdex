@@ -7,6 +7,7 @@ import {
 } from "../../utils/helpers.js";
 import { calculateFinalStat, convertEvsToSps, convertSpsToEvs } from "../../utils/statCalcModel";
 import { unifiedApi } from "../../utils/api.js";
+import { isAbortError } from "../../utils/latestRequest.ts";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
 import SearchSelect from "../SearchSelect.jsx";
 import TypeChip from "../TypeChip.jsx";
@@ -198,12 +199,22 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
   // 道具搜索（防抖）
   useEffect(() => {
     if (!itemQuery.trim()) { setItemResults([]); return; }
+    let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      unifiedApi(`/items?q=${encodeURIComponent(itemQuery.trim())}&limit=20`).then((r) => {
-        setItemResults(r.data || []);
-      }).catch(() => setItemResults([]));
+      unifiedApi(`/items?q=${encodeURIComponent(itemQuery.trim())}&limit=20`, {
+        signal: controller.signal,
+      }).then((r) => {
+        if (!cancelled) setItemResults(r.data || []);
+      }).catch((err) => {
+        if (!cancelled && !isAbortError(err)) setItemResults([]);
+      });
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [itemQuery]);
 
   // 道具下拉框点击外部关闭

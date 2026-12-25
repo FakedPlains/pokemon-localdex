@@ -13,7 +13,15 @@ const PAGE_SIZE = 50;
 export default function AbilitiesPage({ query = "", generation = "" }) {
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
+  const [detailErrors, setDetailErrors] = useState({});
+  const detailRequestsRef = useRef(new Set());
+  const mountedRef = useRef(true);
   const isNarrow = useIsNarrow();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // 解析 URL 中的 expand 目标
   const expandTargetRef = useRef(parseExpandParam());
@@ -70,6 +78,30 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
     topSentinelRef,
   } = useInfiniteApi(abilitiesPath, { pageSize: PAGE_SIZE, initialOffset });
 
+  const loadAbilityDetail = useCallback((id) => {
+    if (detailCache[id] || detailRequestsRef.current.has(id)) return;
+    detailRequestsRef.current.add(id);
+    setDetailErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    unifiedApi(`/abilities/${id}`)
+      .then((r) => {
+        if (!mountedRef.current) return;
+        setDetailCache((prev) => ({ ...prev, [id]: r.data }));
+      })
+      .catch((err) => {
+        detailRequestsRef.current.delete(id);
+        if (!mountedRef.current) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [id]: err instanceof Error ? err.message : "请求失败",
+        }));
+      });
+  }, [detailCache]);
+
   // 首屏加载完后定位展开目标（仅一次）
   useEffect(() => {
     const expandId = expandTargetRef.current;
@@ -83,11 +115,7 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
       expandTargetRef.current = null;
       const key = target.id;
       setExpanded(key);
-      if (!detailCache[key]) {
-        unifiedApi(`/abilities/${key}`).then((r) => {
-          setDetailCache((prev) => ({ ...prev, [key]: r.data }));
-        });
-      }
+      loadAbilityDetail(key);
       requestAnimationFrame(() => {
         const el = document.querySelector(`[data-ability-id="${key}"]`);
         if (el) el.scrollIntoView({ block: "center", behavior: "instant" });
@@ -98,7 +126,7 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
         window.history.replaceState(null, "", hash.slice(0, qIdx));
       }
     }
-  }, [abilities, loading, detailCache]);
+  }, [abilities, loading, loadAbilityDetail]);
 
   // 宝可梦区域展开状态（独立于特性详情的展开）
   const [pokemonExpanded, setPokemonExpanded] = useState({});
@@ -109,12 +137,8 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
       return;
     }
     setExpanded(id);
-    if (!detailCache[id]) {
-      unifiedApi(`/abilities/${id}`).then((r) => {
-        setDetailCache((prev) => ({ ...prev, [id]: r.data }));
-      });
-    }
-  }, [expanded, detailCache, isNarrow]);
+    loadAbilityDetail(id);
+  }, [expanded, loadAbilityDetail, isNarrow]);
 
   const togglePokemonSection = useCallback((id) => {
     setPokemonExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -142,6 +166,8 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
         <div className="panel catalog-mobile-detail">
           <AbilityDetailContent
             detail={detailCache[expanded]}
+            error={detailErrors[expanded]}
+            onRetry={() => loadAbilityDetail(expanded)}
             abilityId={expanded}
             pokemonExpanded={!!pokemonExpanded[expanded]}
             onTogglePokemon={togglePokemonSection}
@@ -197,6 +223,8 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
                   <div className="ab-row-detail">
                     <AbilityDetailContent
                       detail={detail}
+                      error={detailErrors[key]}
+                      onRetry={() => loadAbilityDetail(key)}
                       abilityId={key}
                       pokemonExpanded={!!pokemonExpanded[key]}
                       onTogglePokemon={togglePokemonSection}

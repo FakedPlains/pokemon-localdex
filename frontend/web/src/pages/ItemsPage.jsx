@@ -14,7 +14,15 @@ const PAGE_SIZE = 50;
 export default function ItemsPage({ query = "" }) {
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
+  const [detailErrors, setDetailErrors] = useState({});
+  const detailRequestsRef = useRef(new Set());
+  const mountedRef = useRef(true);
   const isNarrow = useIsNarrow();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // 解析 URL 中的 expand 目标
   const expandTargetRef = useRef(parseExpandParam());
@@ -69,6 +77,30 @@ export default function ItemsPage({ query = "" }) {
     topSentinelRef,
   } = useInfiniteApi(itemsPath, { pageSize: PAGE_SIZE, initialOffset });
 
+  const loadItemDetail = useCallback((key) => {
+    if (detailCache[key] || detailRequestsRef.current.has(key)) return;
+    detailRequestsRef.current.add(key);
+    setDetailErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    unifiedApi(`/items/${key}`)
+      .then((r) => {
+        if (!mountedRef.current) return;
+        setDetailCache((prev) => ({ ...prev, [key]: r.data }));
+      })
+      .catch((err) => {
+        detailRequestsRef.current.delete(key);
+        if (!mountedRef.current) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [key]: err instanceof Error ? err.message : "请求失败",
+        }));
+      });
+  }, [detailCache]);
+
   // 首屏加载完后定位展开目标（仅一次）
   useEffect(() => {
     const expandId = expandTargetRef.current;
@@ -81,11 +113,7 @@ export default function ItemsPage({ query = "" }) {
       expandTargetRef.current = null;
       const key = String(target.id);
       setExpanded(key);
-      if (!detailCache[key]) {
-        unifiedApi(`/items/${key}`).then((r) => {
-          setDetailCache((prev) => ({ ...prev, [key]: r.data }));
-        });
-      }
+      loadItemDetail(key);
       requestAnimationFrame(() => {
         const el = document.querySelector(`[data-item-id="${key}"]`);
         if (el) el.scrollIntoView({ block: "center", behavior: "instant" });
@@ -96,7 +124,7 @@ export default function ItemsPage({ query = "" }) {
         window.history.replaceState(null, "", hash.slice(0, qIdx));
       }
     }
-  }, [items, loading, detailCache]);
+  }, [items, loading, loadItemDetail]);
 
   const toggleExpand = useCallback((key) => {
     if (!isNarrow && expanded === key) {
@@ -104,12 +132,8 @@ export default function ItemsPage({ query = "" }) {
       return;
     }
     setExpanded(key);
-    if (!detailCache[key]) {
-      unifiedApi(`/items/${key}`).then((r) => {
-        setDetailCache((prev) => ({ ...prev, [key]: r.data }));
-      });
-    }
-  }, [expanded, detailCache, isNarrow]);
+    loadItemDetail(key);
+  }, [expanded, loadItemDetail, isNarrow]);
 
   if (initialOffset === null || (loading && items.length === 0)) return <Loading />;
 
@@ -131,7 +155,11 @@ export default function ItemsPage({ query = "" }) {
         )}
       >
         <div className="panel catalog-mobile-detail">
-          <ItemDetailContent detail={detailCache[expanded]} />
+          <ItemDetailContent
+            detail={detailCache[expanded]}
+            error={detailErrors[expanded]}
+            onRetry={() => loadItemDetail(expanded)}
+          />
         </div>
       </MobileDetailShell>
     );
@@ -185,7 +213,11 @@ export default function ItemsPage({ query = "" }) {
 
                 {isExpanded && (
                   <div className="it-row-detail">
-                    <ItemDetailContent detail={detail} />
+                    <ItemDetailContent
+                      detail={detail}
+                      error={detailErrors[key]}
+                      onRetry={() => loadItemDetail(key)}
+                    />
                   </div>
                 )}
               </div>

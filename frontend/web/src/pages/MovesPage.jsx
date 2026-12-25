@@ -38,8 +38,15 @@ const PAGE_SIZE = 50;
 export default function MovesPage({ query = "", type = "", category = "", generation = "" }) {
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
+  const [detailErrors, setDetailErrors] = useState({});
   const detailRequestsRef = useRef(new Set());
+  const mountedRef = useRef(true);
   const isNarrow = useIsNarrow();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // 解析 URL 中的 expand 目标（如 #/moves?expand=123）
   const expandTargetRef = useRef(parseExpandParam());
@@ -105,12 +112,24 @@ export default function MovesPage({ query = "", type = "", category = "", genera
   const loadMoveDetail = useCallback((id) => {
     if (detailCache[id] || detailRequestsRef.current.has(id)) return;
     detailRequestsRef.current.add(id);
+    setDetailErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     unifiedApi(`/moves/${id}`)
       .then((r) => {
+        if (!mountedRef.current) return;
         setDetailCache((prev) => ({ ...prev, [id]: r.data }));
       })
-      .catch(() => {
+      .catch((err) => {
         detailRequestsRef.current.delete(id);
+        if (!mountedRef.current) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [id]: err instanceof Error ? err.message : "请求失败",
+        }));
       });
   }, [detailCache]);
 
@@ -183,6 +202,8 @@ export default function MovesPage({ query = "", type = "", category = "", genera
         <div className="panel catalog-mobile-detail">
           <MoveDetailContent
             detail={detailCache[expanded]}
+            error={detailErrors[expanded]}
+            onRetry={() => loadMoveDetail(expanded)}
             moveId={expanded}
             pokemonExpanded={!!pokemonExpanded[expanded]}
             onTogglePokemon={togglePokemonSection}
@@ -269,6 +290,8 @@ export default function MovesPage({ query = "", type = "", category = "", genera
                   <div className="mv-row-detail">
                     <MoveDetailContent
                       detail={detail}
+                      error={detailErrors[move.id]}
+                      onRetry={() => loadMoveDetail(move.id)}
                       moveId={move.id}
                       pokemonExpanded={!!pokemonExpanded[move.id]}
                       onTogglePokemon={togglePokemonSection}

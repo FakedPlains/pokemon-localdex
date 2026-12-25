@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
+import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
 import { getPokemonPreviewImage } from "../utils/helpers.js";
 import { proxyImageUrl } from "../utils/imageProxy.js";
@@ -25,13 +26,17 @@ export default function PokemonPickerList({ search = "", onSelect }) {
   const [initialLoading, setInitialLoading] = useState(true);
   const tableWrapRef = useRef(null);
   const searchRef = useRef(search);
+  const requestGuardRef = useRef(null);
+  if (!requestGuardRef.current) requestGuardRef.current = createLatestRequestGuard();
 
   const loadPage = useCallback(async (currentOffset, query, reset = false) => {
+    const token = requestGuardRef.current.next();
     setLoadingMore(true);
     try {
       const params = new URLSearchParams({ view: "table", limit: String(PAGE_SIZE), offset: String(currentOffset) });
       if (query.trim()) params.set("q", query.trim());
-      const r = await unifiedApi(`/pokemon?${params.toString()}`);
+      const r = await unifiedApi(`/pokemon?${params.toString()}`, { signal: token.signal });
+      if (!token.isCurrent()) return;
       const list = r.data || [];
       if (reset) {
         setAllData(list);
@@ -40,11 +45,14 @@ export default function PokemonPickerList({ search = "", onSelect }) {
       }
       setHasMore(list.length >= PAGE_SIZE);
       setOffset(currentOffset + list.length);
-    } catch {
+    } catch (err) {
+      if (!token.isCurrent() || isAbortError(err)) return;
       setHasMore(false);
     } finally {
-      setLoadingMore(false);
-      setInitialLoading(false);
+      if (token.isCurrent()) {
+        setLoadingMore(false);
+        setInitialLoading(false);
+      }
     }
   }, []);
 
@@ -55,6 +63,9 @@ export default function PokemonPickerList({ search = "", onSelect }) {
     setHasMore(true);
     setInitialLoading(true);
     loadPage(0, search, true);
+    return () => {
+      requestGuardRef.current.invalidate();
+    };
   }, [search, loadPage]);
 
   useEffect(() => {

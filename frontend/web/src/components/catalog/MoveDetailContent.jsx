@@ -43,7 +43,19 @@ function formatLearnMethods(methods) {
   return methods.map((m) => LEARN_METHOD_NAMES[m] || m).join("/");
 }
 
-export default function MoveDetailContent({ detail, moveId, pokemonExpanded, onTogglePokemon }) {
+export default function MoveDetailContent({ detail, error, onRetry, moveId, pokemonExpanded, onTogglePokemon }) {
+  if (error && !detail) {
+    return (
+      <div className="detail-error-state detail-error-state-compact" role="alert">
+        <span className="detail-error-text">招式详情加载失败：{error}</span>
+        {onRetry && (
+          <button type="button" className="detail-retry-btn" onClick={onRetry}>
+            重试
+          </button>
+        )}
+      </div>
+    );
+  }
   if (!detail) return <Loading variant="inline" text="加载中…" />;
   return (
     <>

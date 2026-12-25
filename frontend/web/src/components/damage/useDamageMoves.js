@@ -1,5 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { unifiedApi } from "../../utils/api.js";
+import { createLatestRequestGuard } from "../../utils/latestRequest.ts";
 
 const EMPTY_MOVES = ["", "", "", ""];
 
@@ -13,10 +14,11 @@ function moveInfoFromOption(opt) {
   };
 }
 
-function fetchMoveDetail(name, moveId) {
+function fetchMoveDetail(name, moveId, signal) {
+  const options = signal ? { signal } : undefined;
   const request = moveId
-    ? unifiedApi(`/moves/${moveId}`)
-    : unifiedApi(`/moves?q=${encodeURIComponent(name)}&limit=5`);
+    ? unifiedApi(`/moves/${moveId}`, options)
+    : unifiedApi(`/moves?q=${encodeURIComponent(name)}&limit=5`, options);
 
   return request.then((r) => (
     moveId ? r.data : (r.data || []).find((m) => m.nameZh === name)
@@ -33,8 +35,27 @@ export default function useDamageMoves() {
   const [selectedMove, setSelectedMove] = useState(null);
   const [calcDirection, setCalcDirection] = useState("atk");
 
+  const selectGuardRef = useRef(null);
+  if (!selectGuardRef.current) selectGuardRef.current = createLatestRequestGuard();
+  const atkSyncGuardRef = useRef(null);
+  if (!atkSyncGuardRef.current) atkSyncGuardRef.current = createLatestRequestGuard();
+  const defSyncGuardRef = useRef(null);
+  if (!defSyncGuardRef.current) defSyncGuardRef.current = createLatestRequestGuard();
+
+  useEffect(() => {
+    const selectGuard = selectGuardRef.current;
+    const atkSyncGuard = atkSyncGuardRef.current;
+    const defSyncGuard = defSyncGuardRef.current;
+    return () => {
+      selectGuard.invalidate();
+      atkSyncGuard.invalidate();
+      defSyncGuard.invalidate();
+    };
+  }, []);
+
   const applyMoveSelection = useCallback((index, opt, side) => {
     if (!opt) {
+      selectGuardRef.current.invalidate();
       if (side === "atk") {
         setAtkMoves((prev) => { const next = [...prev]; next[index] = ""; return next; });
         setAtkSelectedSlot(null);
@@ -61,8 +82,9 @@ export default function useDamageMoves() {
       setAtkSelectedSlot(null);
     }
 
-    fetchMoveDetail(name, info.moveId).then((found) => {
-      if (found) setSelectedMove(found);
+    const token = selectGuardRef.current.next();
+    fetchMoveDetail(name, info.moveId, token.signal).then((found) => {
+      if (token.isCurrent() && found) setSelectedMove(found);
     }).catch(() => {});
   }, []);
 
@@ -75,46 +97,68 @@ export default function useDamageMoves() {
   }, [applyMoveSelection]);
 
   const handleAtkSelectSlot = useCallback((index) => {
-    if (index === null) { setAtkSelectedSlot(null); setSelectedMove(null); return; }
+    if (index === null) {
+      selectGuardRef.current.invalidate();
+      setAtkSelectedSlot(null);
+      setSelectedMove(null);
+      return;
+    }
     setAtkSelectedSlot(index);
     setCalcDirection("atk");
     setDefSelectedSlot(null);
 
     const moveName = atkMoves[index];
-    if (!moveName) return;
+    if (!moveName) {
+      selectGuardRef.current.invalidate();
+      return;
+    }
     const info = atkMovesInfo[moveName];
     if (info?._opt?._moveObj) {
+      selectGuardRef.current.invalidate();
       setSelectedMove(info._opt._moveObj);
       return;
     }
 
-    fetchMoveDetail(moveName, info?.moveId).then((found) => {
-      if (found) setSelectedMove(found);
+    const token = selectGuardRef.current.next();
+    fetchMoveDetail(moveName, info?.moveId, token.signal).then((found) => {
+      if (token.isCurrent() && found) setSelectedMove(found);
     }).catch(() => {});
   }, [atkMoves, atkMovesInfo]);
 
   const handleDefSelectSlot = useCallback((index) => {
-    if (index === null) { setDefSelectedSlot(null); setSelectedMove(null); return; }
+    if (index === null) {
+      selectGuardRef.current.invalidate();
+      setDefSelectedSlot(null);
+      setSelectedMove(null);
+      return;
+    }
     setDefSelectedSlot(index);
     setCalcDirection("def");
     setAtkSelectedSlot(null);
 
     const moveName = defMoves[index];
-    if (!moveName) return;
+    if (!moveName) {
+      selectGuardRef.current.invalidate();
+      return;
+    }
     const info = defMovesInfo[moveName];
     if (info?._opt?._moveObj) {
+      selectGuardRef.current.invalidate();
       setSelectedMove(info._opt._moveObj);
       return;
     }
 
-    fetchMoveDetail(moveName, info?.moveId).then((found) => {
-      if (found) setSelectedMove(found);
+    const token = selectGuardRef.current.next();
+    fetchMoveDetail(moveName, info?.moveId, token.signal).then((found) => {
+      if (token.isCurrent() && found) setSelectedMove(found);
     }).catch(() => {});
   }, [defMoves, defMovesInfo]);
 
   const syncMovesFromConfig = useCallback((cfg, side) => {
     const moves = cfg.moves || EMPTY_MOVES;
     const info = { ...(cfg._movesInfo || {}) };
+    const syncGuard = side === "atk" ? atkSyncGuardRef.current : defSyncGuardRef.current;
+    const token = syncGuard.next();
 
     if (side === "atk") {
       setAtkMoves(moves);
@@ -131,8 +175,8 @@ export default function useDamageMoves() {
 
     for (const name of missing) {
       const moveId = info[name]?.moveId;
-      fetchMoveDetail(name, moveId).then((found) => {
-        if (!found) return;
+      fetchMoveDetail(name, moveId, token.signal).then((found) => {
+        if (!token.isCurrent() || !found) return;
         const patch = {
           moveId: found.id || moveId,
           type: found.type || "",
@@ -149,6 +193,8 @@ export default function useDamageMoves() {
   }, []);
 
   const clearAttackerMoves = useCallback(() => {
+    selectGuardRef.current.invalidate();
+    atkSyncGuardRef.current.invalidate();
     setAtkMoves(EMPTY_MOVES);
     setAtkMovesInfo({});
     setAtkSelectedSlot(null);
@@ -156,6 +202,8 @@ export default function useDamageMoves() {
   }, []);
 
   const clearDefenderMoves = useCallback(() => {
+    selectGuardRef.current.invalidate();
+    defSyncGuardRef.current.invalidate();
     setDefMoves(EMPTY_MOVES);
     setDefMovesInfo({});
     setDefSelectedSlot(null);
@@ -164,6 +212,7 @@ export default function useDamageMoves() {
 
   const resetMoves = useCallback(() => {
     clearAttackerMoves();
+    defSyncGuardRef.current.invalidate();
     setDefMoves(EMPTY_MOVES);
     setDefMovesInfo({});
     setDefSelectedSlot(null);

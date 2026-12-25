@@ -4,7 +4,19 @@ import Loading from "../Loading.tsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
 import WikiLink from "../WikiLink.jsx";
 
-export default function ItemDetailContent({ detail }) {
+export default function ItemDetailContent({ detail, error, onRetry }) {
+  if (error && !detail) {
+    return (
+      <div className="detail-error-state detail-error-state-compact" role="alert">
+        <span className="detail-error-text">道具详情加载失败：{error}</span>
+        {onRetry && (
+          <button type="button" className="detail-retry-btn" onClick={onRetry}>
+            重试
+          </button>
+        )}
+      </div>
+    );
+  }
   if (!detail) return <Loading variant="inline" text="加载中…" />;
   return (
     <>

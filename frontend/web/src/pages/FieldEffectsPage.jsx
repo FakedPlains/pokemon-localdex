@@ -28,11 +28,43 @@ export default function FieldEffectsPage() {
   const [activeKind, setActiveKind] = useState(KIND_ALL);
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
+  const [detailErrors, setDetailErrors] = useState({});
+  const detailRequestsRef = useRef(new Set());
+  const mountedRef = useRef(true);
   const initialExpandHandled = useRef(false);
   const isNarrow = useIsNarrow();
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   // 加载列表数据（useApi 接受路径字符串）
   const { data: allEffects, loading } = useApi("/field-effects");
+
+  const loadFieldEffectDetail = useCallback((id) => {
+    if (detailCache[id] || detailRequestsRef.current.has(id)) return;
+    detailRequestsRef.current.add(id);
+    setDetailErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    unifiedApi(`/field-effects/${id}`)
+      .then((r) => {
+        if (!mountedRef.current) return;
+        setDetailCache((prev) => ({ ...prev, [id]: r.data }));
+      })
+      .catch((err) => {
+        detailRequestsRef.current.delete(id);
+        if (!mountedRef.current) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [id]: err instanceof Error ? err.message : "请求失败",
+        }));
+      });
+  }, [detailCache]);
 
   // 处理 URL 中的 expand 参数（从全局搜索跳转过来时）
   useEffect(() => {
@@ -46,11 +78,7 @@ export default function FieldEffectsPage() {
         setActiveKind(target.kind);
         setExpanded(expandId);
         // 预加载详情
-        if (!detailCache[expandId]) {
-          unifiedApi(`/field-effects/${expandId}`).then((r) => {
-            setDetailCache((prev) => ({ ...prev, [expandId]: r.data }));
-          });
-        }
+        loadFieldEffectDetail(expandId);
         // 延迟滚动到目标元素
         setTimeout(() => {
           const el = document.getElementById(`fe-item-${expandId}`);
@@ -58,7 +86,7 @@ export default function FieldEffectsPage() {
         }, 100);
       }
     }
-  }, [allEffects]);
+  }, [allEffects, loadFieldEffectDetail]);
 
   // 按分类筛选
   const filteredEffects = useMemo(() => {
@@ -84,12 +112,8 @@ export default function FieldEffectsPage() {
       return;
     }
     setExpanded(id);
-    if (!detailCache[id]) {
-      unifiedApi(`/field-effects/${id}`).then((r) => {
-        setDetailCache((prev) => ({ ...prev, [id]: r.data }));
-      });
-    }
-  }, [expanded, detailCache, isNarrow]);
+    loadFieldEffectDetail(id);
+  }, [expanded, loadFieldEffectDetail, isNarrow]);
 
   if (loading) return <Loading />;
 
@@ -111,7 +135,11 @@ export default function FieldEffectsPage() {
         )}
       >
         <div className="panel catalog-mobile-detail">
-          <FieldEffectDetailContent detail={detailCache[expanded]} />
+          <FieldEffectDetailContent
+            detail={detailCache[expanded]}
+            error={detailErrors[expanded]}
+            onRetry={() => loadFieldEffectDetail(expanded)}
+          />
         </div>
       </MobileDetailShell>
     );
@@ -170,7 +198,11 @@ export default function FieldEffectsPage() {
 
                 {isExpanded && (
                   <div className="fe-row-detail">
-                    <FieldEffectDetailContent detail={detail} />
+                    <FieldEffectDetailContent
+                      detail={detail}
+                      error={detailErrors[effect.id]}
+                      onRetry={() => loadFieldEffectDetail(effect.id)}
+                    />
                   </div>
                 )}
               </div>

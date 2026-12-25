@@ -2,8 +2,9 @@
  * KO 分析引擎 Hook
  * 负责批量调用伤害计算 API，汇总结果并分组
  */
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
+import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import {
   determineKO,
   checkImmunity,
@@ -149,7 +150,12 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
   const [progress, setProgress] = useState<Progress>({ current: 0, total: 0 });
   const [attackResults, setAttackResults] = useState<AttackResultGroups | null>(null);
   const [defenseResults, setDefenseResults] = useState<DefenseResultGroups | null>(null);
-  const abortRef = useRef(false);
+  const runGuardRef = useRef(createLatestRequestGuard());
+
+  useEffect(() => {
+    const guard = runGuardRef.current;
+    return () => guard.invalidate();
+  }, []);
 
   /**
    * 斩杀线分析：我方用某招式打所有目标
@@ -161,16 +167,16 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
     options: AnalysisOptions = {}
   ) => {
     const { generation = "0", battleMode = "doubles" } = options;
+    const token = runGuardRef.current.next();
     setLoading(true);
     setProgress({ current: 0, total: targets.length });
-    abortRef.current = false;
 
     let completed = 0;
 
     // 先做免疫预判
     const tasks = targets.map((target) => {
       return async (): Promise<AttackResultItem | null> => {
-        if (abortRef.current) return null;
+        if (!token.isCurrent()) return null;
 
         const targetMember = target.member;
         const moveType = move.type || "";
@@ -185,7 +191,9 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
 
         if (immuneInfo.immune) {
           completed++;
-          setProgress({ current: completed, total: targets.length });
+          if (token.isCurrent()) {
+            setProgress({ current: completed, total: targets.length });
+          }
           return {
             target: targetMember,
             immuneInfo,
@@ -207,7 +215,9 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
           const resp = await unifiedApi("/battle/damage", {
             method: "POST",
             body: JSON.stringify(payload),
+            signal: token.signal,
           });
+          if (!token.isCurrent()) return null;
 
           const data = (resp as any).data || resp;
           const damageRolls: number[] = data.damageRolls || [];
@@ -215,7 +225,9 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
           const koResult = determineKO(damageRolls, defenderHp);
 
           completed++;
-          setProgress({ current: completed, total: targets.length });
+          if (token.isCurrent()) {
+            setProgress({ current: completed, total: targets.length });
+          }
 
           return {
             target: targetMember,
@@ -232,8 +244,11 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
             },
           };
         } catch (err: any) {
+          if (!token.isCurrent() || isAbortError(err)) return null;
           completed++;
-          setProgress({ current: completed, total: targets.length });
+          if (token.isCurrent()) {
+            setProgress({ current: completed, total: targets.length });
+          }
           return {
             target: targetMember,
             immuneInfo: { immune: false, reason: "" },
@@ -246,6 +261,7 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
     });
 
     const rawResults = await batchExecute(tasks as Array<() => Promise<AttackResultItem | null>>, 6);
+    if (!token.isCurrent()) return;
     const validResults = rawResults.filter(Boolean) as AttackResultItem[];
 
     const grouped = groupAttackResults(validResults);
@@ -277,15 +293,15 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
       }
     }
 
+    const token = runGuardRef.current.next();
     setLoading(true);
     setProgress({ current: 0, total: calcPairs.length });
-    abortRef.current = false;
 
     let completed = 0;
 
     const tasks = calcPairs.map(({ attacker, move }) => {
       return async (): Promise<DefenseResultItem | null> => {
-        if (abortRef.current) return null;
+        if (!token.isCurrent()) return null;
 
         const moveType = move.type || "";
 
@@ -299,7 +315,9 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
 
         if (immuneInfo.immune) {
           completed++;
-          setProgress({ current: completed, total: calcPairs.length });
+          if (token.isCurrent()) {
+            setProgress({ current: completed, total: calcPairs.length });
+          }
           return {
             source: attacker,
             moveName: move.nameZh || move.name || "未知",
@@ -322,7 +340,9 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
           const resp = await unifiedApi("/battle/damage", {
             method: "POST",
             body: JSON.stringify(payload),
+            signal: token.signal,
           });
+          if (!token.isCurrent()) return null;
 
           const data = (resp as any).data || resp;
           const damageRolls: number[] = data.damageRolls || [];
@@ -330,7 +350,9 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
           const koResult = determineKO(damageRolls, defenderHp);
 
           completed++;
-          setProgress({ current: completed, total: calcPairs.length });
+          if (token.isCurrent()) {
+            setProgress({ current: completed, total: calcPairs.length });
+          }
 
           return {
             source: attacker,
@@ -349,8 +371,11 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
             },
           };
         } catch (err: any) {
+          if (!token.isCurrent() || isAbortError(err)) return null;
           completed++;
-          setProgress({ current: completed, total: calcPairs.length });
+          if (token.isCurrent()) {
+            setProgress({ current: completed, total: calcPairs.length });
+          }
           return {
             source: attacker,
             moveName: move.nameZh || move.name || "未知",
@@ -365,6 +390,7 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
     });
 
     const rawResults = await batchExecute(tasks as Array<() => Promise<DefenseResultItem | null>>, 6);
+    if (!token.isCurrent()) return;
     const validResults = rawResults.filter(Boolean) as DefenseResultItem[];
 
     const grouped = groupDefenseResults(validResults);
@@ -373,10 +399,11 @@ export default function useKoAnalysis(): UseKoAnalysisReturn {
   }, []);
 
   const clearResults = useCallback(() => {
+    runGuardRef.current.invalidate();
+    setLoading(false);
     setAttackResults(null);
     setDefenseResults(null);
     setProgress({ current: 0, total: 0 });
-    abortRef.current = true;
   }, []);
 
   return {

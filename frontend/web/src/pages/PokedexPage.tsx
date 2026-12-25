@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import type { PokemonCardSummary, PokemonTableSummary, ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
 import type { PokemonDetail } from "../components/pokedex/types";
 import { unifiedApi } from "../utils/api.js";
+import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { useApi } from "../hooks/useApi.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import Loading from "../components/Loading.jsx";
@@ -54,6 +55,9 @@ export default function PokedexPage({
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [requestedFormId, setRequestedFormId] = useState<number | null>(null);
   const [detail, setDetail] = useState<PokemonDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailRetryTick, setDetailRetryTick] = useState(0);
   const [detailGeneration, setDetailGeneration] = useState("");
   const [dexViewMode, setDexViewMode] = useState<ViewMode>("card");
   const [championsSeasonId, setChampionsSeasonId] = useState("");
@@ -100,6 +104,12 @@ export default function PokedexPage({
   const navigateTargetFormIdRef = useRef<number | null>(null);
   const didNavigateRef = useRef(false);
   const filterMountedRef = useRef(false);
+  const navGuardRef = useRef(createLatestRequestGuard());
+
+  useEffect(() => {
+    const guard = navGuardRef.current;
+    return () => guard.invalidate();
+  }, []);
 
   // 构建分页请求路径
   const pokemonPath = useMemo(() => {
@@ -136,6 +146,7 @@ export default function PokedexPage({
     }
     // 过滤条件变化时（非导航触发），重置 initialOffset 为 0
     if (!fromUrlNavRef.current) {
+      navGuardRef.current.invalidate();
       setInitialOffset(0);
       navigateTargetRef.current = null;
     }
@@ -207,15 +218,18 @@ export default function PokedexPage({
     const qs = params.toString();
     const url = `/pokemon/cards/${pokemonId}/position${qs ? `?${qs}` : ""}`;
 
-    // 置为 null 暂停列表加载，等待 position 返回
+    // 置为 null 暂停列表加载，等待 position 返回（latest-win 防止连点队友竞态覆盖）
+    const token = navGuardRef.current.next();
     setInitialOffset(null);
-    unifiedApi<{ position: number }>(url)
+    unifiedApi<{ position: number }>(url, { signal: token.signal })
       .then((r) => {
+        if (!token.isCurrent()) return;
         const pos = r?.data?.position ?? 0;
         const start = Math.max(0, pos - Math.floor(PAGE_SIZE / 2));
         setInitialOffset(start);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (!token.isCurrent() || isAbortError(err)) return;
         // position 查询失败时回退到列表开头，直接选中
         navigateTargetRef.current = null;
         setInitialOffset(0);
@@ -284,22 +298,49 @@ export default function PokedexPage({
 
   // Fetch detail when a card is selected
   useEffect(() => {
-    if (!selectedSlug) { setDetail(null); return; }
+    if (!selectedSlug) {
+      setDetail(null);
+      setDetailLoading(false);
+      setDetailError(null);
+      return;
+    }
     let cancelled = false;
+    const controller = new AbortController();
     setDetail(null);
+    setDetailError(null);
+    setDetailLoading(true);
     // slug 格式可能是 "123-f456"（形态级卡片）或 "123"（普通卡片），提取 pokemonId
     const pokemonId = selectedSlug.includes("-f") ? selectedSlug.split("-f")[0] : selectedSlug;
     const params = new URLSearchParams();
     if (championsSeasonId) params.set("seasonId", championsSeasonId);
     const qs = params.toString();
-    unifiedApi<PokemonDetail>(`/pokemon/${pokemonId}/summary${qs ? `?${qs}` : ""}`).then((r) => {
-      if (!cancelled) {
-        setDetail(r.data);
-        setDetailGeneration("");
-      }
-    });
-    return () => { cancelled = true; };
-  }, [selectedSlug, championsSeasonId]);
+    unifiedApi<PokemonDetail>(`/pokemon/${pokemonId}/summary${qs ? `?${qs}` : ""}`, {
+      signal: controller.signal,
+    })
+      .then((r) => {
+        if (!cancelled) {
+          setDetail(r.data);
+          setDetailGeneration("");
+          setDetailLoading(false);
+          setDetailError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled && !isAbortError(err)) {
+          setDetail(null);
+          setDetailLoading(false);
+          setDetailError(err instanceof Error ? err.message : "加载详情失败");
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [selectedSlug, championsSeasonId, detailRetryTick]);
+
+  const handleRetryDetail = useCallback(() => {
+    setDetailRetryTick((n) => n + 1);
+  }, []);
 
   // Scroll detail panel to top when detail changes
   useEffect(() => {
@@ -339,7 +380,6 @@ export default function PokedexPage({
     } else if (isOpen && wasOpen) {
       // Switching pokemon within split view
       prevSlugRef.current = selectedSlug;
-      const isFromUrl = fromUrlNavRef.current;
       fromUrlNavRef.current = false;
       // 从 URL 导航（如队友点击）不再强制滚顶，position 定位已就绪
     } else if (!isOpen && prevSlugRef.current) {
@@ -504,6 +544,9 @@ export default function PokedexPage({
             hasSelection={hasSelection}
             detailRef={detailRef}
             detail={detail}
+            detailLoading={detailLoading}
+            detailError={detailError}
+            onRetryDetail={handleRetryDetail}
             initialFormId={resolvedInitialFormId}
             detailGeneration={detailGeneration}
             onDetailGenerationChange={setDetailGeneration}
@@ -556,6 +599,9 @@ export default function PokedexPage({
           hasSelection={hasSelection}
           detailRef={detailRef}
           detail={detail}
+          detailLoading={detailLoading}
+          detailError={detailError}
+          onRetryDetail={handleRetryDetail}
           initialFormId={resolvedInitialFormId}
           detailGeneration={detailGeneration}
           onDetailGenerationChange={setDetailGeneration}

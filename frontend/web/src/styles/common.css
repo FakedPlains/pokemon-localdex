@@ -395,3 +395,56 @@ grid-template-columns: 56px minmax(100px, 1.4fr) minmax(100px, 1fr) minmax(70px,
   }
 }
 
+/* ══════════════════════════════════════════════
+   详情页加载失败与重试状态
+   ══════════════════════════════════════════════ */
+
+.detail-error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.detail-error-state-compact {
+  flex-direction: row;
+  flex-wrap: wrap;
+  padding: 16px 12px;
+  gap: 12px;
+}
+
+.detail-error-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.detail-error-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 420px;
+  word-break: break-word;
+}
+
+.detail-retry-btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.detail-retry-btn:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+
