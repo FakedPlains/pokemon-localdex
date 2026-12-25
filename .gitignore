@@ -53,3 +53,6 @@ frontend/miniprogram/dist/
 
 # CatPaw local config
 .catpaw/
+
+# GitNexus local code index
+.gitnexus/

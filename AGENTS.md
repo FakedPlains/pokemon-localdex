@@ -8,7 +8,7 @@
 
 ## 一、任务路由（先查再改）
 
-开始非平凡任务前，先按下方第三节第 7 条核对 backlog、按第 8 条查阅公共方法登记，再根据改动范围阅读对应权威文档（**禁止将 `docs/archive/` 下的旧文档当作当前架构依据**）：
+开始开发或代码修改前，先按下方第三节第 7 条核对 backlog、按第 8 条查阅公共方法登记，并根据改动范围阅读对应权威文档（**禁止将 `docs/archive/` 下的旧文档当作当前架构依据**），完成调研后严格遵守**第三节第 0 条（方案先行红线）**，先输出技术方案经用户确认后再动手编码：
 
 | 任务场景 | 必读文档 | 改动范围 | 必需验证 |
 | --- | --- | --- | --- |
@@ -49,6 +49,11 @@
 ---
 
 ## 三、强约束红线（不可违反）
+
+### 0. 方案先行红线（编码前必确认）
+- **先出方案、再动手**：每次需要进行功能开发、Bug 修复、重构或任何代码修改之前，必须先完成必要调研（含相关文档、backlog、公共方法登记与 GitNexus 影响面分析），针对要更改或实现的内容输出一份清晰的**技术方案**并向用户确认，获得明确同意后方可开始修改代码。
+- **严禁直接改代码**：在用户确认技术方案之前，严禁直接编辑源码或执行实质性代码变更。
+- **技术方案要点**：应涵盖改动目标与范围、涉及的文件/模块与关键设计、数据/接口兼容性与影响面，以及验证方式；如存在多种实现方案或权衡点，需同步说明并给出推荐选项。
 
 ### 1. 职责边界红线
 - 后端严格遵守单向分层：`cmd/api → internal/api → internal/service → internal/store & internal/battle`。不得把 SQL 查询或 `internal/store` 引入 `backend/internal/api`；不得在 `backend/internal/store` 中做跨模型组装或引入 `internal/battle` / `internal/service`。
@@ -121,11 +126,26 @@ cd backend && go run ./cmd/crawler --dry-run pokemon --pokemon 皮卡丘
 
 # Smogon 伤害计算库打包（仅在升级 @fakedplains/smogon-calc 时执行）
 make build-smogon-bundle
+
+# GitNexus 本地代码索引（新设备一键初始化含 MCP 与 Git Hooks；或手动刷新）
+make setup-gitnexus
+node scripts/gitnexus-refresh.mjs --reason manual
+gitnexus status
 ```
 
 ---
 
-## 五、后续工作与验证要求
+## 五、代码知识图谱（GitNexus）协作指引
+
+本仓库已接入本地 GitNexus 知识图谱索引（索引存于 `.gitnexus/`，已忽略不入库；排除规则见 `.gitnexusignore`；项目级 MCP 配置见 `.mcp.json`）。当会话已连接 `gitnexus` MCP 服务时，**优先结合图谱工具提升修改准确度**：
+
+- **先查影响面再动手**：修改跨层函数、Store/Service 方法或 API 路由前，先调用 `context`（查看完整调用方与引用）与 `impact` / `api_impact`（评估上游影响面与响应结构契约）。
+- **链路追踪与变更核验**：排查跨模块调用链用 `trace` / `route_map`；提交前用 `detect_changes` 核对当前 git diff 影响的执行流；跨文件符号重命名优先借助 `rename`。
+- **保持索引新鲜度**：运行 `node scripts/setup-gitnexus.mjs` 后，Git Hooks（`post-commit` / `post-merge` / `post-checkout`）会在后台异步刷新索引；若 `gitnexus://repo/pokemon-localdex/context` 提示索引过时，可执行 `node scripts/gitnexus-refresh.mjs --reason manual` 或 `gitnexus analyze --skip-agents-md` 刷新（切勿省略 `--skip-agents-md`，避免改写本文件规范）。
+
+---
+
+## 六、后续工作与验证要求
 
 - **接口、待办与公共方法**：遵守第三节第 7、8 条。API / 定时任务的对外约定与文档同一改动落地；backlog 中与本次需求一致的条目一并完成并更新状态，相似条目先询问；实现前先查公共方法登记，新写的通用方法同一改动内登记。
 - **验证底线**：修改后必须运行对应模块的测试/构建命令；若因本地数据库、密钥、网络或工具缺失无法执行某项验证，必须在最终回复中**明确说明未验证范围与剩余风险**。

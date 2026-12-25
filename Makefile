@@ -1,4 +1,4 @@
-.PHONY: dev-api dev-worker crawl-usage-latest dev-web build build-api build-worker build-crawler build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down docker-build docker-build-api docker-build-worker docker-build-web docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker ghcr-push-web
+.PHONY: dev-api dev-worker crawl-usage-latest dev-web build build-api build-worker build-crawler build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down docker-build docker-build-api docker-build-worker docker-build-web docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker ghcr-push-web setup-gitnexus
 
 -include backend/.env
 ifdef DATABASE_URL
@@ -66,6 +66,10 @@ build-web:
 
 build-smogon-bundle:
 	node scripts/build-smogon-bundle.mjs
+
+# 跨平台一键初始化 GitNexus 本地代码索引、Agent MCP 与自动刷新 Git Hooks
+setup-gitnexus:
+	node scripts/setup-gitnexus.mjs
 
 # 测试检查
 test: test-go test-web
