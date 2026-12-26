@@ -44,7 +44,7 @@
   - `frontend/web`：React 18 + Vite Web SPA（输出 `frontend/dist/`）。
   - `frontend/miniprogram`：Taro 4.2.0 + React 18 微信小程序（输出 `frontend/miniprogram/dist/`）。
   - `frontend/shared-types`：共享 TypeScript 类型与常量（`@pokemon-localdex/store-types`）。
-- `deploy/`、`docker-compose.yml`、`Makefile`：多服务独立部署（`db` + `api` + `worker` + `web` + 可选 `caddy`）与快捷命令。
+- `deploy/`、`docker-compose.yml`、`Makefile`：多服务独立部署（VPS 后端 `db` + `api` + `worker`，Web 前端仅部署至 Cloudflare Pages）与快捷命令。
 
 ---
 

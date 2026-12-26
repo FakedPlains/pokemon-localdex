@@ -7,15 +7,16 @@ set -euo pipefail
 # never goes through remote shell interpolation and leaves zero temp .sql files on VPS.
 #
 # Expected environment variables:
-#   ACTION       list | backup | restore | exec-sql | exec-file
+#   ACTION       list | backup | restore | exec-sql | exec-file | restart | redeploy
 #   DB_ENV       test | prd
 #   NOTE         optional backup note (for backup)
 #   KEEP_COUNT   retention count (for backup, default 10)
 #   BACKUP_FILE  filename or 'latest' (for restore)
-#   PRE_BACKUP   'true' | 'false' (for restore / exec-sql / exec-file)
+#   PRE_BACKUP   'true' | 'false' (for restore / exec-sql / exec-file / restart / redeploy)
+#   PULL_IMAGE   'true' | 'false' (for redeploy, default false)
 #   SQL_TARGET   SQL statement (exec-sql) or repo-relative .sql path (exec-file)
 #   NO_TX        'true' | 'false' (for exec-sql / exec-file)
-#   CONFIRM      'RESTORE' (for restore) or 'EXEC' (for exec-sql / exec-file)
+#   CONFIRM      'RESTORE' | 'EXEC' | 'RESTART' | 'REDEPLOY' (matching action)
 #   SSH_HOST     VPS hostname or IP
 #   SSH_USER     VPS SSH username
 #   SSH_KEY      VPS SSH private key
@@ -34,6 +35,7 @@ NOTE="${NOTE:-}"
 KEEP_COUNT="${KEEP_COUNT:-10}"
 BACKUP_FILE="${BACKUP_FILE:-latest}"
 PRE_BACKUP="${PRE_BACKUP:-true}"
+PULL_IMAGE="${PULL_IMAGE:-false}"
 SQL_TARGET="${SQL_TARGET:-}"
 NO_TX="${NO_TX:-false}"
 CONFIRM="${CONFIRM:-}"
@@ -137,8 +139,31 @@ case "$ACTION" in
       REMOTE_ARGS+=(--no-tx)
     fi
     ;;
+  restart)
+    if [ "$CONFIRM" != "RESTART" ]; then
+      echo "[run-vps-db-ops] Error: Confirmation failed. Type 'RESTART' exactly in confirm input." >&2
+      exit 1
+    fi
+    REMOTE_ARGS=(restart --env "$DB_ENV" --yes)
+    if [ "$PRE_BACKUP" != "true" ]; then
+      REMOTE_ARGS+=(--no-pre-backup)
+    fi
+    ;;
+  redeploy)
+    if [ "$CONFIRM" != "REDEPLOY" ]; then
+      echo "[run-vps-db-ops] Error: Confirmation failed. Type 'REDEPLOY' exactly in confirm input." >&2
+      exit 1
+    fi
+    REMOTE_ARGS=(redeploy --env "$DB_ENV" --yes)
+    if [ "$PRE_BACKUP" != "true" ]; then
+      REMOTE_ARGS+=(--no-pre-backup)
+    fi
+    if [ "$PULL_IMAGE" = "true" ]; then
+      REMOTE_ARGS+=(--pull)
+    fi
+    ;;
   *)
-    echo "[run-vps-db-ops] Error: Unknown action '${ACTION}' (expected: list|backup|restore|exec-sql|exec-file)." >&2
+    echo "[run-vps-db-ops] Error: Unknown action '${ACTION}' (expected: list|backup|restore|exec-sql|exec-file|restart|redeploy)." >&2
     exit 1
     ;;
 esac
