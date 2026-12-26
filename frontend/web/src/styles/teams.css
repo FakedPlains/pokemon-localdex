@@ -66,43 +66,14 @@
   .sc-formula-hint { font-size: 11px; gap: 3px 10px; padding: 8px 10px; }
   .sc-formula-text { font-size: 10.5px; padding: 1px 6px; }
   .sc-field-nature select { width: 160px; }
-  /* Moves responsive */
+  /* Moves / Abilities / Items / FieldEffects mobile overrides handled in mobile.css */
   .mv-list-head { display: none; }
-  .mv-toolbar { padding: 12px 18px 16px; gap: 10px; }
-  .mv-search { font-size: 12px; padding: 8px 12px 8px 32px; }
-  .mv-search-icon { left: 10px; width: 14px; height: 14px; }
-  .mv-filter-select { font-size: 12px; padding: 6px 24px 6px 10px; }
-  .mv-header { padding: 18px 18px 0; flex-wrap: wrap; }
-  .mv-list { padding: 0 12px; }
-  .mv-row-header { padding: 10px 12px; padding-right: 170px; gap: 2px 8px; }
-  .mv-row-left { gap: 8px; }
-  .mv-row-right { right: 12px; gap: 6px; }
-  .mv-row-number { min-width: 28px; }
-  .mv-row-desc { padding-left: 36px; }
-  .mv-row-pow, .mv-row-acc, .mv-row-pp { display: none; }
-  .mv-row-detail { padding-left: 12px; }
-  .mv-load-more { padding: 12px 18px 0; }
-
-  /* Abilities responsive */
-  .ab-toolbar { padding: 12px 18px 16px; gap: 10px; }
-  .ab-search { font-size: 12px; padding: 8px 12px 8px 32px; }
-  .ab-search-icon { left: 10px; width: 14px; height: 14px; }
-  .ab-gen-select { font-size: 12px; padding: 6px 24px 6px 10px; }
-  .ab-header { padding: 18px 18px 0; flex-wrap: wrap; }
-  .ab-list { padding: 0 12px; }
-  .ab-row-header { padding: 10px 12px; gap: 8px; }
-  .ab-row-name-en { display: none; }
-  .ab-row-detail { padding-left: 12px; }
-  .ab-load-more { padding: 12px 18px 0; }
-
-  /* Items responsive */
-  .it-header { padding: 18px 18px 0; flex-wrap: wrap; }
-  .it-list { padding: 0 12px; }
-  .it-row-header { padding: 10px 12px; gap: 8px; }
-  .it-row-name-en { display: none; }
-  .it-row-desc { display: none; }
-  .it-row-detail { padding-left: 12px; }
-  .it-load-more { padding: 12px 18px 0; }
+  .mv-row-detail,
+  .ab-row-detail,
+  .it-row-detail { padding-left: 14px; padding-right: 14px; }
+  .mv-load-more,
+  .ab-load-more,
+  .it-load-more { padding: 12px 14px 0; }
 
   /* Teams responsive */
   .teams-tabs { gap: 0; }

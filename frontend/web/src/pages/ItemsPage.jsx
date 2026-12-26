@@ -2,8 +2,9 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import { parseExpandParam } from "../utils/helpers.js";
-import { proxyImageUrl } from "../utils/imageProxy.js";
+import ExternalImage from "../components/ExternalImage.tsx";
 import Loading from "../components/Loading.tsx";
+import PageSearchInput from "../components/PageSearchInput.tsx";
 import ItemDetailContent from "../components/catalog/ItemDetailContent.jsx";
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
 import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
@@ -11,7 +12,8 @@ import { useIsNarrow } from "../hooks/useIsNarrow.ts";
 
 const PAGE_SIZE = 50;
 
-export default function ItemsPage({ query = "" }) {
+export default function ItemsPage() {
+  const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
   const [detailErrors, setDetailErrors] = useState({});
@@ -135,8 +137,7 @@ export default function ItemsPage({ query = "" }) {
     loadItemDetail(key);
   }, [expanded, loadItemDetail, isNarrow]);
 
-  if (initialOffset === null || (loading && items.length === 0)) return <Loading />;
-
+  const isInitialLoading = initialOffset === null || (loading && items.length === 0);
   const expandedItem = items.find((it) => String(it.id) === String(expanded)) || null;
 
   if (isNarrow && expanded != null) {
@@ -166,16 +167,43 @@ export default function ItemsPage({ query = "" }) {
   }
 
   return (
-    <section className="it-page">
-      <div className="panel it-panel">
-        <div className="it-header">
-          <h2 className="panel-title">道具资料</h2>
-          <span className="panel-subtitle">
-            共收录 {total > 0 ? total : items.length} 个道具，按编号排序。点击展开查看详细效果与世代变更。
+    <section className="it-page catalog-page">
+      <div className="catalog-hero">
+        <div className="catalog-hero-top">
+          <div className="catalog-title-group">
+            <h2 className="catalog-title">道具资料</h2>
+            <span className="catalog-count-pill">
+              共 {total > 0 ? total : items.length} 件
+            </span>
+          </div>
+          <span className="catalog-subtitle">
+            按编号排序 · 点击条目展开查看详细效果与世代变更
           </span>
         </div>
 
-        {items.length === 0 && !loading && (
+        <div className="catalog-control-bar">
+          <PageSearchInput
+            className="catalog-search-input"
+            value={query}
+            onChange={setQuery}
+            placeholder="搜索道具名称 / 效果…"
+          />
+          {query && (
+            <button
+              type="button"
+              className="catalog-reset-btn"
+              onClick={() => setQuery("")}
+            >
+              清空
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="panel it-panel catalog-list-surface">
+        {isInitialLoading && <Loading variant="inline" text="正在加载道具…" />}
+
+        {!isInitialLoading && items.length === 0 && (
           <div className="it-empty">没有找到匹配的道具。</div>
         )}
 
@@ -192,22 +220,33 @@ export default function ItemsPage({ query = "" }) {
             const detail = detailCache[key];
             return (
               <div key={item.id} data-item-id={key} className={`it-row${isExpanded ? " it-row-expanded" : ""}`}>
-                <button className="it-row-header" onClick={() => toggleExpand(key)}>
+                <button
+                  type="button"
+                  className="it-row-header"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleExpand(key)}
+                >
                   <span className="it-row-thumb">
-                    {item.imageUrl
-                      ? <img src={proxyImageUrl(item.imageUrl)} alt="" loading="lazy" />
-                      : <span className="it-row-thumb-placeholder">?</span>}
+                    <ExternalImage
+                      src={item.imageUrl}
+                      alt=""
+                      fallbackClassName="it-row-thumb-placeholder"
+                    />
                   </span>
-                  <span className="it-row-name">{item.nameZh}</span>
-                  {item.nameEn && <span className="it-row-name-en">{item.nameEn}</span>}
+                  <span className="it-row-name-wrap">
+                    <span className="it-row-name">{item.nameZh}</span>
+                    {item.nameEn && <span className="it-row-name-en">{item.nameEn}</span>}
+                  </span>
                   <span className="it-row-cat">
-                    <span className="chip">{item.category || "未分类"}</span>
+                    <span className="it-cat-pill">{item.category || "未分类"}</span>
                   </span>
                   <span className="it-row-desc">
                     {item.effectSummary || "暂无说明"}
                   </span>
-                  <span className={`it-row-arrow${isExpanded ? " it-row-arrow-open" : ""}`}>
-                    ▾
+                  <span className={`it-row-arrow${isExpanded ? " it-row-arrow-open" : ""}`} aria-hidden="true">
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 4.5L6 7.5L9 4.5" />
+                    </svg>
                   </span>
                 </button>
 

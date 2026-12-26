@@ -66,13 +66,13 @@ export default function StatCalculator({ baseStats, initialValues, onChange }) {
   const [mode, setMode] = useState(initialValues?.statMode || "classic"); // "classic" | "champions"
 
   /* ── Classic state ── */
-  const [level, setLevelRaw] = useState(initialValues?.level || 50);
-  const [nature, setNatureRaw] = useState(initialValues?.nature || "认真");
-  const [ivs, setIvsRaw] = useState(() => ({
+  const [level, setLevel] = useState(initialValues?.level || 50);
+  const [nature, setNature] = useState(initialValues?.nature || "认真");
+  const [ivs, setIvs] = useState(() => ({
     ...Object.fromEntries(STAT_KEYS.map((k) => [k, 31])),
     ...(initialValues?.ivs || {})
   }));
-  const [evs, setEvsRaw] = useState(() => ({
+  const [evs, setEvs] = useState(() => ({
     ...Object.fromEntries(STAT_KEYS.map((k) => [k, 0])),
     ...(initialValues?.evs || {})
   }));
@@ -83,12 +83,6 @@ export default function StatCalculator({ baseStats, initialValues, onChange }) {
     ...Object.fromEntries(STAT_KEYS.map((k) => [k, 0])),
     ...(initialValues?.sps || {})
   }));
-
-  /* ── Alias raw setters so the rest of the component code stays unchanged ── */
-  const setLevel = setLevelRaw;
-  const setNature = setNatureRaw;
-  const setIvs = setIvsRaw;
-  const setEvs = setEvsRaw;
 
 
   // Fire onChange whenever state changes (both modes)

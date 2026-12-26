@@ -44,7 +44,11 @@ func (s *Service) PokemonNameEn(ctx context.Context, opts battle.PokemonLookupOp
 
 	if opts.FormID != "" {
 		if fid, err := strconv.Atoi(opts.FormID); err == nil && fid > 0 {
-			if name, err := s.store.FindFormNameEnByID(ctx, fid); err == nil && name != "" {
+			name, err := s.store.FindFormNameEnByID(ctx, fid)
+			if err != nil {
+				return "", err
+			}
+			if name != "" {
 				s.nameCache.Set(cacheKey, name)
 				return name, nil
 			}
@@ -53,11 +57,19 @@ func (s *Service) PokemonNameEn(ctx context.Context, opts battle.PokemonLookupOp
 
 	if opts.PokemonID != "" {
 		if pid, err := strconv.Atoi(opts.PokemonID); err == nil && pid > 0 {
-			if name, err := s.store.FindDefaultFormNameEnByPokemonID(ctx, pid); err == nil && name != "" {
+			name, err := s.store.FindDefaultFormNameEnByPokemonID(ctx, pid)
+			if err != nil {
+				return "", err
+			}
+			if name != "" {
 				s.nameCache.Set(cacheKey, name)
 				return name, nil
 			}
-			if name, err := s.store.FindPokemonNameEnByID(ctx, pid); err == nil && name != "" {
+			name, err = s.store.FindPokemonNameEnByID(ctx, pid)
+			if err != nil {
+				return "", err
+			}
+			if name != "" {
 				s.nameCache.Set(cacheKey, name)
 				return name, nil
 			}
@@ -65,11 +77,19 @@ func (s *Service) PokemonNameEn(ctx context.Context, opts battle.PokemonLookupOp
 	}
 
 	if opts.Name != "" {
-		if name, err := s.store.FindFormNameEnByNameZh(ctx, opts.Name); err == nil && name != "" {
+		name, err := s.store.FindFormNameEnByNameZh(ctx, opts.Name)
+		if err != nil {
+			return "", err
+		}
+		if name != "" {
 			s.nameCache.Set(cacheKey, name)
 			return name, nil
 		}
-		if name, err := s.store.FindPokemonNameEnByNameZh(ctx, opts.Name); err == nil && name != "" {
+		name, err = s.store.FindPokemonNameEnByNameZh(ctx, opts.Name)
+		if err != nil {
+			return "", err
+		}
+		if name != "" {
 			s.nameCache.Set(cacheKey, name)
 			return name, nil
 		}
@@ -125,18 +145,22 @@ func (s *Service) GetDamageModifier(ctx context.Context, kind string, id string,
 		}
 	}
 	if entityID == 0 && nameZh != "" {
+		var (
+			nid int
+			err error
+		)
 		switch kind {
 		case "ability":
-			if nid, err := s.store.FindAbilityIDByNameZh(ctx, nameZh); err == nil {
-				entityID = nid
-			}
+			nid, err = s.store.FindAbilityIDByNameZh(ctx, nameZh)
 		case "item":
-			if nid, err := s.store.FindItemIDByNameZh(ctx, nameZh); err == nil {
-				entityID = nid
-			}
+			nid, err = s.store.FindItemIDByNameZh(ctx, nameZh)
 		default:
 			return nil, nil
 		}
+		if err != nil {
+			return nil, err
+		}
+		entityID = nid
 	}
 	if entityID == 0 {
 		s.modifierCache.Set(cacheKey, nil)

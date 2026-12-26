@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { unifiedApi, type ListData } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.js";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { useToast } from "../components/Toast.jsx";
+import CustomSelect from "../components/CustomSelect.jsx";
 import { GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
 import { createDraftMember } from "../utils/helpers.js";
 import { buildDamageRequest, buildDamageResult } from "../components/damage/damageCalculation.ts";
@@ -12,14 +13,18 @@ import MoveExtrasPanel from "../components/damage/MoveExtrasPanel.jsx";
 import MoveSlotPanel from "../components/damage/MoveSlotPanel.jsx";
 import PokemonConfigPanel from "../components/damage/PokemonConfigPanel.jsx";
 import useDamageMoves from "../components/damage/useDamageMoves.js";
-import useDamageSideState from "../components/damage/useDamageSideState.ts";
+import useDamageSideState, { countActiveSideModifiers } from "../components/damage/useDamageSideState.ts";
 import useDamageStatMode from "../components/damage/useDamageStatMode.js";
 import useFieldState from "../components/damage/useFieldState.js";
 import useMoveExtraState from "../components/damage/useMoveExtraState.ts";
 import usePokemonDetails from "../components/damage/usePokemonDetails.js";
 import StatusPanel from "../components/damage/StatusPanel.jsx";
-import { useApi } from "../hooks/useApi.js";
-import { consumeDamageTransfer } from "../utils/usagePreset.ts";
+import { useIsNarrow } from "../hooks/useIsNarrow.ts";
+import {
+  consumeDamageTransfer,
+  getCachedChampionsSeasons,
+  loadChampionsSeasons,
+} from "../utils/usagePreset.ts";
 import type { ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
 
 // ── 类型定义 ──
@@ -48,11 +53,25 @@ interface DamageResult {
   [key: string]: unknown;
 }
 
+type MobileTab = "atk" | "def" | "field";
+
+const GENERATION_SELECT_OPTIONS = [
+  { value: "0", label: "Champions (SP)" },
+  ...[...GENERATION_OPTIONS].reverse().map((g) => ({
+    value: String(g),
+    label: `第${g}世代`,
+  })),
+];
+
 //  主页面
 // ══════════════════════════════════════════════════════════════
 
 export default function DamagePage() {
   const toast = useToast();
+  const isNarrow = useIsNarrow();
+
+  // ── 窄屏分区 Tab（保持三栏组件挂载以保留局部搜索与展开状态） ──
+  const [mobileTab, setMobileTab] = useState<MobileTab>("atk");
 
   // ── 世代 ──
   const [generation, setGeneration] = useState("0");
@@ -83,6 +102,7 @@ export default function DamagePage() {
     clearAttackerMoves,
     clearDefenderMoves,
     resetMoves,
+    swapMoves,
   } = useDamageMoves();
   const attackerMoveExtras = useMoveExtraState();
   const defenderMoveExtras = useMoveExtraState();
@@ -95,10 +115,8 @@ export default function DamagePage() {
   const attackerSide = useDamageSideState();
   const defenderSide = useDamageSideState();
 
-  // ── 攻击方额外属性 ──
+  // ── 攻守双方太晶属性 ──
   const [atkTeraType, setAtkTeraType] = useState("none");
-
-  // ── 防守方额外属性 ──
   const [defTeraType, setDefTeraType] = useState("none");
 
   // ── 计算结果 ──
@@ -111,12 +129,36 @@ export default function DamagePage() {
     return () => guard.invalidate();
   }, []);
 
-  // ── 全局数据 ──
+  // ── 全局数据（复用进程级 Champions 赛季缓存，与盒子/队伍页同步） ──
   const { attackerDetail, defenderDetail } = usePokemonDetails(attacker.pokemonId, defender.pokemonId);
-  const { data: championsSeasonsData } = useApi<ListData<ChampionsSeasonSummary>>("/champions/seasons");
-  const championsSeasons = championsSeasonsData?.list || [];
+  const [championsSeasons, setChampionsSeasons] = useState<ChampionsSeasonSummary[]>(
+    () => getCachedChampionsSeasons() || [],
+  );
+  const [seasonsLoading, setSeasonsLoading] = useState(() => getCachedChampionsSeasons() === null);
 
-  // 消费来自图鉴详情页的一键跳转预设
+  useEffect(() => {
+    const cached = getCachedChampionsSeasons();
+    if (cached !== null) {
+      setChampionsSeasons(cached);
+      setSeasonsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSeasonsLoading(true);
+    loadChampionsSeasons()
+      .then((list) => {
+        if (!cancelled) {
+          setChampionsSeasons(list);
+          setSeasonsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSeasonsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Consume one-shot transfer preset from Pokedex or Teams page.
   useEffect(() => {
     const transfer = consumeDamageTransfer();
     if (!transfer) return;
@@ -129,33 +171,28 @@ export default function DamagePage() {
     } else {
       setDefender(merged);
       syncMovesFromConfig(merged, "def");
+      setMobileTab("def");
     }
     toast.success(`已载入「${merged.nameZh || "宝可梦"}」主流配置至${transfer.side === "atk" ? "攻击方" : "防守方"}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 世代切换时更新 statMode 并自动转换 EV↔SP
+  // Sync Classic EV <-> Champions SP mode when generation toggles.
   useDamageStatMode(isChampions, setAttacker, setDefender);
 
   // ── 特性 → 天气/场地自动联动 ──
-  // autoFieldRef 记录由特性自动设置的字段值；当 field 仍等于该值时，表示用户未手动修改，自动逻辑仍有控制权
+  // autoFieldRef tracks fields set automatically by abilities; once user manually overrides a field, auto-sync yields control.
   const autoFieldRef = useRef<{ weather: string; terrain: string }>({ weather: "", terrain: "" });
   const prevAtkAbilityRef = useRef(attacker.abilityId);
   const prevDefAbilityRef = useRef(defender.abilityId);
   const prevGenerationRef = useRef(generation);
 
-  // 用 ref 持有最新的 field 值以便 effect 内读取但不作为依赖
   const fieldRef = useRef(field);
   fieldRef.current = field;
 
-  /**
-   * 统一 resolver：基于攻防双方当前特性 + 世代，计算某类型字段应有的自动值。
-   * 后出场特性覆盖先出场特性（防守方优先于攻击方），与对战机制一致。
-   * 返回映射值字符串或 null（表示当前无特性提供该类型字段）。
-   */
+  // Defender's entry ability overrides attacker's, matching battle send-out order.
   const resolveAutoValue = useCallback(
     (fieldType: "weather" | "terrain", gen: string | number): string | null => {
-      // 防守方后出场，优先取防守方映射（覆盖逻辑）
       const sides = [defender.abilityId, attacker.abilityId];
       for (const abilityId of sides) {
         if (!abilityId) continue;
@@ -169,11 +206,6 @@ export default function DamagePage() {
     [attacker.abilityId, defender.abilityId],
   );
 
-  /**
-   * 核心联动 effect：当特性或世代变化时，重新 resolve 每个字段类型。
-   * 只在字段仍由自动逻辑控制时（field === autoFieldRef）才写入或清除。
-   * 用户手动修改后（field !== autoFieldRef），自动逻辑放弃该字段的追踪。
-   */
   useEffect(() => {
     const prevAtkId = prevAtkAbilityRef.current;
     const prevDefId = prevDefAbilityRef.current;
@@ -194,27 +226,21 @@ export default function DamagePage() {
       const prevAutoValue = autoFieldRef.current[fieldType];
       const currentValue = currentField[fieldType];
 
-      // 如果之前有自动值但用户已手动修改，放弃追踪
       if (prevAutoValue && currentValue !== prevAutoValue) {
         autoFieldRef.current[fieldType] = "";
         continue;
       }
 
-      // resolve 当前攻防双方 + 世代下该字段应有的值
       const resolved = resolveAutoValue(fieldType, generation);
 
       if (resolved) {
-        // 有映射值：当前无自动值或自动值不同时才更新
         if (resolved !== prevAutoValue) {
           setField(fieldType, resolved);
           autoFieldRef.current[fieldType] = resolved;
         }
-      } else {
-        // 无映射值：如果之前有自动值在控制，清除回 "none"
-        if (prevAutoValue) {
-          setField(fieldType, "none");
-          autoFieldRef.current[fieldType] = "";
-        }
+      } else if (prevAutoValue) {
+        setField(fieldType, "none");
+        autoFieldRef.current[fieldType] = "";
       }
     }
   }, [attacker.abilityId, defender.abilityId, generation, setField, resolveAutoValue]);
@@ -284,16 +310,15 @@ export default function DamagePage() {
       }
     }
   }, [toast, selectedMove, calcDirection, attacker, attackerDetail, defender, defenderDetail, generation, isChampions, level,
-    attackerMoveExtras.recalcKey, defenderMoveExtras.recalcKey,
+    attackerMoveExtras.values, defenderMoveExtras.values,
     battleMode, field,
     atkTeraType, defTeraType,
-    attackerSide.recalcKey, defenderSide.recalcKey]);
+    attackerSide.values, defenderSide.values]);
 
-  // 用 ref 保存最新的 handleCalculate，避免 useEffect 因引用变化过度触发
   const calcRef = useRef(handleCalculate);
   calcRef.current = handleCalculate;
 
-  // 选中招式后立即计算（仅 selectedMove 变化时触发）
+  // Calculate immediately when selected move changes.
   useEffect(() => {
     if (selectedMove && attacker.pokemonId && defender.pokemonId) {
       calcRef.current();
@@ -301,7 +326,7 @@ export default function DamagePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMove]);
 
-  // 其他参数变化时防抖重新计算（500ms）
+  // Debounced recalculation when any combatant, field, or modifier changes.
   const recalcKey = useMemo(() => JSON.stringify({
     atk: [attacker.pokemonId, attacker.formId, attacker.nature, attacker.abilityId, attacker.itemId, attacker.evs, attacker.sps, attacker.ivs],
     def: [defender.pokemonId, defender.formId, defender.nature, defender.abilityId, defender.itemId, defender.evs, defender.sps, defender.ivs],
@@ -324,6 +349,29 @@ export default function DamagePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recalcKey]);
 
+  // Swap attacker and defender including moves, Tera types, move extras, and side modifiers.
+  const handleSwapSides = useCallback(() => {
+    if (!attacker.pokemonId && !defender.pokemonId) return;
+    const prevAtk = attacker;
+    const prevDef = defender;
+    const prevAtkTera = atkTeraType;
+    const prevDefTera = defTeraType;
+    const prevAtkSide = attackerSide.values;
+    const prevDefSide = defenderSide.values;
+    const prevAtkExtras = attackerMoveExtras.values;
+    const prevDefExtras = defenderMoveExtras.values;
+
+    setAttacker(prevDef);
+    setDefender(prevAtk);
+    setAtkTeraType(prevDefTera);
+    setDefTeraType(prevAtkTera);
+    attackerSide.replaceValues(prevDefSide);
+    defenderSide.replaceValues(prevAtkSide);
+    attackerMoveExtras.replaceValues(prevDefExtras);
+    defenderMoveExtras.replaceValues(prevAtkExtras);
+    swapMoves();
+  }, [attacker, defender, atkTeraType, defTeraType, attackerSide, defenderSide, attackerMoveExtras, defenderMoveExtras, swapMoves]);
+
   const handleReset = useCallback(() => {
     calcGuardRef.current.invalidate();
     setCalculating(false);
@@ -332,29 +380,60 @@ export default function DamagePage() {
     resetMoves();
     attackerMoveExtras.reset();
     defenderMoveExtras.reset();
-    setAtkTeraType("none"); attackerSide.clearBattleSpecials();
-    setDefTeraType("none"); defenderSide.clearBattleSpecials();
+    setAtkTeraType("none");
+    setDefTeraType("none");
+    attackerSide.resetAll();
+    defenderSide.resetAll();
+    autoFieldRef.current = { weather: "", terrain: "" };
     resetField();
     setResult(null);
   }, [attackerMoveExtras, attackerSide, defenderMoveExtras, defenderSide, isChampions, resetMoves, resetField]);
 
+  const activeFieldAndStatusCount = useMemo(() => {
+    const fieldCount =
+      (field.weather && field.weather !== "none" ? 1 : 0) +
+      (field.terrain && field.terrain !== "none" ? 1 : 0) +
+      (field.gravity ? 1 : 0) +
+      (field.magicRoom ? 1 : 0) +
+      (field.wonderRoom ? 1 : 0) +
+      (field.beadsOfRuin ? 1 : 0) +
+      (field.tabletsOfRuin ? 1 : 0) +
+      (field.swordOfRuin ? 1 : 0) +
+      (field.vesselOfRuin ? 1 : 0);
+    return fieldCount + countActiveSideModifiers(attackerSide.values) + countActiveSideModifiers(defenderSide.values);
+  }, [field, attackerSide.values, defenderSide.values]);
+
+  const isAtkAttacking = Boolean(selectedMove) && calcDirection === "atk";
+  const isDefAttacking = Boolean(selectedMove) && calcDirection === "def";
+  const canSwap = Boolean(attacker.pokemonId || defender.pokemonId);
 
   return (
-    <section className="view-grid">
+    <section className="dc-workbench">
       <div className="panel dc-page">
-        {/* ── 页面标题栏 ── */}
-        <div className="dc-header">
-          <div className="dc-header-left">
+        {/* ── 单行工作台顶栏（对齐队伍工作台 tw-topbar） ── */}
+        <header className="dc-topbar">
+          <div className="dc-topbar-left">
             <h2 className="dc-title">伤害计算器</h2>
-            <span className="dc-subtitle">{isChampions ? "Champions 模式 (SP)" : `第${generation}世代`}</span>
+            <span className="dc-mode-badge">
+              {isChampions ? "Champions · SP" : `第${generation}世代`}
+            </span>
           </div>
-          <div className="dc-header-right">
-            <select className="dc-gen-select" value={generation} onChange={(e) => { calcGuardRef.current.invalidate(); setCalculating(false); setGeneration(e.target.value); setResult(null); }}>
-              {GENERATION_OPTIONS.map((g) => <option key={g} value={g}>{g}世代</option>)}
-              <option value="0">Champions</option>
-            </select>
+
+          <div className="dc-topbar-right">
+            <CustomSelect
+              className="dc-gen-select-wrap"
+              value={generation}
+              options={GENERATION_SELECT_OPTIONS}
+              onChange={(val) => {
+                calcGuardRef.current.invalidate();
+                setCalculating(false);
+                setGeneration(val);
+                setResult(null);
+              }}
+            />
+
             {!isChampions && (
-              <div className="dc-level-inline">
+              <label className="dc-level-inline">
                 <span className="dc-level-inline-label">Lv.</span>
                 <input
                   className="dc-level-inline-input"
@@ -364,30 +443,105 @@ export default function DamagePage() {
                   value={level}
                   onChange={(e) => setLevel(Math.max(1, Math.min(100, Number(e.target.value) || 50)))}
                 />
-              </div>
+              </label>
             )}
-            <div className="dc-battle-mode-toggle">
-              <button className={"dc-mode-btn" + (battleMode === "singles" ? " dc-mode-btn-active" : "")} onClick={() => setBattleMode("singles")}>单打</button>
-              <button className={"dc-mode-btn" + (battleMode === "doubles" ? " dc-mode-btn-active" : "")} onClick={() => setBattleMode("doubles")}>双打</button>
+
+            <div className="dc-format-seg" role="group" aria-label="对战格式">
+              <button
+                type="button"
+                className={`dc-mode-btn${battleMode === "singles" ? " is-active" : ""}`}
+                aria-pressed={battleMode === "singles"}
+                onClick={() => setBattleMode("singles")}
+              >
+                单打
+              </button>
+              <button
+                type="button"
+                className={`dc-mode-btn${battleMode === "doubles" ? " is-active" : ""}`}
+                aria-pressed={battleMode === "doubles"}
+                onClick={() => setBattleMode("doubles")}
+              >
+                双打
+              </button>
             </div>
-            <button className="dc-btn-reset" onClick={handleReset}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+
+            <button
+              type="button"
+              className="dc-topbar-btn"
+              disabled={!canSwap}
+              onClick={handleSwapSides}
+              title="互换攻击方与防守方配置"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M7 16V4m0 0L3 8m4-4l4 4" />
+                <path d="M17 8v12m0 0l4-4m-4 4l-4-4" />
+              </svg>
+              <span>互换</span>
+            </button>
+
+            <button type="button" className="dc-topbar-btn dc-btn-reset" onClick={handleReset}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M3 12a9 9 0 1 1 3 6.36" /><path d="M3 21v-6h6" />
               </svg>
-              重置
+              <span>重置</span>
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* ── 三栏主体：攻击方 | 中栏(场地+结果) | 防守方 ── */}
+        {/* ── 窄屏结果置顶 + 分区切换栏（≤900px） ── */}
+        {isNarrow && (
+          <div className="dc-mobile-stage">
+            <DamageResultPanel result={result} calculating={calculating} />
+            <div className="dc-mobile-tabs" role="tablist" aria-label="伤害计算分区">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === "atk"}
+                className={`dc-mobile-tab${mobileTab === "atk" ? " is-active" : ""}`}
+                onClick={() => setMobileTab("atk")}
+              >
+                <span className="dc-side-dot dc-side-dot-atk" />
+                <span className="dc-mobile-tab-text">{attacker.nameZh || "攻击方"}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === "def"}
+                className={`dc-mobile-tab${mobileTab === "def" ? " is-active" : ""}`}
+                onClick={() => setMobileTab("def")}
+              >
+                <span className="dc-side-dot dc-side-dot-def" />
+                <span className="dc-mobile-tab-text">{defender.nameZh || "防守方"}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === "field"}
+                className={`dc-mobile-tab${mobileTab === "field" ? " is-active" : ""}`}
+                onClick={() => setMobileTab("field")}
+              >
+                <span className="dc-mobile-tab-text">战场与状态</span>
+                {activeFieldAndStatusCount > 0 && (
+                  <span className="dc-count-pill">{activeFieldAndStatusCount}</span>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── 三栏 Bento 主体：攻击方 | 中栏(结果+场地+状态) | 防守方 ── */}
         <div className="dc-main-layout">
-
           {/* ═══ 左栏：攻击方招式 + 宝可梦 ═══ */}
-          <div className="dc-side-col">
-            {/* 攻击方招式槽位 */}
+          <div className={`dc-side-col${isNarrow && mobileTab !== "atk" ? " is-mobile-hidden" : ""}`}>
             {attacker.pokemonId && (
-              <div className="dc-move-section dc-move-section-side">
-                <span className="dc-section-title">攻击方招式</span>
+              <div className={`dc-card dc-move-section${isAtkAttacking ? " is-active-side" : ""}`}>
+                <div className="dc-card-head">
+                  <div className="dc-card-title-group">
+                    <span className="dc-side-dot dc-side-dot-atk" />
+                    <span className="dc-section-title">攻击方招式</span>
+                  </div>
+                  <span className="dc-card-hint">点选招式即时计算</span>
+                </div>
                 <MoveSlotPanel
                   moves={atkMoves}
                   movesInfo={atkMovesInfo}
@@ -409,11 +563,19 @@ export default function DamagePage() {
             )}
             <PokemonConfigPanel
               title="攻击方"
+              side="atk"
+              isActiveAttacker={isAtkAttacking}
               member={attacker}
               detail={attackerDetail}
               isChampions={isChampions}
               onChange={setAttacker}
-              onClear={() => { calcGuardRef.current.invalidate(); setCalculating(false); setAttacker({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" }); clearAttackerMoves(); setResult(null); }}
+              onClear={() => {
+                calcGuardRef.current.invalidate();
+                setCalculating(false);
+                setAttacker({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" });
+                clearAttackerMoves();
+                setResult(null);
+              }}
               boosts={attackerSide.values.boost}
               onBoostChange={attackerSide.onBoostChange}
               level={level}
@@ -425,45 +587,50 @@ export default function DamagePage() {
               generation={generation}
               battleMode={battleMode}
               championsSeasons={championsSeasons}
+              seasonsLoading={seasonsLoading}
             />
           </div>
 
-          {/* ═══ 中栏：结果 + 等级 + 场地 + 状态 ═══ */}
-          <div className="dc-center-col">
-            {/* 计算结果（顶部） */}
-            <DamageResultPanel result={result} calculating={calculating} />
+          {/* ═══ 中栏：结果主角（桌面端）+ 战场环境 + 双方状态 ═══ */}
+          <div className={`dc-center-col${isNarrow && mobileTab !== "field" ? " is-mobile-hidden" : ""}`}>
+            {!isNarrow && (
+              <DamageResultPanel result={result} calculating={calculating} />
+            )}
 
-            {/* 场地环境 */}
             <FieldControlPanel
               field={field}
               setField={setField}
               toggleField={toggleField}
+              onResetField={resetField}
             />
 
-            {/* 攻守双方状态 */}
             <div className="dc-status-row">
               <StatusPanel
-                label="攻击方"
+                label="攻击方状态"
                 side="atk"
                 {...attackerSide.panelProps}
                 generation={generation}
               />
               <StatusPanel
-                label="防守方"
+                label="防守方状态"
                 side="def"
                 {...defenderSide.panelProps}
                 generation={generation}
               />
             </div>
-
           </div>
 
           {/* ═══ 右栏：防守方招式 + 宝可梦 ═══ */}
-          <div className="dc-side-col">
-            {/* 防守方招式槽位 */}
+          <div className={`dc-side-col${isNarrow && mobileTab !== "def" ? " is-mobile-hidden" : ""}`}>
             {defender.pokemonId && (
-              <div className="dc-move-section dc-move-section-side">
-                <span className="dc-section-title">防守方招式</span>
+              <div className={`dc-card dc-move-section${isDefAttacking ? " is-active-side" : ""}`}>
+                <div className="dc-card-head">
+                  <div className="dc-card-title-group">
+                    <span className="dc-side-dot dc-side-dot-def" />
+                    <span className="dc-section-title">防守方招式</span>
+                  </div>
+                  <span className="dc-card-hint">点选可反向算伤</span>
+                </div>
                 <MoveSlotPanel
                   moves={defMoves}
                   movesInfo={defMovesInfo}
@@ -485,11 +652,19 @@ export default function DamagePage() {
             )}
             <PokemonConfigPanel
               title="防守方"
+              side="def"
+              isActiveAttacker={isDefAttacking}
               member={defender}
               detail={defenderDetail}
               isChampions={isChampions}
               onChange={setDefender}
-              onClear={() => { calcGuardRef.current.invalidate(); setCalculating(false); setDefender({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" }); clearDefenderMoves(); setResult(null); }}
+              onClear={() => {
+                calcGuardRef.current.invalidate();
+                setCalculating(false);
+                setDefender({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" });
+                clearDefenderMoves();
+                setResult(null);
+              }}
               boosts={defenderSide.values.boost}
               onBoostChange={defenderSide.onBoostChange}
               level={level}
@@ -501,11 +676,10 @@ export default function DamagePage() {
               generation={generation}
               battleMode={battleMode}
               championsSeasons={championsSeasons}
+              seasonsLoading={seasonsLoading}
             />
           </div>
-
         </div>
-
       </div>
     </section>
   );

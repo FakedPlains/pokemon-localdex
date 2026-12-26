@@ -338,7 +338,7 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 | 模块 | 端点 | 说明 |
 | --- | --- | --- |
 | **系统** | `GET /api/health` | 服务状态与 PostgreSQL 连通性检查 |
-| **图鉴** | `GET /api/pokemon` · `/pokemon/cards` · `/pokemon/table` | 图鉴列表（支持属性/世代/赛季/速度排序/形态级使用率排行） |
+| **图鉴** | `GET /api/pokemon` · `/pokemon/cards` · `/pokemon/table` | 图鉴列表（支持搜索/属性/世代/赛季筛选，编号/使用率/速度正倒序） |
 | | `GET /api/pokemon/cards/:id/position` | 定位指定宝可梦/形态在当前列表中的索引 |
 | | `GET /api/pokemon/:id` · `/:id/summary` · `/:id/evolution` | 宝可梦完整详情、轻量摘要与进化链 |
 | | `GET /api/pokemon/:id/learnset/meta` · `/:id/learnset` | 招式学习表元信息与按 `formId`/世代/版本分页明细 |
@@ -347,9 +347,8 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 | **百科词条** | `GET /api/moves` · `/moves/:id` · `/moves/:id/pokemon` · `/:id/position` | 招式列表、详情、反查与列表定位 |
 | | `GET /api/abilities` · `/abilities/:id` · `/abilities/:id/pokemon` · `/:id/position` | 特性列表、详情、反查与列表定位 |
 | | `GET /api/items` · `/items/:id` · `/items/:id/position` | 道具列表、详情与列表定位 |
-| | `GET /api/field-effects` · `/field-effects/:id` | 天气/场地/空间/障碍/壁障/阵营状态列表与详情 |
+| | `GET /api/field-effects` · `/field-effects/:id` | 天气/场地/空间/障碍/壁障/阵营状态列表（支持 `q` 搜索）与详情 |
 | **对战与工具** | `POST /api/battle/damage` · `/battle/damage/batch` | Gen 0–9 单条与批量（≤64 条）伤害计算（含 16 乱数与修正拆解） |
-| | `GET /api/search?q=...` | 全局跨表搜索 |
 | | `POST /api/resolve-names` | 批量中英文名称 / ID 解析（Showdown 导入导出） |
 | | `GET /api/image-proxy?url=...` | 52Poké 图片防盗链代理与磁盘缓存 |
 

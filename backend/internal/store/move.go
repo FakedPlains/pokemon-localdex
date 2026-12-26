@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"gorm.io/gorm"
 )
@@ -122,14 +123,22 @@ func (s *Store) FindMoveNameEn(ctx context.Context, id int, nameZh string) (stri
 	db := s.gdb.WithContext(ctx)
 	if id > 0 {
 		var row MoveModel
-		if err := db.Select("name_en").Where("id = ?", id).Take(&row).Error; err == nil && row.NameEn != nil && *row.NameEn != "" {
+		err := db.Select("name_en").Where("id = ?", id).Take(&row).Error
+		if err == nil && row.NameEn != nil && *row.NameEn != "" {
 			return *row.NameEn, nil
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", err
 		}
 	}
 	if nameZh != "" {
 		var row MoveModel
-		if err := db.Select("name_en").Where("name_zh = ?", nameZh).Take(&row).Error; err == nil && row.NameEn != nil && *row.NameEn != "" {
+		err := db.Select("name_en").Where("name_zh = ?", nameZh).Take(&row).Error
+		if err == nil && row.NameEn != nil && *row.NameEn != "" {
 			return *row.NameEn, nil
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", err
 		}
 	}
 	return "", nil

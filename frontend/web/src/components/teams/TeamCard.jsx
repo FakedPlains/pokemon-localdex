@@ -35,7 +35,7 @@ export default function TeamCard({ team, onEdit, onDelete, onAnalyze, onExport }
         imageRequestsRef.current.delete(pokemonId);
       });
     });
-  }, [resolved]);
+  }, [resolved, fetchedImages]);
 
   useEffect(() => {
     if (!menuOpen) return;

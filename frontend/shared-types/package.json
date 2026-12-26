@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./battle": "./src/battle.ts",
     "./constants": "./src/constants.ts",
     "./battle-effects": "./src/battle-effects.ts"
   }

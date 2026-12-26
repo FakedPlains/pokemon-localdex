@@ -38,7 +38,7 @@ function BreakdownSection({ breakdown }) {
 
   return (
     <div className="dc-breakdown">
-      <div className="dc-breakdown-header">伤害因素</div>
+      <div className="dc-breakdown-header">伤害修正因素</div>
       <div className="dc-breakdown-factors">
         {breakdown.factors.map((factor, idx) => (
           <FactorChip key={`${factor.category}-${factor.name}-${idx}`} factor={factor} />
@@ -76,7 +76,7 @@ export default function DamageResultPanel({ result, calculating }) {
     const koText = effectiveHp > 0 ? describeKO(koResult) : "";
     const killRollCount = effectiveHp > 0 ? rolls.filter((r) => r >= effectiveHp).length : 0;
 
-    // 残血区间（占满血百分比）
+    // Remaining HP range as percentage of defender max HP.
     const startPct = maxHp > 0 ? Math.min(100, (effectiveHp / maxHp) * 100) : 100;
     const minRemainPct = maxHp > 0 ? Math.max(0, ((effectiveHp - result.max) / maxHp) * 100) : 0;
     const maxRemainPct = maxHp > 0 ? Math.max(0, ((effectiveHp - result.min) / maxHp) * 100) : 0;
@@ -105,16 +105,66 @@ export default function DamageResultPanel({ result, calculating }) {
   return (
     <div className="dc-result-section">
       {result ? (
-        <div className={`dc-result-card${calculating ? " dc-result-updating" : ""}`}>
+        <div className={`dc-card dc-result-card${calculating ? " dc-result-updating" : ""}`}>
           <div className="dc-result-headline">
-            <strong>{result.attackerName}</strong>
-            <span> 的 {result.moveName}</span>
-            {result.moveType && <TypeChip type={result.moveType} size="sm" />}
-            <span className="dc-result-category">{result.category === "physical" ? "物理" : "特殊"}</span>
-            <span> → </span>
-            <strong>{result.defenderName}</strong>
+            <strong className="dc-result-actor">{result.attackerName}</strong>
+            <span className="dc-result-move-tag">
+              <span>{result.moveName}</span>
+              {result.moveType && <TypeChip type={result.moveType} size="xs" />}
+              <span className="dc-result-category">{result.category === "physical" ? "物理" : "特殊"}</span>
+            </span>
+            <svg className="dc-result-arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 8h10M9 4l4 4-4 4" />
+            </svg>
+            <strong className="dc-result-actor">{result.defenderName}</strong>
           </div>
 
+          {/* 视觉主角：百分比区间 + KO 判定 + 残血进度条 */}
+          {result.defHp > 0 && rollAnalysis && (
+            <div className="dc-result-hero">
+              <div className="dc-result-percent-row">
+                <span className="dc-result-percent">
+                  {result.minPercent}% – {result.maxPercent}%
+                </span>
+                {rollAnalysis.koText && (
+                  <span className={`dc-ko-badge ${getKoToneClass(rollAnalysis.koResult)}`}>
+                    {rollAnalysis.koText}
+                  </span>
+                )}
+              </div>
+
+              <div className="dc-hp-bar-wrap" title={`防守方 HP: ${rollAnalysis.effectiveHp}/${rollAnalysis.maxHp}`}>
+                <div className="dc-hp-bar-track">
+                  <div
+                    className="dc-hp-bar-safe"
+                    style={{
+                      width: `${rollAnalysis.minRemainPct}%`,
+                      background: getHpColor(rollAnalysis.minRemainPct),
+                    }}
+                  />
+                  <div
+                    className="dc-hp-bar-range"
+                    style={{
+                      left: `${rollAnalysis.minRemainPct}%`,
+                      width: `${Math.max(0, rollAnalysis.maxRemainPct - rollAnalysis.minRemainPct)}%`,
+                    }}
+                  />
+                </div>
+                <div className="dc-hp-bar-meta">
+                  <span>
+                    残余 HP：{Math.max(0, rollAnalysis.effectiveHp - result.max)}–{Math.max(0, rollAnalysis.effectiveHp - result.min)} / {rollAnalysis.maxHp}
+                  </span>
+                  {rollAnalysis.killRollCount > 0 && rollAnalysis.rolls.length > 0 && (
+                    <span className="dc-hp-kill-count">
+                      {rollAnalysis.killRollCount}/{rollAnalysis.rolls.length} 乱数击杀
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 伤害三列 KPI */}
           <div className="dc-result-numbers">
             <div className="dc-result-num">
               <span className="dc-result-label">最小</span>
@@ -130,63 +180,21 @@ export default function DamageResultPanel({ result, calculating }) {
             </div>
           </div>
 
-          {result.defHp > 0 && rollAnalysis && (
-            <div className="dc-result-hp-block">
-              <div className="dc-result-percent-row">
-                <span className="dc-result-percent">
-                  {result.minPercent}% - {result.maxPercent}% HP
-                </span>
-                {rollAnalysis.koText && (
-                  <span className={`dc-ko-badge ${getKoToneClass(rollAnalysis.koResult)}`}>
-                    {rollAnalysis.koText}
-                  </span>
-                )}
-              </div>
-
-              {/* 残余 HP 可视化条 */}
-              <div className="dc-hp-bar-wrap" title={`防守方 HP: ${rollAnalysis.effectiveHp}/${rollAnalysis.maxHp}`}>
-                <div className="dc-hp-bar-track">
-                  {/* 最大伤害后的残血（确定保留部分） */}
-                  <div
-                    className="dc-hp-bar-safe"
-                    style={{
-                      width: `${rollAnalysis.minRemainPct}%`,
-                      background: getHpColor(rollAnalysis.minRemainPct),
-                    }}
-                  />
-                  {/* 乱数波动区间 */}
-                  <div
-                    className="dc-hp-bar-range"
-                    style={{
-                      left: `${rollAnalysis.minRemainPct}%`,
-                      width: `${Math.max(0, rollAnalysis.maxRemainPct - rollAnalysis.minRemainPct)}%`,
-                    }}
-                  />
-                </div>
-                <div className="dc-hp-bar-meta">
-                  <span>
-                    剩余 HP：{Math.max(0, rollAnalysis.effectiveHp - result.max)}–{Math.max(0, rollAnalysis.effectiveHp - result.min)} / {rollAnalysis.maxHp}
-                  </span>
-                  {rollAnalysis.killRollCount > 0 && rollAnalysis.rolls.length > 0 && (
-                    <span className="dc-hp-kill-count">
-                      {rollAnalysis.killRollCount}/{rollAnalysis.rolls.length} 乱数击杀
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
+          <BreakdownSection breakdown={result.breakdown} />
 
           {/* 16 乱数明细 */}
           {rollAnalysis && rollAnalysis.rolls.length > 0 && (
             <div className="dc-rolls-section">
               <button
                 type="button"
-                className="dc-rolls-toggle"
+                className={`dc-rolls-toggle${rollsExpanded ? " is-open" : ""}`}
+                aria-expanded={rollsExpanded}
                 onClick={() => setRollsExpanded((v) => !v)}
               >
                 <span>{rollAnalysis.rolls.length} 乱数明细</span>
-                <span className="dc-rolls-toggle-arrow">{rollsExpanded ? "▴" : "▾"}</span>
+                <svg className="dc-chevron-svg" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 4.5L6 7.5L9 4.5" />
+                </svg>
               </button>
               {rollsExpanded && (
                 <div className="dc-rolls-grid">
@@ -211,13 +219,12 @@ export default function DamageResultPanel({ result, calculating }) {
             </div>
           )}
 
-          <BreakdownSection breakdown={result.breakdown} />
           {result.description && (
             <div className="dc-result-desc">
               <code>{result.description}</code>
               <button
                 type="button"
-                className="dc-result-copy-btn"
+                className={`dc-result-copy-btn${copied ? " is-copied" : ""}`}
                 onClick={handleCopyDesc}
                 title="复制计算描述"
               >
@@ -227,12 +234,31 @@ export default function DamageResultPanel({ result, calculating }) {
           )}
         </div>
       ) : calculating ? (
-        <div className="dc-result-card dc-result-loading">
-          <span>计算中...</span>
+        <div className="dc-card dc-result-card dc-result-loading">
+          <span className="pulse-dot" aria-hidden="true" />
+          <span>正在计算伤害…</span>
         </div>
       ) : (
-        <div className="dc-result-empty">
-          <p>选择攻守双方宝可梦并点击招式开始计算</p>
+        <div className="dc-card dc-result-empty">
+          <div className="dc-result-empty-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5" />
+              <line x1="13" y1="19" x2="19" y2="13" />
+              <line x1="16" y1="16" x2="20" y2="20" />
+              <line x1="19" y1="21" x2="21" y2="19" />
+              <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5" />
+              <line x1="5" y1="14" x2="9" y2="18" />
+              <line x1="7" y1="17" x2="4" y2="20" />
+              <line x1="3" y1="19" x2="5" y2="21" />
+            </svg>
+          </div>
+          <p className="dc-result-empty-title">准备开始算伤</p>
+          <p className="dc-result-empty-hint">选择攻守双方宝可梦，点选任一招式即可计算伤害</p>
+          <div className="dc-result-empty-steps">
+            <span>1. 选双方宝可梦</span>
+            <span>2. 点招式即时计算</span>
+            <span>3. 调场地与状态</span>
+          </div>
         </div>
       )}
     </div>

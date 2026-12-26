@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -194,5 +195,74 @@ func TestLogicalForeignKeyIntegrity(t *testing.T) {
 		if orphans > 0 {
 			t.Errorf("logical FK violation: %s.%s -> %s.id has %d orphan rows", c.childTable, c.childCol, c.parentTable, orphans)
 		}
+	}
+}
+
+func TestStoreUpsertAndPruneNonEmptyGuardInRollbackTx(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	var usageRow ChampionsUsagePokemonModel
+	if err := s.gdb.WithContext(ctx).First(&usageRow).Error; err != nil {
+		t.Skipf("no champions_usage_pokemon fixture row in database: %v", err)
+	}
+	var moveRows []MoveModel
+	if err := s.gdb.WithContext(ctx).Order("id ASC").Limit(2).Find(&moveRows).Error; err != nil || len(moveRows) < 2 {
+		t.Skipf("need at least 2 moves in database: err=%v len=%d", err, len(moveRows))
+	}
+
+	errRollback := errors.New("intentional test rollback")
+	err := s.WithTx(ctx, func(tx *Store) error {
+		// 1. Non-empty input upserts and prunes stale moves to exactly [moveRows[0], moveRows[1]].
+		n, err := tx.UpsertAndPruneUsageMoves(ctx, usageRow.ID, []ChampionsUsageMoveModel{
+			{MoveID: moveRows[0].ID, Rank: 1, Percentage: 55.5},
+			{MoveID: moveRows[1].ID, Rank: 2, Percentage: 44.5},
+		})
+		if err != nil || n != 2 {
+			t.Fatalf("initial UpsertAndPruneUsageMoves: n=%d err=%v", n, err)
+		}
+
+		// 2. Shrinking to 1 non-empty move prunes moveRows[1].
+		n, err = tx.UpsertAndPruneUsageMoves(ctx, usageRow.ID, []ChampionsUsageMoveModel{
+			{MoveID: moveRows[0].ID, Rank: 1, Percentage: 99.0},
+		})
+		if err != nil || n != 1 {
+			t.Fatalf("shrink UpsertAndPruneUsageMoves: n=%d err=%v", n, err)
+		}
+		afterShrink, err := tx.ListChampionsUsageMoves(ctx, usageRow.ID)
+		if err != nil || len(afterShrink) != 1 || afterShrink[0].MoveID != moveRows[0].ID {
+			t.Fatalf("expected 1 remaining move %d, got err=%v rows=%+v", moveRows[0].ID, err, afterShrink)
+		}
+
+		// 3. Empty input is intentionally a no-op so existing rows are preserved.
+		n, err = tx.UpsertAndPruneUsageMoves(ctx, usageRow.ID, nil)
+		if err != nil || n != 0 {
+			t.Fatalf("empty UpsertAndPruneUsageMoves: n=%d err=%v", n, err)
+		}
+		afterEmpty, err := tx.ListChampionsUsageMoves(ctx, usageRow.ID)
+		if err != nil || len(afterEmpty) != 1 || afterEmpty[0].MoveID != moveRows[0].ID {
+			t.Fatalf("expected empty input to preserve existing move, got err=%v rows=%+v", err, afterEmpty)
+		}
+
+		return errRollback
+	})
+	if !errors.Is(err, errRollback) {
+		t.Fatalf("expected intentional rollback sentinel, got %v", err)
+	}
+}
+
+func TestStoreFindNameEnPropagatesContextError(t *testing.T) {
+	s := openTestStore(t)
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := s.FindAbilityNameEn(canceledCtx, 1, ""); err == nil {
+		t.Fatal("expected FindAbilityNameEn to propagate canceled context error")
+	}
+	if _, err := s.FindMoveNameEn(canceledCtx, 1, ""); err == nil {
+		t.Fatal("expected FindMoveNameEn to propagate canceled context error")
+	}
+	if _, err := s.FindItemNameEn(canceledCtx, 1, ""); err == nil {
+		t.Fatal("expected FindItemNameEn to propagate canceled context error")
 	}
 }

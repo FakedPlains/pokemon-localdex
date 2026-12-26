@@ -2,6 +2,7 @@ package battle
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 )
@@ -709,5 +710,33 @@ func TestCalculateDamageBatchAndDoublesCaseInsensitive(t *testing.T) {
 	tooMany := make([]DamageCalcInput, MaxBatchSize+1)
 	if _, err := CalculateDamageBatch(ctx, tooMany, mockLookup{}); err == nil {
 		t.Fatalf("expected error when batch exceeds MaxBatchSize")
+	}
+}
+
+type failingLookup struct {
+	mockLookup
+	failKind string
+}
+
+func (f failingLookup) EntityNameEn(ctx context.Context, kind, id, nameZh string) (string, error) {
+	if kind == f.failKind {
+		return "", errors.New("simulated db timeout")
+	}
+	return f.mockLookup.EntityNameEn(ctx, kind, id, nameZh)
+}
+
+func TestBattlePropagatesLookupErrorsAsInternal(t *testing.T) {
+	ctx := context.Background()
+	gen9 := 9
+	for _, kind := range []string{"ability", "item", "move"} {
+		_, err := CalculateDamage(ctx, DamageCalcInput{
+			Generation: &gen9,
+			Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50, Ability: "硬爪", Item: "命玉"},
+			Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50, Ability: "厚脂肪", Item: "突击背心"},
+			Move:       &MoveCalcInput{Name: "火焰放射"},
+		}, failingLookup{failKind: kind})
+		if err == nil || !errors.Is(err, ErrInternal) {
+			t.Fatalf("expected ErrInternal when %s lookup fails, got: %v", kind, err)
+		}
 	}
 }

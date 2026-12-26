@@ -606,3 +606,319 @@
   border-radius: 0 0 10px 10px;
   background: var(--glass-l3);
 }
+
+/* ══════════════════════════════════════════════════════════════
+   Page Search & Catalog Header Bar (PageSearchInput)
+   ══════════════════════════════════════════════════════════════ */
+
+.shared-page-search-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.shared-page-search-box {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: rgba(255, 255, 255, 0.8);
+  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+.shared-page-search-box:focus-within {
+  border-color: rgba(232, 69, 60, 0.42);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(232, 69, 60, 0.08);
+}
+
+.shared-page-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+/* Reset global nav.css input defaults inside the capsule search box. */
+.shared-page-search-input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+  line-height: 1.4;
+}
+
+.shared-page-search-input::placeholder {
+  color: var(--muted);
+  opacity: 0.78;
+}
+
+.shared-page-search-clear {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  line-height: 1;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.shared-page-search-clear svg {
+  display: block;
+}
+
+.shared-page-search-clear:hover {
+  background: rgba(232, 69, 60, 0.14);
+  color: var(--accent-strong);
+}
+
+.shared-page-filter-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+
+.shared-page-filter-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.shared-page-filter-btn:hover {
+  background: #fff;
+  border-color: rgba(232, 69, 60, 0.35);
+  color: var(--accent-strong);
+}
+
+.shared-page-filter-btn.is-open,
+.shared-page-filter-btn.has-active {
+  background: rgba(232, 69, 60, 0.1);
+  border-color: rgba(232, 69, 60, 0.32);
+  color: #B91C1C;
+}
+
+.shared-page-filter-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   Unified Catalog Bento Layout (Moves / Abilities / Items / FieldEffects)
+   ══════════════════════════════════════════════════════════════ */
+
+.catalog-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.catalog-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--glass-l2);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  backdrop-filter: var(--blur-sm);
+  -webkit-backdrop-filter: var(--blur-sm);
+}
+
+.catalog-hero-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.catalog-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.catalog-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.catalog-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(232, 69, 60, 0.09);
+  color: #B91C1C;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.catalog-subtitle {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.catalog-control-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.catalog-search-input {
+  flex: 1 1 240px;
+  min-width: 190px;
+  max-width: 340px;
+}
+
+.catalog-inline-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.catalog-filter-select {
+  min-width: 112px;
+  flex-shrink: 0;
+}
+
+.catalog-filter-select .cs-trigger {
+  width: 100%;
+  height: 36px;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: rgba(255, 255, 255, 0.82);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease, color 160ms ease;
+}
+
+.catalog-filter-select .cs-trigger:hover,
+.catalog-filter-select .cs-trigger:focus {
+  border-color: rgba(232, 69, 60, 0.38);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(232, 69, 60, 0.08);
+}
+
+.catalog-filter-select.is-active .cs-trigger {
+  background: rgba(232, 69, 60, 0.09);
+  border-color: rgba(232, 69, 60, 0.28);
+  color: #B91C1C;
+  font-weight: 600;
+}
+
+.catalog-reset-btn {
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.catalog-reset-btn:hover {
+  color: var(--accent-strong);
+  background: rgba(232, 69, 60, 0.08);
+  transform: none;
+  box-shadow: none;
+}
+
+/* Tonal borderless container so rows float cleanly without box-in-box nesting */
+.panel.catalog-list-surface {
+  padding: 4px 0 12px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-radius: 0;
+}
+
+@media (max-width: 900px) {
+  .shared-page-search-input {
+    font-size: 16px;
+  }
+
+  .catalog-hero {
+    padding: 12px 14px;
+    border-radius: 14px;
+    gap: 10px;
+  }
+
+  .catalog-title {
+    font-size: 18px;
+  }
+
+  .catalog-search-input {
+    flex: 1 1 100%;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .catalog-inline-filters {
+    width: 100%;
+  }
+
+  .catalog-filter-select {
+    flex: 1 1 100px;
+    min-width: 0;
+  }
+
+  .panel.catalog-list-surface {
+    padding: 0 0 10px;
+  }
+}

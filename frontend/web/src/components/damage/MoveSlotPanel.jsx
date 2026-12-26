@@ -3,7 +3,7 @@ import { unifiedApi } from "../../utils/api.js";
 import { isAbortError } from "../../utils/latestRequest.ts";
 import Loading from "../Loading.tsx";
 
-//  子组件：招式槽位面板（4个招式，样式与盒子一致）
+//  子组件：2×2 招式槽位面板（对齐队伍/编辑器风格）
 // ══════════════════════════════════════════════════════════════
 
 export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelectSlot, onSetMove, pokemonId, generation, formId }) {
@@ -18,7 +18,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
   const learnsetPokemonRef = useRef(null);
   const learnsetFormRef = useRef(null);
 
-  // pokemonId 或 formId 变化时重置 learnset 缓存标记
+  // Reset learnset cache when pokemonId or formId changes.
   useEffect(() => {
     if (pokemonId !== learnsetPokemonRef.current || formId !== learnsetFormRef.current) {
       setLearnset([]);
@@ -28,7 +28,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
     }
   }, [pokemonId, formId]);
 
-  // 懒加载：仅在打开编辑面板且尚未加载时请求 learnset
+  // Lazy-load learnset only when the move picker overlay is opened.
   useEffect(() => {
     if (editingSlot === null || !pokemonId || learnsetLoaded) return;
     let cancelled = false;
@@ -38,8 +38,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
       const gens = meta.data?.generations || [];
       const latestGen = gens.length > 0 ? gens[gens.length - 1] : 9;
       const metaForms = meta.data?.forms || [];
-      // 优先使用传入的 formId 精确匹配，否则选择默认形态
-      const matchedForm = (formId && metaForms.find(f => f.formId === Number(formId))) || metaForms.find(f => f.isDefault) || metaForms[0];
+      const matchedForm = (formId && metaForms.find((f) => f.formId === Number(formId))) || metaForms.find((f) => f.isDefault) || metaForms[0];
       const resolvedFormId = matchedForm?.formId;
       const formIdParam = resolvedFormId ? `&formId=${resolvedFormId}` : "";
       return unifiedApi(`/pokemon/${pokemonId}/learnset?generation=${latestGen}${formIdParam}`);
@@ -72,7 +71,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
     return () => { cancelled = true; };
   }, [editingSlot, pokemonId, formId, learnsetLoaded]);
 
-  // 搜索招式（防抖，走 /moves API）
+  // Debounced on-demand move search via /moves API.
   useEffect(() => {
     if (editingSlot === null) return;
     if (!query.trim()) {
@@ -114,18 +113,30 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
     };
   }, [query, editingSlot]);
 
-  // 点击外部关闭编辑
+  // Close picker on outside click or Escape.
   useEffect(() => {
-    const handler = (e) => {
+    if (editingSlot === null) return;
+    const handlePointer = (e) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target)) {
         setEditingSlot(null);
         setQuery("");
         setSearchResults(null);
       }
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
+    const handleKey = (e) => {
+      if (e.key === "Escape") {
+        setEditingSlot(null);
+        setQuery("");
+        setSearchResults(null);
+      }
+    };
+    document.addEventListener("mousedown", handlePointer);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handlePointer);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [editingSlot]);
 
   const displayedMoves = searchResults !== null ? searchResults : learnset;
 
@@ -137,13 +148,6 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
       setQuery("");
       setSearchResults(null);
     }
-  };
-
-  const handleEditSlot = (index, e) => {
-    e.stopPropagation();
-    setEditingSlot(index);
-    setQuery("");
-    setSearchResults(null);
   };
 
   const handlePickMove = (opt) => {
@@ -163,7 +167,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
 
   return (
     <div className="dc-move-slots" ref={wrapRef}>
-      {/* 4个招式槽位（盒子样式） */}
+      {/* 2×2 招式槽位网格 */}
       <div className="dc-move-slots-grid">
         {[0, 1, 2, 3].map((i) => {
           const moveName = moves[i];
@@ -174,25 +178,48 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
             return (
               <div
                 key={i}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
                 className={`box-card-move type-bg-${moveType || "unknown"} dc-move-slot-card${isSelected ? " dc-move-slot-card-active" : ""}`}
                 onClick={() => handleSlotClick(i)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleSlotClick(i);
+                  }
+                }}
               >
                 {moveType && (
                   <img className="box-card-move-icon" src={`${import.meta.env.BASE_URL}assets/type-icons/type-${moveType}@sm.png`} alt={moveType} />
                 )}
                 <span className="box-card-move-name">{moveName}</span>
                 {info.power > 0 && <span className="box-card-move-power">{info.power}</span>}
-                <button className="dc-move-slot-clear-btn" onClick={(e) => handleClearSlot(i, e)} title="清除">×</button>
+                <button
+                  type="button"
+                  className="dc-move-slot-clear-btn"
+                  onClick={(e) => handleClearSlot(i, e)}
+                  title="清除招式"
+                  aria-label={`清除招式 ${moveName}`}
+                >
+                  <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M2 2l6 6M8 2L2 8" />
+                  </svg>
+                </button>
               </div>
             );
           }
           return (
             <button
               key={i}
+              type="button"
               className="dc-move-slot-empty-btn"
               onClick={() => handleSlotClick(i)}
             >
-              招式 {i + 1}
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                <path d="M6 2.5v7M2.5 6h7" />
+              </svg>
+              <span>招式 {i + 1}</span>
             </button>
           );
         })}
@@ -202,22 +229,45 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
       {editingSlot !== null && (
         <div className="dc-move-panel-overlay">
           <div className="dc-move-panel-header">
-            <input
-              className="dc-move-panel-search-input"
-              placeholder="搜索招式…"
-              value={query}
-              autoFocus
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {query && <button className="dc-move-panel-search-clear" onClick={() => { setQuery(""); setSearchResults(null); }}>✕</button>}
-            <button className="dc-move-panel-close" onClick={() => { setEditingSlot(null); setQuery(""); setSearchResults(null); }}>取消</button>
+            <div className="dc-search-box dc-move-panel-search-box">
+              <svg className="dc-search-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" />
+              </svg>
+              <input
+                className="dc-search-field"
+                placeholder="搜索招式名称…"
+                value={query}
+                autoFocus
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="dc-search-clear"
+                  aria-label="清空搜索"
+                  onClick={() => { setQuery(""); setSearchResults(null); }}
+                >
+                  <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M2 2l6 6M8 2L2 8" />
+                  </svg>
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="dc-move-panel-close"
+              onClick={() => { setEditingSlot(null); setQuery(""); setSearchResults(null); }}
+            >
+              取消
+            </button>
           </div>
           <div className="dc-move-panel-list">
             {loading && <Loading variant="text" text="加载中…" className="dc-move-panel-hint" />}
             {!loading && displayedMoves.length === 0 && <div className="dc-move-panel-hint">{query.trim() ? "无匹配结果" : "暂无招式数据"}</div>}
             {!loading && displayedMoves.map((opt) => (
-              <div
+              <button
                 key={opt.value}
+                type="button"
                 className={`dc-move-panel-item${moves.includes(opt.value) ? " dc-move-panel-item-selected" : ""}`}
                 onClick={() => handlePickMove(opt)}
               >
@@ -230,7 +280,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
                   {opt.moveCategory === "physical" ? "物理" : opt.moveCategory === "special" ? "特殊" : "变化"}
                 </span>
                 <span className="dc-move-panel-item-power">{opt.movePower ?? "—"}</span>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -238,5 +288,3 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
     </div>
   );
 }
-
-// ══════════════════════════════════════════════════════════════

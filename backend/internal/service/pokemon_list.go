@@ -33,6 +33,7 @@ func (s *Service) queryFilteredPokemon(ctx context.Context, filters PokemonListF
 	qFilter := store.PokemonQueryFilter{
 		Query:      filters.Query,
 		Generation: filters.Generation,
+		OrderDesc:  filters.Sort != "speed" && filters.Order == "desc",
 	}
 	if canDBPaginate {
 		qFilter.Limit = filters.Limit
@@ -259,8 +260,12 @@ func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters Pokemon
 		})
 	}
 
+	desc := filters.Order == "desc"
 	sort.Slice(matched, func(i, j int) bool {
 		if *matched[i].usageRank != *matched[j].usageRank {
+			if desc {
+				return *matched[i].usageRank > *matched[j].usageRank
+			}
 			return *matched[i].usageRank < *matched[j].usageRank
 		}
 		return matched[i].poke.DexNumber < matched[j].poke.DexNumber
@@ -452,7 +457,7 @@ func (s *Service) GetPokemonCardPosition(ctx context.Context, pokemonID int, fil
 		return s.getPokemonCardPositionByUsage(ctx, pokemonID, filters, formID)
 	}
 
-	if len(filters.Types) == 0 && filters.ChampionsSeasonID == nil && filters.Sort != "speed" {
+	if len(filters.Types) == 0 && filters.ChampionsSeasonID == nil && filters.Sort != "speed" && filters.Order != "desc" {
 		return s.store.PositionPokemonByID(ctx, pokemonID, store.PokemonQueryFilter{
 			Query:      filters.Query,
 			Generation: filters.Generation,

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PokemonCardSummary, PokemonUsageData } from "@pokemon-localdex/store-types";
+import {
+  buildDamagePokemonInput,
+  type DamageBatchItemResult,
+  type DamageCalcRequest,
+  type DamagePokemonInput,
+  type PokemonCardSummary,
+  type PokemonUsageData,
+} from "@pokemon-localdex/store-types";
 import { unifiedApi, type ListData, type PaginatedListData } from "../utils/api.js";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { batchExecute, determineKO, describeKO, type KOResult } from "../utils/koCalculation.ts";
@@ -68,16 +75,6 @@ interface CachedOpponentEntry {
   card: PokemonCardSummary;
   usage: PokemonUsageData | null;
   usageError?: string;
-}
-
-interface BatchDamageItemResponse {
-  data?: {
-    minPercent?: number;
-    maxPercent?: number;
-    damageRolls?: number[];
-    defenderHp?: number;
-  };
-  error?: string;
 }
 
 const IVS = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
@@ -162,20 +159,20 @@ function toCalcSide(member: {
   abilityName?: string;
   itemId?: string;
   itemName?: string;
-}) {
-  return {
-    pokemonId: String(member.pokemonId),
-    formId: member.formId ? String(member.formId) : "",
+}): DamagePokemonInput {
+  return buildDamagePokemonInput({
+    pokemonId: member.pokemonId,
+    formId: member.formId,
     name: member.nameZh,
     level: 50,
     nature: member.nature || "认真",
-    abilityId: member.abilityId || "",
-    ability: member.abilityName || "",
-    itemId: member.itemId || "",
-    item: member.itemName || "",
+    abilityId: member.abilityId,
+    ability: member.abilityName,
+    itemId: member.itemId,
+    item: member.itemName,
     evs: member.sps && Object.keys(member.sps).length > 0 ? member.sps : emptySps(),
     ivs: IVS,
-  };
+  });
 }
 
 function computeSummary(
@@ -344,7 +341,7 @@ export function useMetaDamagePreview() {
         rowIndex: number;
         moveName: string;
         moveType?: string;
-        payload: Record<string, unknown>;
+        payload: DamageCalcRequest;
       }
       const jobs: BatchJob[] = [];
 
@@ -422,7 +419,7 @@ export function useMetaDamagePreview() {
       for (let start = 0; start < jobs.length; start += DAMAGE_BATCH_CHUNK_SIZE) {
         if (!token.isCurrent()) return;
         const chunk = jobs.slice(start, start + DAMAGE_BATCH_CHUNK_SIZE);
-        const batchResp = await unifiedApi<ListData<BatchDamageItemResponse>>("/battle/damage/batch", {
+        const batchResp = await unifiedApi<ListData<DamageBatchItemResult>>("/battle/damage/batch", {
           method: "POST",
           body: JSON.stringify({ items: chunk.map((j) => j.payload) }),
           signal: token.signal,

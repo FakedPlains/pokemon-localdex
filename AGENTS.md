@@ -125,6 +125,9 @@
   - 严禁信任任何前端传参（path / query / JSON body / header），入参校验统一收口在 `backend/internal/api` 层，在进入 `service` 与数据库前拦住非法输入。
   - 必须覆盖：必填项非空、类型与合法区间（正整数 ID、世代范围、`limit`/`offset`、批量数组长度上限）、枚举值白名单（`sort`/`view`/`format` 等）以及字符串长度与格式校验；校验失败统一返回规范错误信封（非 `0` `code` + 可读中文 `msg`）。
 
+### 11. Git 分支管理红线
+- **新需求统一从 `main` 拉取**：开发新需求或新任务需要创建分支时，必须先确保基于最新 `main`（如 `git fetch origin main` 后从 `main` / `origin/main` 切出），严禁在未合并的其他 `feat/*`、`fix/*` 或 `dev` 分支上直接拉取新需求分支（除非用户明确指定基准分支）。
+
 ---
 
 ## 四、常用命令速查

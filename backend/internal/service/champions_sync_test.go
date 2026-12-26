@@ -701,3 +701,53 @@ func TestChampionsSyncScopedDBQueries(t *testing.T) {
 		t.Fatalf("expected archived reg 1 untouched (1 item) and active reg 2 updated (2 items), got reg1=%d reg2=%d", reg1Items, reg2Items)
 	}
 }
+
+func TestChampionsSyncEmptyResolvedPoolDoesNotReportChanged(t *testing.T) {
+	repo := newMockChampionsRepo()
+	regName := "赛制M-D"
+	repo.regs = []store.ChampionsRegulationModel{
+		{ID: 2, RegulationCode: "M-D", Name: &regName, StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 3, 3, 9, 59, 59)},
+	}
+	repo.regPokes = []store.ChampionsRegulationPokemonModel{
+		{ID: 1, RegulationID: 2, PokemonID: 6, FormID: 601, SortOrder: 1},
+	}
+	repo.regItems = []store.ChampionsRegulationItemModel{
+		{ID: 1, RegulationID: 2, ItemID: 501, SortOrder: 1},
+	}
+
+	// Upstream parses entries that do not resolve to any DB rows (0 linked pokemon, 0 linked battle items).
+	// Because UpsertAndPrune intentionally preserves existing pools on empty input, summary.Changed must stay false.
+	src := &mockChampionsSource{
+		regsSnap: &ChampionsRegulationsSnapshot{
+			Regulations: []ChampionsRegulationInput{
+				{
+					RegulationCode: "M-D",
+					Name:           "赛制M-D",
+					StartAt:        shanghaiTime(2026, 12, 2, 10, 0, 0),
+					EndAt:          shanghaiTime(2027, 3, 3, 9, 59, 59),
+					Pokemon:        []ChampionsPokemonInput{{NameZh: "未知宝可梦XYZ", SortOrder: 1}},
+				},
+			},
+		},
+		itemsSnap: &ChampionsItemsSnapshot{
+			Items: []ChampionsItemInput{
+				{NameZh: "非对战道具", IsBattleItem: false, SortOrder: 1},
+			},
+		},
+	}
+
+	svc := NewChampionsSyncWithRepo(repo, src)
+	summary, err := svc.Sync(context.Background(), ChampionsSyncRequest{
+		Scopes:       "regulations,items",
+		IgnoreWindow: true,
+	})
+	if err != nil {
+		t.Fatalf("Sync failed: %v", err)
+	}
+	if summary.Changed || !summary.SkippedUnchanged || repo.txCount != 0 {
+		t.Fatalf("expected Changed=false, SkippedUnchanged=true, txCount=0; got summary=%+v txCount=%d", summary, repo.txCount)
+	}
+	if len(repo.regPokes) != 1 || len(repo.regItems) != 1 {
+		t.Fatalf("expected existing pools untouched, got pokes=%d items=%d", len(repo.regPokes), len(repo.regItems))
+	}
+}

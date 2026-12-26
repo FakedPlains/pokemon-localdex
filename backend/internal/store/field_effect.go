@@ -68,10 +68,14 @@ func (FieldEffectSourceModel) TableName() string { return "field_effect_sources"
 
 // ── Single-Table Queries ──
 
-func (s *Store) ListFieldEffects(ctx context.Context, kind *int) ([]FieldEffectModel, error) {
+func (s *Store) ListFieldEffects(ctx context.Context, kind *int, query string) ([]FieldEffectModel, error) {
 	tx := s.gdb.WithContext(ctx).Model(&FieldEffectModel{})
 	if kind != nil {
 		tx = tx.Where("kind = ?", *kind)
+	}
+	if query != "" {
+		v := likeContains(query)
+		tx = tx.Where(`name_zh LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR name_ja LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\'`, v, v, v, v)
 	}
 	var rows []FieldEffectModel
 	err := tx.Order("kind ASC, id ASC").Find(&rows).Error

@@ -1,10 +1,17 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import { TYPE_BG_COLORS, CATEGORY_COLORS } from "@pokemon-localdex/store-types/constants";
+import {
+  CATEGORY_OPTIONS,
+  GENERATION_OPTIONS,
+  TYPE_COLORS,
+  TYPE_OPTIONS,
+} from "@pokemon-localdex/store-types/constants";
 import { typeIconSrc, categoryIconSrc } from "../utils/iconPaths.js";
-import { parseExpandParam } from "../utils/helpers.js";
+import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.js";
 import Loading from "../components/Loading.tsx";
+import CustomSelect from "../components/CustomSelect.jsx";
+import PageSearchInput from "../components/PageSearchInput.tsx";
 import MoveDetailContent from "../components/catalog/MoveDetailContent.jsx";
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
 import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
@@ -21,12 +28,18 @@ function TypeIconChip({ type }) {
   );
 }
 
-/* ── 分类 Chip（图标 + 文字合并） ── */
+/* ── 分类 Chip（图标 + 文字合并，兼顾语义色与 WCAG 对比度） ── */
+const MOVE_CATEGORY_CHIP_STYLES = {
+  物理: { bg: "#C83219", text: "#FFFFFF" },
+  特殊: { bg: "#1E5BB8", text: "#FFFFFF" },
+  变化: { bg: "#5B6472", text: "#FFFFFF" },
+};
+
 function CategoryChip({ category }) {
   if (!category) return <span>—</span>;
-  const colors = CATEGORY_COLORS[category] || { bg: "#999999", text: "#EEEEEE" };
+  const style = MOVE_CATEGORY_CHIP_STYLES[category] || { bg: "#5B6472", text: "#FFFFFF" };
   return (
-    <span className="mv-cat-chip" style={{ background: colors.bg, color: colors.text }}>
+    <span className="mv-cat-chip" style={{ background: style.bg, color: style.text }}>
       <img className="mv-chip-icon" src={categoryIconSrc(category)} alt="" />
       {category}
     </span>
@@ -35,13 +48,41 @@ function CategoryChip({ category }) {
 
 const PAGE_SIZE = 50;
 
-export default function MovesPage({ query = "", type = "", category = "", generation = "" }) {
+export default function MovesPage() {
+  const [query, setQuery] = useState("");
+  const [type, setType] = useState("");
+  const [category, setCategory] = useState("");
+  const [generation, setGeneration] = useState("");
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
   const [detailErrors, setDetailErrors] = useState({});
   const detailRequestsRef = useRef(new Set());
   const mountedRef = useRef(true);
   const isNarrow = useIsNarrow();
+
+  const typeSelectOptions = useMemo(() => ([
+    { value: "", label: "全部属性" },
+    ...TYPE_OPTIONS.map((t) => ({ value: t.nameZh, label: t.nameZh })),
+  ]), []);
+
+  const categorySelectOptions = useMemo(() => ([
+    { value: "", label: "全部分类" },
+    ...CATEGORY_OPTIONS.map((c) => ({ value: c.nameZh, label: c.nameZh })),
+  ]), []);
+
+  const generationSelectOptions = useMemo(() => ([
+    { value: "", label: "全部世代" },
+    ...GENERATION_OPTIONS.map((g) => ({ value: String(g), label: formatGenerationLabel(g) })),
+  ]), []);
+
+  const hasActiveFilters = Boolean(query || type || category || generation);
+
+  const handleResetFilters = useCallback(() => {
+    setQuery("");
+    setType("");
+    setCategory("");
+    setGeneration("");
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -174,8 +215,7 @@ export default function MovesPage({ query = "", type = "", category = "", genera
     setPokemonExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  if (initialOffset === null || (loading && moves.length === 0)) return <Loading />;
-
+  const isInitialLoading = initialOffset === null || (loading && moves.length === 0);
   const expandedMove = moves.find((m) => m.id === expanded) || null;
 
   if (isNarrow && expanded != null) {
@@ -214,20 +254,63 @@ export default function MovesPage({ query = "", type = "", category = "", genera
   }
 
   return (
-    <section className="mv-page">
-      <div className="panel mv-panel">
-        <div className="mv-header">
-          <h2 className="panel-title">招式资料</h2>
-          <span className="panel-subtitle">
-            已加载 {moves.length} 个招式，按编号排序。点击展开查看详细效果与世代变更。
+    <section className="mv-page catalog-page">
+      <div className="catalog-hero">
+        <div className="catalog-hero-top">
+          <div className="catalog-title-group">
+            <h2 className="catalog-title">招式资料</h2>
+            <span className="catalog-count-pill">已加载 {moves.length}</span>
+          </div>
+          <span className="catalog-subtitle">
+            按编号排序 · 点击条目展开查看效果、世代变更与可习得宝可梦
           </span>
         </div>
 
+        <div className="catalog-control-bar">
+          <PageSearchInput
+            className="catalog-search-input"
+            value={query}
+            onChange={setQuery}
+            placeholder="搜索招式名（中 / 英 / 日）…"
+          />
 
+          <div className="catalog-inline-filters">
+            <CustomSelect
+              className={`catalog-filter-select${type ? " is-active" : ""}`}
+              value={type}
+              options={typeSelectOptions}
+              onChange={setType}
+            />
+            <CustomSelect
+              className={`catalog-filter-select${category ? " is-active" : ""}`}
+              value={category}
+              options={categorySelectOptions}
+              onChange={setCategory}
+            />
+            <CustomSelect
+              className={`catalog-filter-select${generation ? " is-active" : ""}`}
+              value={generation}
+              options={generationSelectOptions}
+              onChange={setGeneration}
+            />
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="catalog-reset-btn"
+                onClick={handleResetFilters}
+              >
+                清空
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="panel mv-panel catalog-list-surface">
         {/* ── 表头 ── */}
         <div className="mv-list-head">
           <span className="mv-col-no">#</span>
-          <span className="mv-col-name">招式名</span>
+          <span className="mv-col-name">招式</span>
           <span className="mv-col-type">属性</span>
           <span className="mv-col-cat">分类</span>
           <span className="mv-col-pow">威力</span>
@@ -236,7 +319,9 @@ export default function MovesPage({ query = "", type = "", category = "", genera
           <span className="mv-col-arrow" />
         </div>
 
-        {moves.length === 0 && !loading && (
+        {isInitialLoading && <Loading variant="inline" text="正在加载招式…" />}
+
+        {!isInitialLoading && moves.length === 0 && (
           <div className="mv-empty">没有找到匹配的招式。</div>
         )}
 
@@ -250,39 +335,50 @@ export default function MovesPage({ query = "", type = "", category = "", genera
           {moves.map((move) => {
             const isExpanded = expanded === move.id;
             const detail = detailCache[move.id];
-            const rowBg = move.type ? TYPE_BG_COLORS[move.type] : undefined;
+            const accentColor = move.type ? TYPE_COLORS[move.type] : undefined;
             return (
               <div
                 key={move.id}
                 data-move-id={move.id}
                 className={`mv-row-item${isExpanded ? " mv-row-expanded" : ""}`}
-                style={rowBg && !isExpanded ? { background: rowBg } : undefined}
+                style={accentColor ? { "--mv-accent": accentColor } : undefined}
               >
                 <button
+                  type="button"
                   className="mv-row-header"
+                  aria-expanded={isExpanded}
                   onClick={() => toggleExpand(move.id)}
-                  style={rowBg && isExpanded ? { background: rowBg } : undefined}
                 >
-                  <span className="mv-row-left">
-                    <span className="mv-row-number">
-                      {move.number ? String(move.number).padStart(3, "0") : "—"}
-                    </span>
-                    <span className="mv-row-name">{move.nameZh}</span>
+                  <span className="mv-row-number">
+                    {move.number ? String(move.number).padStart(3, "0") : "—"}
                   </span>
-                  {move.description && (
-                    <span className="mv-row-desc">{move.description}</span>
-                  )}
-                  <span className="mv-row-right">
-                    <span className="mv-row-type">
-                      {move.type ? <TypeIconChip type={move.type} /> : "—"}
-                    </span>
-                    <span className="mv-row-cat">
-                      <CategoryChip category={move.category} />
-                    </span>
-                    <span className="mv-row-pow">{move.power ?? "—"}</span>
-                    <span className="mv-row-acc">{move.accuracy != null ? `${move.accuracy}` : "—"}</span>
-                    <span className="mv-row-pp">{move.pp ?? "—"}</span>
-                    <span className={`mv-row-arrow${isExpanded ? " mv-row-arrow-open" : ""}`}>▾</span>
+
+                  <span className="mv-row-main">
+                    <span className="mv-row-name">{move.nameZh}</span>
+                    {move.description && (
+                      <span className="mv-row-desc">{move.description}</span>
+                    )}
+                  </span>
+
+                  <span className="mv-row-type">
+                    {move.type ? <TypeIconChip type={move.type} /> : "—"}
+                  </span>
+                  <span className="mv-row-cat">
+                    <CategoryChip category={move.category} />
+                  </span>
+                  <span className="mv-row-stat mv-row-pow" data-label="威力">
+                    {move.power ?? "—"}
+                  </span>
+                  <span className="mv-row-stat mv-row-acc" data-label="命中">
+                    {move.accuracy != null ? `${move.accuracy}` : "—"}
+                  </span>
+                  <span className="mv-row-stat mv-row-pp" data-label="PP">
+                    {move.pp ?? "—"}
+                  </span>
+                  <span className={`mv-row-arrow${isExpanded ? " mv-row-arrow-open" : ""}`} aria-hidden="true">
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 4.5L6 7.5L9 4.5" />
+                    </svg>
                   </span>
                 </button>
 

@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useRef } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
+import { useDialogA11y } from "../../hooks/useDialogA11y.ts";
 
 interface SideDrawerProps {
   open: boolean;
@@ -29,23 +30,13 @@ export default function SideDrawer({
   className = "",
 }: SideDrawerProps) {
   const isDocked = mode === "docked";
+  const drawerRef = useRef<HTMLElement>(null);
 
-  useEffect(() => {
-    if (!open || isDocked) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [open, isDocked, onClose]);
+  useDialogA11y({ active: open && !isDocked, containerRef: drawerRef, onClose });
 
   const drawerContent = (
     <motion.aside
+      ref={drawerRef}
       className={`side-drawer side-drawer-${side}${isDocked ? " side-drawer-docked" : ""}${className ? ` ${className}` : ""}`}
       style={{ width }}
       initial={{ x: side === "right" ? "100%" : "-100%", opacity: isDocked ? 0.6 : 1 }}
@@ -56,6 +47,7 @@ export default function SideDrawer({
       role={isDocked ? "complementary" : "dialog"}
       aria-modal={isDocked ? undefined : true}
       aria-label={title || "侧栏"}
+      tabIndex={isDocked ? undefined : -1}
     >
       <div className="side-drawer-header">
         <h3 className="side-drawer-title">{title}</h3>

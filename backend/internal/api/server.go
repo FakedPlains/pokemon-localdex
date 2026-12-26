@@ -146,8 +146,7 @@ func (s *Server) registerRoutes() {
 		g.POST("/battle/damage", s.handleBattleDamage)
 		g.POST("/battle/damage/batch", s.handleBattleDamageBatch)
 
-		// Search & Name Resolution
-		g.GET("/search", s.handleGlobalSearch)
+		// Name Resolution
 		g.POST("/resolve-names", s.handleResolveNames)
 
 		// Image Proxy (for 52Poke CDN hotlink protection)

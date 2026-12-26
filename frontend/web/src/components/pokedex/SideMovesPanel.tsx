@@ -33,13 +33,6 @@ interface SideMovesPanelProps {
   onToggleEquipMove?: (move: SideMoveEquipPayload) => void;
 }
 
-interface LearnsetResponse {
-  data?: LearnsetRecord[];
-  effectiveFormId?: number;
-  methodCounts?: Record<string, number>;
-  usesDefaultLearnset?: boolean;
-}
-
 export default function SideMovesPanel({
   pokemonId,
   formId,
@@ -79,7 +72,7 @@ export default function SideMovesPanel({
     return () => { cancelled = true; };
   }, [pokemonId]);
 
-  const genOptions = meta?.generations || [];
+  const genOptions = useMemo(() => meta?.generations || [], [meta?.generations]);
 
   // 仅在首次进入赛季或切换宝可梦且 detailGeneration 为空时自动默认到 Champions(99)，不再锁死用户的手动切换
   const autoGenKeyRef = useRef<string>("");

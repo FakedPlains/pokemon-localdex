@@ -2,13 +2,15 @@ package api
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
 
 func (s *Server) handleListFieldEffects(c *gin.Context) {
 	kind := queryInt(c, "kind")
-	data, err := s.svc.ListFieldEffects(c.Request.Context(), kind)
+	query := strings.TrimSpace(c.Query("q"))
+	data, err := s.svc.ListFieldEffects(c.Request.Context(), kind, query)
 	if err != nil {
 		respondInternalError(c, "ListFieldEffects", err)
 		return

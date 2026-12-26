@@ -2,8 +2,8 @@
 .top-nav {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px 10px 20px;
+  gap: 14px;
+  padding: 8px 14px 8px 20px;
   border-radius: var(--radius-pill);
   background: var(--glass-l1);
   border: 1px solid var(--border-l1);
@@ -27,6 +27,16 @@
 .top-nav-logo {
   font-size: 20px;
   line-height: 1;
+}
+
+.top-nav-logo-img {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  flex-shrink: 0;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14);
 }
 
 .top-nav-title {
@@ -113,7 +123,9 @@
   opacity: 0.6;
 }
 
-.top-nav-dropdown-wrap:hover .top-nav-dropdown-arrow {
+.top-nav-dropdown-wrap:hover .top-nav-dropdown-arrow,
+.top-nav-dropdown-wrap:focus-within .top-nav-dropdown-arrow,
+.top-nav-dropdown-wrap.is-open .top-nav-dropdown-arrow {
   transform: rotate(180deg);
   opacity: 1;
 }
@@ -138,7 +150,9 @@
   z-index: 200;
 }
 
-.top-nav-dropdown-wrap:hover .top-nav-dropdown-menu {
+.top-nav-dropdown-wrap:hover .top-nav-dropdown-menu,
+.top-nav-dropdown-wrap:focus-within .top-nav-dropdown-menu,
+.top-nav-dropdown-wrap.is-open .top-nav-dropdown-menu {
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);
@@ -174,20 +188,72 @@
   flex-shrink: 0;
 }
 
-.top-nav-github {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink-light);
-  flex-shrink: 0;
-  padding: 6px;
-  border-radius: 50%;
-  transition: color 0.15s, background 0.15s;
+/* ── Type Chart Hover / Pin Trigger inside top-nav-links ── */
+.top-nav-typechart-trigger {
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
 }
 
+.top-nav-typechart-trigger.is-open {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.top-nav-typechart-trigger.is-pinned {
+  color: var(--accent-strong);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(232, 69, 60, 0.14), inset 0 0 0 1px rgba(232, 69, 60, 0.24);
+}
+
+.top-nav-pin-icon {
+  display: block;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+/* ── Right Utility Area (GitHub + future Theme / Language slots) ── */
+.top-nav-utilities {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.top-nav-utility-btn,
+.top-nav-github {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.65);
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 150ms ease, background 150ms ease, border-color 150ms ease;
+}
+
+.top-nav-utility-btn:hover,
 .top-nav-github:hover {
   color: var(--ink);
-  background: rgba(0, 0, 0, 0.07);
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+.top-nav-utility-btn.is-active {
+  color: var(--accent-strong);
+  background: rgba(232, 69, 60, 0.1);
+  border-color: rgba(232, 69, 60, 0.3);
+}
+
+.top-nav-utility-btn svg,
+.top-nav-github svg {
+  display: block;
 }
 
 /* ── Global Search Box ── */

@@ -407,12 +407,18 @@ func prepareCalcPayload(ctx context.Context, input DamageCalcInput, lookup NameL
 		return nil, fmt.Errorf("未找到攻击方宝可梦（pokemonId=%q, formId=%q）", string(input.Attacker.PokemonID), string(input.Attacker.FormID))
 	}
 
-	atkAbilityEn, _ := lookup.EntityNameEn(ctx, "ability", string(input.Attacker.AbilityID), input.Attacker.Ability)
+	atkAbilityEn, err := lookup.EntityNameEn(ctx, "ability", string(input.Attacker.AbilityID), input.Attacker.Ability)
+	if err != nil {
+		return nil, fmt.Errorf("%w: resolve attacker ability: %v", ErrInternal, err)
+	}
 	if atkAbilityEn == "" {
 		atkAbilityEn = input.Attacker.Ability
 	}
 
-	atkItemEn, _ := lookup.EntityNameEn(ctx, "item", string(input.Attacker.ItemID), input.Attacker.Item)
+	atkItemEn, err := lookup.EntityNameEn(ctx, "item", string(input.Attacker.ItemID), input.Attacker.Item)
+	if err != nil {
+		return nil, fmt.Errorf("%w: resolve attacker item: %v", ErrInternal, err)
+	}
 	if atkItemEn == "" {
 		atkItemEn = input.Attacker.Item
 	}
@@ -432,12 +438,18 @@ func prepareCalcPayload(ctx context.Context, input DamageCalcInput, lookup NameL
 		return nil, fmt.Errorf("未找到防守方宝可梦（pokemonId=%q, formId=%q）", string(input.Defender.PokemonID), string(input.Defender.FormID))
 	}
 
-	defAbilityEn, _ := lookup.EntityNameEn(ctx, "ability", string(input.Defender.AbilityID), input.Defender.Ability)
+	defAbilityEn, err := lookup.EntityNameEn(ctx, "ability", string(input.Defender.AbilityID), input.Defender.Ability)
+	if err != nil {
+		return nil, fmt.Errorf("%w: resolve defender ability: %v", ErrInternal, err)
+	}
 	if defAbilityEn == "" {
 		defAbilityEn = input.Defender.Ability
 	}
 
-	defItemEn, _ := lookup.EntityNameEn(ctx, "item", string(input.Defender.ItemID), input.Defender.Item)
+	defItemEn, err := lookup.EntityNameEn(ctx, "item", string(input.Defender.ItemID), input.Defender.Item)
+	if err != nil {
+		return nil, fmt.Errorf("%w: resolve defender item: %v", ErrInternal, err)
+	}
 	if defItemEn == "" {
 		defItemEn = input.Defender.Item
 	}

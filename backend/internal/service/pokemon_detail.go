@@ -7,6 +7,255 @@ import (
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 )
 
+type formStatEntry struct {
+	genStart, genEnd *int
+	stats            StatBlock
+}
+
+type formTypeEntry struct {
+	genStart, genEnd *int
+	types            []string
+}
+
+type formAbilityEntry struct {
+	genStart, genEnd *int
+	abilities        []FormAbilityItem
+}
+
+func (s *Service) loadFormStatsMap(ctx context.Context, formIDs []int) (map[int][]formStatEntry, error) {
+	statRows, err := s.store.ListFormStatsByFormIDs(ctx, formIDs, false)
+	if err != nil {
+		return nil, err
+	}
+	fsMap := make(map[int][]formStatEntry, len(formIDs))
+	for _, sr := range statRows {
+		fsMap[sr.FormID] = append(fsMap[sr.FormID], formStatEntry{
+			genStart: sr.GenerationStart,
+			genEnd:   sr.GenerationEnd,
+			stats:    StatBlock{HP: sr.HP, Atk: sr.Atk, Def: sr.Def, SpA: sr.SpA, SpD: sr.SpD, Spe: sr.Spe},
+		})
+	}
+	return fsMap, nil
+}
+
+func (s *Service) loadFormTypesMap(ctx context.Context, formIDs []int) (map[int][]*formTypeEntry, error) {
+	typeRows, err := s.store.ListFormTypesByFormIDs(ctx, formIDs, false)
+	if err != nil {
+		return nil, err
+	}
+	ftMap := make(map[int][]*formTypeEntry, len(formIDs))
+	for _, tr := range typeRows {
+		arr := ftMap[tr.FormID]
+		var grp *formTypeEntry
+		for _, g := range arr {
+			if sameIntPtr(g.genStart, tr.GenerationStart) && sameIntPtr(g.genEnd, tr.GenerationEnd) {
+				grp = g
+				break
+			}
+		}
+		if grp == nil {
+			grp = &formTypeEntry{genStart: tr.GenerationStart, genEnd: tr.GenerationEnd}
+			ftMap[tr.FormID] = append(arr, grp)
+		}
+		grp.types = append(grp.types, tr.TypeName)
+	}
+	return ftMap, nil
+}
+
+func (s *Service) loadFormAbilitiesMap(ctx context.Context, formIDs []int) (map[int][]*formAbilityEntry, error) {
+	abRows, err := s.store.ListFormAbilitiesByFormIDs(ctx, formIDs, false)
+	if err != nil {
+		return nil, err
+	}
+	faMap := make(map[int][]*formAbilityEntry, len(formIDs))
+	var abilityIDs []int
+	for _, ar := range abRows {
+		if ar.AbilityID != nil {
+			abilityIDs = append(abilityIDs, *ar.AbilityID)
+		}
+		arr := faMap[ar.FormID]
+		var grp *formAbilityEntry
+		for _, g := range arr {
+			if sameIntPtr(g.genStart, ar.GenerationStart) && sameIntPtr(g.genEnd, ar.GenerationEnd) {
+				grp = g
+				break
+			}
+		}
+		if grp == nil {
+			grp = &formAbilityEntry{genStart: ar.GenerationStart, genEnd: ar.GenerationEnd, abilities: make([]FormAbilityItem, 0, 3)}
+			faMap[ar.FormID] = append(arr, grp)
+		}
+		grp.abilities = append(grp.abilities, FormAbilityItem{
+			NameZh:    ar.AbilityNameZh,
+			IsHidden:  ar.IsHidden != 0,
+			AbilityID: ar.AbilityID,
+		})
+	}
+
+	if len(abilityIDs) > 0 {
+		abDescMap, err := s.abilityDescriptionsMap(ctx, abilityIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, groups := range faMap {
+			for _, grp := range groups {
+				for i := range grp.abilities {
+					if grp.abilities[i].AbilityID != nil {
+						grp.abilities[i].Description = abDescMap[*grp.abilities[i].AbilityID]
+					}
+				}
+			}
+		}
+	}
+	return faMap, nil
+}
+
+func (s *Service) loadFormImagesMap(ctx context.Context, formIDs []int) (map[int]map[string]ImageAsset, error) {
+	imgRows, err := s.store.ListFormImagesByFormIDs(ctx, formIDs, "")
+	if err != nil {
+		return nil, err
+	}
+	fiMap := make(map[int]map[string]ImageAsset, len(formIDs))
+	for _, ir := range imgRows {
+		if _, ok := fiMap[ir.FormID]; !ok {
+			fiMap[ir.FormID] = make(map[string]ImageAsset)
+		}
+		fiMap[ir.FormID][ir.ImageKind] = ImageAsset{URL: ir.URL, Alt: derefStr(ir.Alt)}
+	}
+	return fiMap, nil
+}
+
+// pickCurrentVariant selects the open-ended (generation_end == nil) entry when present,
+// falling back to the first entry to preserve legacy behavior for forms without current rows.
+func pickCurrentVariant[T any](entries []T, genEndOf func(T) *int) (T, bool) {
+	var zero T
+	if len(entries) == 0 {
+		return zero, false
+	}
+	chosen := entries[0]
+	for _, e := range entries {
+		if genEndOf(e) == nil {
+			chosen = e
+			break
+		}
+	}
+	return chosen, true
+}
+
+func splitPrimarySecondary(types []string) (string, string) {
+	var primary, secondary string
+	if len(types) > 0 {
+		primary = types[0]
+	}
+	if len(types) > 1 {
+		secondary = types[1]
+	}
+	return primary, secondary
+}
+
+func assemblePokemonFormEntry(
+	f store.PokemonFormModel,
+	statEntries []formStatEntry,
+	typeEntries []*formTypeEntry,
+	abEntries []*formAbilityEntry,
+	imgs map[string]ImageAsset,
+	reqItemMap map[int]itemBasicRow,
+) PokemonFormEntry {
+	var latestStat *StatBlock
+	if chosen, ok := pickCurrentVariant(statEntries, func(e formStatEntry) *int { return e.genEnd }); ok {
+		sb := chosen.stats
+		latestStat = &sb
+	}
+
+	var primary, secondary string
+	if chosen, ok := pickCurrentVariant(typeEntries, func(e *formTypeEntry) *int { return e.genEnd }); ok {
+		primary, secondary = splitPrimarySecondary(chosen.types)
+	}
+
+	abilities := make([]FormAbilityItem, 0)
+	if chosen, ok := pickCurrentVariant(abEntries, func(e *formAbilityEntry) *int { return e.genEnd }); ok {
+		abilities = chosen.abilities
+	}
+
+	if imgs == nil {
+		imgs = make(map[string]ImageAsset)
+	}
+
+	formCat := f.FormCategory
+	if formCat == "" {
+		formCat = "alternate"
+	}
+	displayName := f.NameZh
+	if d := derefStr(f.DisplayNameZh); d != "" {
+		displayName = d
+	}
+
+	entry := PokemonFormEntry{
+		ID:              f.ID,
+		FormKey:         f.FormType,
+		FormType:        f.FormType,
+		FormCategory:    formCat,
+		CanonicalNameZh: f.NameZh,
+		DisplayNameZh:   displayName,
+		NameZh:          displayName,
+		NameEn:          derefStr(f.NameEn),
+		IsDefault:       f.IsDefault != 0,
+		SortOrder:       f.SortOrder,
+		PrimaryType:     primary,
+		SecondaryType:   secondary,
+		Abilities:       abilities,
+		BaseStats:       latestStat,
+		Images:          imgs,
+	}
+
+	if f.RequiredItemID != nil {
+		if item, ok := reqItemMap[*f.RequiredItemID]; ok {
+			entry.RequiredItem = &RequiredItemInfo{
+				ID:       strconv.Itoa(item.ID),
+				NameZh:   item.NameZh,
+				ImageURL: item.ImageURL,
+			}
+		}
+	}
+
+	if len(statEntries) > 1 {
+		sv := make([]FormStatVariant, 0, len(statEntries))
+		for _, se := range statEntries {
+			sv = append(sv, FormStatVariant{
+				GenerationStart: se.genStart,
+				GenerationEnd:   se.genEnd,
+				BaseStats:       se.stats,
+			})
+		}
+		entry.StatVariants = sv
+	}
+	if len(typeEntries) > 1 {
+		tv := make([]FormTypeVariant, 0, len(typeEntries))
+		for _, te := range typeEntries {
+			p, sc := splitPrimarySecondary(te.types)
+			tv = append(tv, FormTypeVariant{
+				GenerationStart: te.genStart,
+				GenerationEnd:   te.genEnd,
+				PrimaryType:     p,
+				SecondaryType:   sc,
+			})
+		}
+		entry.TypeVariants = tv
+	}
+	if len(abEntries) > 1 {
+		av := make([]FormAbilityVariant, 0, len(abEntries))
+		for _, ae := range abEntries {
+			av = append(av, FormAbilityVariant{
+				GenerationStart: ae.genStart,
+				GenerationEnd:   ae.genEnd,
+				Abilities:       ae.abilities,
+			})
+		}
+		entry.AbilityVariants = av
+	}
+	return entry
+}
+
 func (s *Service) buildPokemonForms(ctx context.Context, pokemonID int, allowedFormIDs map[int]bool) ([]PokemonFormEntry, error) {
 	allForms, err := s.store.ListFormsByPokemonID(ctx, pokemonID, false)
 	if err != nil {
@@ -38,244 +287,26 @@ func (s *Service) buildPokemonForms(ctx context.Context, pokemonID int, allowedF
 		formIDs[i] = f.ID
 	}
 
-	// 1. Stats
-	type statEntry struct {
-		genStart, genEnd *int
-		stats            StatBlock
-	}
-	statRows, err := s.store.ListFormStatsByFormIDs(ctx, formIDs, false)
+	fsMap, err := s.loadFormStatsMap(ctx, formIDs)
 	if err != nil {
 		return nil, err
 	}
-	fsMap := make(map[int][]statEntry)
-	for _, sr := range statRows {
-		fsMap[sr.FormID] = append(fsMap[sr.FormID], statEntry{
-			genStart: sr.GenerationStart,
-			genEnd:   sr.GenerationEnd,
-			stats:    StatBlock{HP: sr.HP, Atk: sr.Atk, Def: sr.Def, SpA: sr.SpA, SpD: sr.SpD, Spe: sr.Spe},
-		})
-	}
-
-	// 2. Types
-	type typeEntry struct {
-		genStart, genEnd *int
-		types            []string
-	}
-	typeRows, err := s.store.ListFormTypesByFormIDs(ctx, formIDs, false)
+	ftMap, err := s.loadFormTypesMap(ctx, formIDs)
 	if err != nil {
 		return nil, err
 	}
-	ftMap := make(map[int][]*typeEntry)
-	for _, tr := range typeRows {
-		arr := ftMap[tr.FormID]
-		var grp *typeEntry
-		for _, g := range arr {
-			if sameIntPtr(g.genStart, tr.GenerationStart) && sameIntPtr(g.genEnd, tr.GenerationEnd) {
-				grp = g
-				break
-			}
-		}
-		if grp == nil {
-			grp = &typeEntry{genStart: tr.GenerationStart, genEnd: tr.GenerationEnd}
-			ftMap[tr.FormID] = append(arr, grp)
-		}
-		grp.types = append(grp.types, tr.TypeName)
-	}
-
-	// 3. Abilities (+ batch ability descriptions)
-	type abEntry struct {
-		genStart, genEnd *int
-		abilities        []FormAbilityItem
-	}
-	abRows, err := s.store.ListFormAbilitiesByFormIDs(ctx, formIDs, false)
+	faMap, err := s.loadFormAbilitiesMap(ctx, formIDs)
 	if err != nil {
 		return nil, err
 	}
-	faMap := make(map[int][]*abEntry)
-	var abilityIDs []int
-	for _, ar := range abRows {
-		if ar.AbilityID != nil {
-			abilityIDs = append(abilityIDs, *ar.AbilityID)
-		}
-		arr := faMap[ar.FormID]
-		var grp *abEntry
-		for _, g := range arr {
-			if sameIntPtr(g.genStart, ar.GenerationStart) && sameIntPtr(g.genEnd, ar.GenerationEnd) {
-				grp = g
-				break
-			}
-		}
-		if grp == nil {
-			grp = &abEntry{genStart: ar.GenerationStart, genEnd: ar.GenerationEnd, abilities: make([]FormAbilityItem, 0, 3)}
-			faMap[ar.FormID] = append(arr, grp)
-		}
-		grp.abilities = append(grp.abilities, FormAbilityItem{
-			NameZh:    ar.AbilityNameZh,
-			IsHidden:  ar.IsHidden != 0,
-			AbilityID: ar.AbilityID,
-		})
-	}
-
-	if len(abilityIDs) > 0 {
-		abDescMap, err := s.abilityDescriptionsMap(ctx, abilityIDs)
-		if err != nil {
-			return nil, err
-		}
-		for _, groups := range faMap {
-			for _, grp := range groups {
-				for i := range grp.abilities {
-					if grp.abilities[i].AbilityID != nil {
-						grp.abilities[i].Description = abDescMap[*grp.abilities[i].AbilityID]
-					}
-				}
-			}
-		}
-	}
-
-	// 4. Images
-	imgRows, err := s.store.ListFormImagesByFormIDs(ctx, formIDs, "")
+	fiMap, err := s.loadFormImagesMap(ctx, formIDs)
 	if err != nil {
 		return nil, err
-	}
-	fiMap := make(map[int]map[string]ImageAsset)
-	for _, ir := range imgRows {
-		if _, ok := fiMap[ir.FormID]; !ok {
-			fiMap[ir.FormID] = make(map[string]ImageAsset)
-		}
-		fiMap[ir.FormID][ir.ImageKind] = ImageAsset{URL: ir.URL, Alt: derefStr(ir.Alt)}
 	}
 
 	result := make([]PokemonFormEntry, 0, len(fRows))
 	for _, f := range fRows {
-		statEntries := fsMap[f.ID]
-		var latestStat *StatBlock
-		if len(statEntries) > 0 {
-			chosen := statEntries[0]
-			for _, se := range statEntries {
-				if se.genEnd == nil {
-					chosen = se
-					break
-				}
-			}
-			sb := chosen.stats
-			latestStat = &sb
-		}
-
-		typeEntries := ftMap[f.ID]
-		var primary, secondary string
-		if len(typeEntries) > 0 {
-			chosen := typeEntries[0]
-			for _, te := range typeEntries {
-				if te.genEnd == nil {
-					chosen = te
-					break
-				}
-			}
-			if len(chosen.types) > 0 {
-				primary = chosen.types[0]
-			}
-			if len(chosen.types) > 1 {
-				secondary = chosen.types[1]
-			}
-		}
-
-		abEntries := faMap[f.ID]
-		abilities := make([]FormAbilityItem, 0)
-		if len(abEntries) > 0 {
-			chosen := abEntries[0]
-			for _, ae := range abEntries {
-				if ae.genEnd == nil {
-					chosen = ae
-					break
-				}
-			}
-			abilities = chosen.abilities
-		}
-
-		imgs := fiMap[f.ID]
-		if imgs == nil {
-			imgs = make(map[string]ImageAsset)
-		}
-
-		formCat := f.FormCategory
-		if formCat == "" {
-			formCat = "alternate"
-		}
-		displayName := f.NameZh
-		if d := derefStr(f.DisplayNameZh); d != "" {
-			displayName = d
-		}
-
-		entry := PokemonFormEntry{
-			ID:              f.ID,
-			FormKey:         f.FormType,
-			FormType:        f.FormType,
-			FormCategory:    formCat,
-			CanonicalNameZh: f.NameZh,
-			DisplayNameZh:   displayName,
-			NameZh:          displayName,
-			NameEn:          derefStr(f.NameEn),
-			IsDefault:       f.IsDefault != 0,
-			SortOrder:       f.SortOrder,
-			PrimaryType:     primary,
-			SecondaryType:   secondary,
-			Abilities:       abilities,
-			BaseStats:       latestStat,
-			Images:          imgs,
-		}
-
-		if f.RequiredItemID != nil {
-			if item, ok := reqItemMap[*f.RequiredItemID]; ok {
-				entry.RequiredItem = &RequiredItemInfo{
-					ID:       strconv.Itoa(item.ID),
-					NameZh:   item.NameZh,
-					ImageURL: item.ImageURL,
-				}
-			}
-		}
-
-		if len(statEntries) > 1 {
-			sv := make([]FormStatVariant, 0, len(statEntries))
-			for _, se := range statEntries {
-				sv = append(sv, FormStatVariant{
-					GenerationStart: se.genStart,
-					GenerationEnd:   se.genEnd,
-					BaseStats:       se.stats,
-				})
-			}
-			entry.StatVariants = sv
-		}
-		if len(typeEntries) > 1 {
-			tv := make([]FormTypeVariant, 0, len(typeEntries))
-			for _, te := range typeEntries {
-				var p, sc string
-				if len(te.types) > 0 {
-					p = te.types[0]
-				}
-				if len(te.types) > 1 {
-					sc = te.types[1]
-				}
-				tv = append(tv, FormTypeVariant{
-					GenerationStart: te.genStart,
-					GenerationEnd:   te.genEnd,
-					PrimaryType:     p,
-					SecondaryType:   sc,
-				})
-			}
-			entry.TypeVariants = tv
-		}
-		if len(abEntries) > 1 {
-			av := make([]FormAbilityVariant, 0, len(abEntries))
-			for _, ae := range abEntries {
-				av = append(av, FormAbilityVariant{
-					GenerationStart: ae.genStart,
-					GenerationEnd:   ae.genEnd,
-					Abilities:       ae.abilities,
-				})
-			}
-			entry.AbilityVariants = av
-		}
-		result = append(result, entry)
+		result = append(result, assemblePokemonFormEntry(f, fsMap[f.ID], ftMap[f.ID], faMap[f.ID], fiMap[f.ID], reqItemMap))
 	}
 	return result, nil
 }

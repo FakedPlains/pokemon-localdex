@@ -55,7 +55,7 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
       setFetchedInfo({ imageUrl: img?.url || img || "", shinyImageUrl: shinyUrl, primaryType, secondaryType, baseStats });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [data.pokemonId, data.imageUrl, data.formId]);
+  }, [data._hydrated, data.pokemonId, data.imageUrl, data.formId]);
 
   // 按需获取道具图片（已由全局批量水合则跳过单查）
   useEffect(() => {
@@ -67,7 +67,7 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
       if (item?.imageUrl) setFetchedItemImageUrl(item.imageUrl);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [data.itemId, data.itemImageUrl]);
+  }, [data._hydrated, data.itemId, data.itemImageUrl]);
 
   // 按需获取招式类型信息（已由全局批量水合则跳过单查）
   useEffect(() => {
@@ -117,7 +117,7 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
       if (!cancelled) setFetchedMoves(moveMap);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [data.pokemonId, data.moves, data._movesInfo]);
+  }, [data._hydrated, data.pokemonId, data.formId, data.moves, data._movesInfo]);
 
   // ── 派生数据 ──
   const resolveShinyUrl = (v) => (typeof v === "string" ? v : v?.url || "");

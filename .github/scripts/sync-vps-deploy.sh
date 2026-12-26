@@ -97,12 +97,16 @@ cleanup() {
   if [ -S "${CONTROL_SOCK}" ]; then
     ssh -O exit -o "ControlPath=${CONTROL_SOCK}" "${SSH_USER}@${SSH_HOST}" >/dev/null 2>&1 || true
   fi
+  chmod -R u+rwx "$TMP_BASE" 2>/dev/null || true
   rm -rf "$TMP_BASE"
 }
 trap cleanup EXIT
 
-chmod 600 "$TMP_BASE"
-printf '%s\n' "$SSH_KEY" > "$KEY_FILE"
+chmod 700 "$TMP_BASE"
+(
+  umask 077
+  printf '%s\n' "$SSH_KEY" > "$KEY_FILE"
+)
 chmod 600 "$KEY_FILE"
 
 SSH_OPTS=(
