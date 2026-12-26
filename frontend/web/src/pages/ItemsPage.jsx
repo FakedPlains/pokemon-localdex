@@ -1,17 +1,28 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import { parseExpandParam, formatIntroducedGeneration } from "../utils/helpers.js";
+import { parseExpandParam } from "../utils/helpers.js";
 import { proxyImageUrl } from "../utils/imageProxy.js";
 import Loading from "../components/Loading.tsx";
-import GenerationTimeline from "../components/GenerationTimeline.jsx";
-import WikiLink from "../components/WikiLink.jsx";
+import ItemDetailContent from "../components/catalog/ItemDetailContent.jsx";
+import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
+import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
+import { useIsNarrow } from "../hooks/useIsNarrow.ts";
 
 const PAGE_SIZE = 50;
 
 export default function ItemsPage({ query = "" }) {
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
+  const [detailErrors, setDetailErrors] = useState({});
+  const detailRequestsRef = useRef(new Set());
+  const mountedRef = useRef(true);
+  const isNarrow = useIsNarrow();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // 解析 URL 中的 expand 目标
   const expandTargetRef = useRef(parseExpandParam());
@@ -66,6 +77,30 @@ export default function ItemsPage({ query = "" }) {
     topSentinelRef,
   } = useInfiniteApi(itemsPath, { pageSize: PAGE_SIZE, initialOffset });
 
+  const loadItemDetail = useCallback((key) => {
+    if (detailCache[key] || detailRequestsRef.current.has(key)) return;
+    detailRequestsRef.current.add(key);
+    setDetailErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    unifiedApi(`/items/${key}`)
+      .then((r) => {
+        if (!mountedRef.current) return;
+        setDetailCache((prev) => ({ ...prev, [key]: r.data }));
+      })
+      .catch((err) => {
+        detailRequestsRef.current.delete(key);
+        if (!mountedRef.current) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [key]: err instanceof Error ? err.message : "请求失败",
+        }));
+      });
+  }, [detailCache]);
+
   // 首屏加载完后定位展开目标（仅一次）
   useEffect(() => {
     const expandId = expandTargetRef.current;
@@ -78,11 +113,7 @@ export default function ItemsPage({ query = "" }) {
       expandTargetRef.current = null;
       const key = String(target.id);
       setExpanded(key);
-      if (!detailCache[key]) {
-        unifiedApi(`/items/${key}`).then((r) => {
-          setDetailCache((prev) => ({ ...prev, [key]: r.data }));
-        });
-      }
+      loadItemDetail(key);
       requestAnimationFrame(() => {
         const el = document.querySelector(`[data-item-id="${key}"]`);
         if (el) el.scrollIntoView({ block: "center", behavior: "instant" });
@@ -93,22 +124,46 @@ export default function ItemsPage({ query = "" }) {
         window.history.replaceState(null, "", hash.slice(0, qIdx));
       }
     }
-  }, [items, loading, detailCache]);
+  }, [items, loading, loadItemDetail]);
 
   const toggleExpand = useCallback((key) => {
-    if (expanded === key) {
+    if (!isNarrow && expanded === key) {
       setExpanded(null);
       return;
     }
     setExpanded(key);
-    if (!detailCache[key]) {
-      unifiedApi(`/items/${key}`).then((r) => {
-        setDetailCache((prev) => ({ ...prev, [key]: r.data }));
-      });
-    }
-  }, [expanded, detailCache]);
+    loadItemDetail(key);
+  }, [expanded, loadItemDetail, isNarrow]);
 
   if (initialOffset === null || (loading && items.length === 0)) return <Loading />;
+
+  const expandedItem = items.find((it) => String(it.id) === String(expanded)) || null;
+
+  if (isNarrow && expanded != null) {
+    return (
+      <MobileDetailShell
+        title={expandedItem?.nameZh || detailCache[expanded]?.nameZh || "道具详情"}
+        onClose={() => setExpanded(null)}
+        listTitle="道具列表"
+        listContent={(
+          <CatalogMobileList
+            items={items}
+            selectedId={expanded}
+            onSelect={(id) => toggleExpand(String(id))}
+            renderItem={(item) => <strong>{item.nameZh}</strong>}
+          />
+        )}
+      >
+        <div className="panel catalog-mobile-detail">
+          <ItemDetailContent
+            detail={detailCache[expanded]}
+            error={detailErrors[expanded]}
+            onRetry={() => loadItemDetail(expanded)}
+          />
+        </div>
+      </MobileDetailShell>
+    );
+  }
 
   return (
     <section className="it-page">
@@ -158,61 +213,11 @@ export default function ItemsPage({ query = "" }) {
 
                 {isExpanded && (
                   <div className="it-row-detail">
-                    {!detail ? (
-                      <Loading variant="inline" text="加载中…" />
-                    ) : (
-                      <>
-                        {/* 图片 */}
-                        {detail.imageUrl && (
-                          <div className="it-detail-image">
-                            <img src={proxyImageUrl(detail.imageUrl)} alt={detail.nameZh} />
-                          </div>
-                        )}
-
-                        {/* 名称标签 */}
-                        <div className="it-detail-names">
-                          {detail.nameJa && <span className="shared-name-tag shared-name-ja">{detail.nameJa}</span>}
-                          {detail.nameEn && <span className="shared-name-tag shared-name-en">{detail.nameEn}</span>}
-                          {detail.introducedGeneration && (
-                            <span className="shared-name-tag shared-name-gen">{formatIntroducedGeneration(detail.introducedGeneration)}</span>
-                          )}
-                          {detail.category && (
-                            <span className="shared-name-tag it-name-cat">{detail.category}</span>
-                          )}
-                          <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} />
-                        </div>
-
-                        {/* 效果说明 */}
-                        <div className="shared-detail-effect">
-                          <div className="shared-detail-effect-title">效果说明</div>
-                          <div className="shared-detail-effect-text">
-                            {detail.effectSummary || "暂无说明"}
-                          </div>
-                        </div>
-
-                        {/* 效果详情 */}
-                        {detail.effectDetail && (
-                          <div className="shared-detail-effect">
-                            <div className="shared-detail-effect-title">效果详情</div>
-                            <div className="shared-detail-effect-text">
-                              {detail.effectDetail}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* 世代变更 */}
-                        <GenerationTimeline generations={detail.generations} />
-
-                        {/* 来源 */}
-                        {detail.source?.url && (
-                          <div className="shared-source">
-                            <a href={detail.source.url} target="_blank" rel="noopener noreferrer">
-                              来源：{detail.source.title || "52Poké Wiki"}
-                            </a>
-                          </div>
-                        )}
-                      </>
-                    )}
+                    <ItemDetailContent
+                      detail={detail}
+                      error={detailErrors[key]}
+                      onRetry={() => loadItemDetail(key)}
+                    />
                   </div>
                 )}
               </div>

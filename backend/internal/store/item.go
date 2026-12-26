@@ -78,7 +78,7 @@ func (s *Store) FindItemsByIDs(ctx context.Context, itemIDs []int) ([]ItemModel,
 	for _, chunk := range chunkInts(ids, inChunkSize) {
 		var rows []ItemModel
 		if err := s.gdb.WithContext(ctx).
-			Select("id", "name_zh", "image_url").
+			Select("id", "name_zh", "name_en", "image_url").
 			Where("id IN ?", chunk).
 			Find(&rows).Error; err != nil {
 			return nil, err

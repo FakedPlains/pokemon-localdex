@@ -1,20 +1,12 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
-import { formatIntroducedGeneration } from "../utils/helpers.js";
 import { useApi } from "../hooks/useApi.js";
 import Loading from "../components/Loading.tsx";
-import GenerationTimeline from "../components/GenerationTimeline.jsx";
-import WikiLink from "../components/WikiLink.jsx";
-import {
-  FIELD_EFFECT_KIND_LABELS,
-  FIELD_EFFECT_SOURCE_TYPE_LABELS,
-  FIELD_EFFECT_TRIGGER_METHOD_LABELS,
-  EFFECT_TYPE_LABELS,
-  TRIGGER_LABELS,
-  TARGET_LABELS,
-  MODIFIER_TYPE_LABELS,
-  BATTLE_STAT_LABELS,
-} from "@pokemon-localdex/store-types/battle-effects";
+import FieldEffectDetailContent from "../components/catalog/FieldEffectDetailContent.jsx";
+import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
+import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
+import { useIsNarrow } from "../hooks/useIsNarrow.ts";
+import { FIELD_EFFECT_KIND_LABELS } from "@pokemon-localdex/store-types/battle-effects";
 
 const KIND_ALL = 0;
 const KIND_OPTIONS = [
@@ -36,10 +28,43 @@ export default function FieldEffectsPage() {
   const [activeKind, setActiveKind] = useState(KIND_ALL);
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
+  const [detailErrors, setDetailErrors] = useState({});
+  const detailRequestsRef = useRef(new Set());
+  const mountedRef = useRef(true);
   const initialExpandHandled = useRef(false);
+  const isNarrow = useIsNarrow();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // 加载列表数据（useApi 接受路径字符串）
   const { data: allEffects, loading } = useApi("/field-effects");
+
+  const loadFieldEffectDetail = useCallback((id) => {
+    if (detailCache[id] || detailRequestsRef.current.has(id)) return;
+    detailRequestsRef.current.add(id);
+    setDetailErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    unifiedApi(`/field-effects/${id}`)
+      .then((r) => {
+        if (!mountedRef.current) return;
+        setDetailCache((prev) => ({ ...prev, [id]: r.data }));
+      })
+      .catch((err) => {
+        detailRequestsRef.current.delete(id);
+        if (!mountedRef.current) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [id]: err instanceof Error ? err.message : "请求失败",
+        }));
+      });
+  }, [detailCache]);
 
   // 处理 URL 中的 expand 参数（从全局搜索跳转过来时）
   useEffect(() => {
@@ -53,11 +78,7 @@ export default function FieldEffectsPage() {
         setActiveKind(target.kind);
         setExpanded(expandId);
         // 预加载详情
-        if (!detailCache[expandId]) {
-          unifiedApi(`/field-effects/${expandId}`).then((r) => {
-            setDetailCache((prev) => ({ ...prev, [expandId]: r.data }));
-          });
-        }
+        loadFieldEffectDetail(expandId);
         // 延迟滚动到目标元素
         setTimeout(() => {
           const el = document.getElementById(`fe-item-${expandId}`);
@@ -65,7 +86,7 @@ export default function FieldEffectsPage() {
         }, 100);
       }
     }
-  }, [allEffects]);
+  }, [allEffects, loadFieldEffectDetail]);
 
   // 按分类筛选
   const filteredEffects = useMemo(() => {
@@ -86,19 +107,43 @@ export default function FieldEffectsPage() {
   }, [allEffects]);
 
   const toggleExpand = useCallback((id) => {
-    if (expanded === id) {
+    if (!isNarrow && expanded === id) {
       setExpanded(null);
       return;
     }
     setExpanded(id);
-    if (!detailCache[id]) {
-      unifiedApi(`/field-effects/${id}`).then((r) => {
-        setDetailCache((prev) => ({ ...prev, [id]: r.data }));
-      });
-    }
-  }, [expanded, detailCache]);
+    loadFieldEffectDetail(id);
+  }, [expanded, loadFieldEffectDetail, isNarrow]);
 
   if (loading) return <Loading />;
+
+  const expandedEffect = (allEffects || []).find((e) => e.id === expanded) || null;
+
+  if (isNarrow && expanded != null) {
+    return (
+      <MobileDetailShell
+        title={expandedEffect?.nameZh || "场地效果详情"}
+        onClose={() => setExpanded(null)}
+        listTitle="场地效果列表"
+        listContent={(
+          <CatalogMobileList
+            items={filteredEffects}
+            selectedId={expanded}
+            onSelect={toggleExpand}
+            renderItem={(effect) => <strong>{effect.nameZh}</strong>}
+          />
+        )}
+      >
+        <div className="panel catalog-mobile-detail">
+          <FieldEffectDetailContent
+            detail={detailCache[expanded]}
+            error={detailErrors[expanded]}
+            onRetry={() => loadFieldEffectDetail(expanded)}
+          />
+        </div>
+      </MobileDetailShell>
+    );
+  }
 
   return (
     <section className="fe-page">
@@ -153,90 +198,11 @@ export default function FieldEffectsPage() {
 
                 {isExpanded && (
                   <div className="fe-row-detail">
-                    {!detail ? (
-                      <Loading variant="inline" text="加载中…" />
-                    ) : (
-                      <>
-                        {/* 名称标签 */}
-                        <div className="fe-detail-names">
-                          {detail.nameJa && <span className="shared-name-tag shared-name-ja">{detail.nameJa}</span>}
-                          {detail.nameEn && <span className="shared-name-tag shared-name-en">{detail.nameEn}</span>}
-                          {detail.introducedGeneration && (
-                            <span className="shared-name-tag shared-name-gen">{formatIntroducedGeneration(detail.introducedGeneration)}</span>
-                          )}
-                          <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} />
-                        </div>
-
-                        {/* 描述 */}
-                        {detail.description && (
-                          <div className="fe-detail-section">
-                            <div className="fe-detail-section-title">效果说明</div>
-                            <div className="fe-detail-description">{detail.description}</div>
-                          </div>
-                        )}
-
-                        {/* 来源关联 */}
-                        {detail.sources && detail.sources.length > 0 && (
-                          <div className="fe-detail-section">
-                            <div className="fe-detail-section-title">触发来源</div>
-                            <div className="fe-sources-list">
-                              {detail.sources.map((src) => (
-                                <div key={src.id} className="fe-source-item">
-                                  <span className="fe-source-type-badge" data-type={src.sourceType}>
-                                    {FIELD_EFFECT_SOURCE_TYPE_LABELS[src.sourceType] || "未知"}
-                                  </span>
-                                  <span className="fe-source-name">{src.sourceName || `#${src.sourceId}`}</span>
-                                  <span className="fe-source-trigger">
-                                    {FIELD_EFFECT_TRIGGER_METHOD_LABELS[src.triggerMethod] || ""}
-                                  </span>
-                                  {src.probability != null && src.probability < 1 && (
-                                    <span className="fe-source-note">{Math.round(src.probability * 100)}%</span>
-                                  )}
-                                  {src.note && <span className="fe-source-note">{src.note}</span>}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* 对战修正 */}
-                        {detail.modifiers && detail.modifiers.length > 0 && (
-                          <div className="fe-detail-section">
-                            <div className="fe-detail-section-title">对战修正</div>
-                            <table className="fe-modifiers-table">
-                              <thead>
-                                <tr>
-                                  <th>效果类型</th>
-                                  <th>触发条件</th>
-                                  <th>目标</th>
-                                  <th>修正方式</th>
-                                  <th>数值</th>
-                                  <th>备注</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {detail.modifiers.map((mod) => (
-                                  <tr key={mod.id}>
-                                    <td>{EFFECT_TYPE_LABELS[mod.effectType] || mod.effectType}</td>
-                                    <td>{TRIGGER_LABELS[mod.trigger] || mod.trigger}</td>
-                                    <td>{TARGET_LABELS[mod.target] || mod.target}</td>
-                                    <td>
-                                      {MODIFIER_TYPE_LABELS[mod.modifierType] || mod.modifierType}
-                                      {mod.affectedStat != null && ` (${BATTLE_STAT_LABELS[mod.affectedStat] || mod.affectedStat})`}
-                                    </td>
-                                    <td>{mod.modifierValue != null ? mod.modifierValue : "—"}</td>
-                                    <td>{mod.note || ""}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-
-                        {/* 世代变更 */}
-                        <GenerationTimeline generations={detail.generations} />
-                      </>
-                    )}
+                    <FieldEffectDetailContent
+                      detail={detail}
+                      error={detailErrors[effect.id]}
+                      onRetry={() => loadFieldEffectDetail(effect.id)}
+                    />
                   </div>
                 )}
               </div>

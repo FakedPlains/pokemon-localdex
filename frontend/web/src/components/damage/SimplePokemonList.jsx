@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { unifiedApi } from "../../utils/api.js";
+import { createLatestRequestGuard, isAbortError } from "../../utils/latestRequest.ts";
 import { getPokemonPreviewImage } from "../../utils/helpers.js";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
 import TypeChip from "../TypeChip.jsx";
@@ -15,18 +16,29 @@ export default function SimplePokemonList({ search, onSelect }) {
   const [hasMore, setHasMore] = useState(true);
   const listRef = useRef(null);
   const searchRef = useRef(search);
+  const requestGuardRef = useRef(null);
+  if (!requestGuardRef.current) requestGuardRef.current = createLatestRequestGuard();
 
   const loadPage = useCallback(async (currentOffset, query, reset = false) => {
+    const token = requestGuardRef.current.next();
+    setLoading(true);
     try {
       const params = new URLSearchParams({ limit: "40", offset: String(currentOffset) });
       if (query.trim()) params.set("q", query.trim());
-      const r = await unifiedApi(`/pokemon?${params.toString()}`);
+      const r = await unifiedApi(`/pokemon?${params.toString()}`, { signal: token.signal });
+      if (!token.isCurrent()) return;
       const list = r.data || [];
       if (reset) setData(list); else setData((prev) => [...prev, ...list]);
       setHasMore(list.length >= 40);
       setOffset(currentOffset + list.length);
-    } catch { setHasMore(false); }
-    setLoading(false);
+    } catch (err) {
+      if (!token.isCurrent() || isAbortError(err)) return;
+      setHasMore(false);
+    } finally {
+      if (token.isCurrent()) {
+        setLoading(false);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -36,6 +48,9 @@ export default function SimplePokemonList({ search, onSelect }) {
     setHasMore(true);
     setLoading(true);
     loadPage(0, search, true);
+    return () => {
+      requestGuardRef.current.invalidate();
+    };
   }, [search, loadPage]);
 
   useEffect(() => {

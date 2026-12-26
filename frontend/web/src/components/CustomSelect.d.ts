@@ -11,6 +11,7 @@ interface CustomSelectProps {
   onChange: (value: string) => void;
   className?: string;
   disabled?: boolean;
+  align?: "left" | "right";
 }
 
 declare function CustomSelect(props: CustomSelectProps): React.JSX.Element;

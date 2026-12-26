@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
+import { isAbortError } from "../utils/latestRequest.ts";
 
 /** useApi 的返回结构 */
 export interface UseApiResult<T> {
@@ -26,10 +27,15 @@ export function useApi<T = unknown>(path: string, options?: RequestInit): UseApi
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
 
-    unifiedApi<T>(path, options)
+    const requestInit: RequestInit = options?.signal
+      ? options
+      : { ...options, signal: controller.signal };
+
+    unifiedApi<T>(path, requestInit)
       .then((result) => {
         if (!cancelled) {
           setData(result.data);
@@ -37,7 +43,7 @@ export function useApi<T = unknown>(path: string, options?: RequestInit): UseApi
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
+        if (!cancelled && !isAbortError(err)) {
           setError(err instanceof Error ? err : new Error(String(err)));
           setLoading(false);
         }
@@ -45,6 +51,7 @@ export function useApi<T = unknown>(path: string, options?: RequestInit): UseApi
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [key, optionsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -63,14 +70,19 @@ export interface UseApiCallbackResult {
  */
 export function useApiCallback(): UseApiCallbackResult {
   const [loading, setLoading] = useState(false);
+  const inflightRef = useRef(0);
 
   const call = useCallback(async <T = unknown>(path: string, options?: RequestInit): Promise<T> => {
+    inflightRef.current += 1;
     setLoading(true);
     try {
       const result = await unifiedApi<T>(path, options);
       return result.data;
     } finally {
-      setLoading(false);
+      inflightRef.current = Math.max(0, inflightRef.current - 1);
+      if (inflightRef.current === 0) {
+        setLoading(false);
+      }
     }
   }, []);
 

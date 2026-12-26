@@ -15,8 +15,7 @@ const PROXY_DOMAINS = [
   's1.52poke.com',
   's2.52poke.com',
   'media.52poke.com',
-  'wiki.52poke.com',
-  'raw.githubusercontent.com'
+  'wiki.52poke.com'
 ]
 
 /**

@@ -1,6 +1,6 @@
-import { useCallback, useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { RefObject } from "react";
+import type { PokemonUsageData } from "@pokemon-localdex/store-types";
 import DrawerContent from "./DrawerContent.tsx";
 import Loading from "../Loading.tsx";
 import type { PokemonDetail } from "./types";
@@ -9,46 +9,66 @@ interface PokedexDetailPanelProps {
   hasSelection: boolean;
   detailRef: RefObject<HTMLDivElement | null>;
   detail: PokemonDetail | null;
+  detailLoading?: boolean;
+  detailError?: string | null;
+  onRetryDetail?: () => void;
   initialFormId?: number;
   detailGeneration: string;
   onDetailGenerationChange: (gen: string) => void;
   onClose: () => void;
-  onToggleBattle?: () => void;
-  battleOpen?: boolean;
-  battleApplyPreset?: { nature: string; sps: Record<string, number> } | null;
-  battleMoveSearch?: string | null;
+  hideClose?: boolean;
+  championsSeasonId?: string;
+  battleFormat?: "double" | "single";
+  usageData?: PokemonUsageData | null;
+  usageLoading?: boolean;
+  usageError?: string | null;
+  usageSettledKey?: string;
+  usageIsFallback?: boolean;
+  onFormIdChange?: (formId: number | null) => void;
+  onSelectPokemon?: (pokemonId: number, formId?: number) => void;
 }
 
 export default function PokedexDetailPanel({
   hasSelection,
   detailRef,
   detail,
+  detailLoading = false,
+  detailError = null,
+  onRetryDetail,
   initialFormId,
   detailGeneration,
   onDetailGenerationChange,
   onClose,
-  onToggleBattle,
-  battleOpen,
-  battleApplyPreset,
-  battleMoveSearch,
+  hideClose = false,
+  championsSeasonId,
+  battleFormat,
+  usageData,
+  usageLoading = false,
+  usageError = null,
+  usageSettledKey = "",
+  usageIsFallback = false,
+  onFormIdChange,
+  onSelectPokemon,
 }: PokedexDetailPanelProps) {
   return (
     <AnimatePresence mode="wait">
       {hasSelection && (
         <motion.div
           key="detail-panel"
-          className="dex-detail-panel panel"
+          className="dex-detail-panel"
           ref={detailRef}
           initial={{ opacity: 0, y: 24, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 16, scale: 0.98 }}
           transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
         >
-          <button className="dex-detail-close" onClick={onClose} title="关闭详情">
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <line x1="4" y1="4" x2="14" y2="14" /><line x1="14" y1="4" x2="4" y2="14" />
-            </svg>
-          </button>
+          {!hideClose && (
+            <button className="dex-detail-close" onClick={onClose} title="关闭详情">
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <line x1="4" y1="4" x2="14" y2="14" /><line x1="14" y1="4" x2="4" y2="14" />
+              </svg>
+            </button>
+          )}
 
           {detail ? (
             <DrawerContent
@@ -56,13 +76,37 @@ export default function PokedexDetailPanel({
               initialFormId={initialFormId}
               detailGeneration={detailGeneration}
               onDetailGenerationChange={onDetailGenerationChange}
-              onToggleBattle={onToggleBattle}
-              battleOpen={battleOpen}
-              battleApplyPreset={battleApplyPreset}
-              battleMoveSearch={battleMoveSearch}
+              championsSeasonId={championsSeasonId}
+              battleFormat={battleFormat}
+              usageData={usageData}
+              usageLoading={usageLoading}
+              usageError={usageError}
+              usageSettledKey={usageSettledKey}
+              usageIsFallback={usageIsFallback}
+              onFormIdChange={onFormIdChange}
+              onSelectPokemon={onSelectPokemon}
             />
-          ) : (
+          ) : detailError ? (
+            <div className="detail-error-state" role="alert">
+              <div className="detail-error-title">加载宝可梦详情失败</div>
+              <p className="detail-error-text">{detailError}</p>
+              {onRetryDetail && (
+                <button type="button" className="detail-retry-btn" onClick={onRetryDetail}>
+                  重新加载
+                </button>
+              )}
+            </div>
+          ) : detailLoading ? (
             <Loading variant="inline" text="加载详情…" style={{ padding: 40 }} />
+          ) : (
+            <div className="detail-error-state">
+              <p className="detail-error-text">暂无宝可梦详情数据</p>
+              {onRetryDetail && (
+                <button type="button" className="detail-retry-btn" onClick={onRetryDetail}>
+                  重新加载
+                </button>
+              )}
+            </div>
           )}
         </motion.div>
       )}

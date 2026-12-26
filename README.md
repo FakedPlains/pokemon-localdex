@@ -244,6 +244,16 @@ npm run dev:weapp                                            # 开发模式（�
 API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（输出 frontend/miniprogram/dist/）
 ```
 
+### 8. AI Coding Agent 代码知识图谱（GitNexus，可选）
+
+新设备（Windows / macOS）拉取代码后，运行一条命令即可自动安装/检查 GitNexus、构建本地图谱与 BM25 索引、为本机已安装的 Coding Agent 注册 MCP，并安装后台异步刷新 Git Hooks（`post-commit` / `post-merge` / `post-checkout`，保留已有 `git-lfs` 等钩子）：
+
+```bash
+node scripts/setup-gitnexus.mjs   # 或 make setup-gitnexus
+```
+
+仓库根目录已内置跨平台 `.mcp.json`（供 Claude Code / Cursor 等支持项目级 MCP 的工具直接发现）；如需卸载自动刷新钩子，可执行 `node scripts/setup-gitnexus.mjs --uninstall-hooks`。
+
 ---
 
 ## 生产部署与 CI/CD

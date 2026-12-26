@@ -197,10 +197,17 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
 | `unifiedApi` | `utils/api.ts` | 拼 `/api`、解析 `{ data }`、非 2xx 抛错。`api` 是同函数的旧名字 |
-| `useApi` | `hooks/useApi.ts` | 路径变化时请求一次，返回 `data` / `loading` / `error` |
-| `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动；`initialOffset == null` 时先不请求 |
+| `createLatestRequestGuard` / `createBidirectionalCoordinator` / `isAbortError` | `utils/latestRequest.ts` | 异步请求 latest-win 保护（递增序号 + `AbortController`）与双向无限滚动会话/方向独立协调器 |
+| `useApi` | `hooks/useApi.ts` | 路径变化时请求一次（带 `AbortController` 取消旧请求），返回 `data` / `loading` / `error` |
+| `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动（上下方向并发互不阻塞）；`initialOffset == null` 时先不请求 |
+| `useIsNarrow` / `useCanDockBox` | `hooks/useIsNarrow.ts` | 视口断点：`useIsNarrow`（≤ 900px 窄屏折叠）与 `useCanDockBox`（≥ 1180px 允许队伍页三栏停靠盒子） |
+| `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
+| `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
+| `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 用当前配置对使用率前列主流对手做页内简要算伤 |
+| `usePokemonTheme` | `hooks/usePokemonTheme.ts` | 宝可梦详情页动态主题（属性色首屏 + 立绘 Canvas 取色渐进增强与缓存） |
 | `getApiBaseUrl` | `utils/runtimeConfig.ts` | 运行时 `runtime-config.js`，否则构建期 `VITE_API_BASE_URL`，默认同源 |
 | `proxyImageUrl` | `utils/imageProxy.ts` | 外链图片改写到 `/image-proxy` |
+| `buildTypeThemePalette` / `extractColorsFromPixels` / `extractThemeFromImageElement` / `pokemonThemeToCssVars` / `isCorsSafeImageUrl` | `utils/pokemonTheme.ts` | 宝可梦主题色提取、WCAG AA 可读性归一化与详情 CSS 变量派生 |
 
 ### 7.2 展示、能力值与队伍
 
@@ -224,8 +231,10 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `parseShowdownText` | `utils/showdownFormat.ts` | Showdown / Pokepaste 文本 → 配置数组 |
 | `formatPokemonToShowdown` / `formatTeamToShowdown` | `utils/showdownFormat.ts` | 单只或整队导出 |
 | `createLocalBackupPayload` / `parseLocalBackupPayload` | `utils/showdownFormat.ts` | 盒子与队伍的 JSON 备份 |
-| `getBox` / `saveBoxConfig` / `getTeams` / `saveTeam` / `resolveTeamMembers` | `utils/teamStorage.js` | 浏览器 `localStorage` 中的盒子与队伍 |
-| `runMigrationIfNeeded` | `utils/migrateStorage.js` | 启动时把旧 `formKey` 迁到 `formId` |
+| `getBox` / `saveBoxConfig` / `getTeams` / `saveTeam` / `resolveTeamMembers` / `normalizeConfigForStorage` / `createTeamMemberSnapshot` / `syncMemberToBox` / `replaceAllLocalData` | `utils/teamStorage.js` | 浏览器 `localStorage` 中的纯 ID 盒子与独立快照队伍；写入后派发 `localdex-box-changed` / `localdex-teams-changed` |
+| `hydrateConfigs` / `hydrateConfigSync` / `primeEntityCache` / `useHydratedConfigs` | `utils/entityHydration.ts` | 全局内存缓存 + 单次 `POST /api/resolve-names` 批量按 ID 水合宝可梦形态、道具、特性与招式元数据 |
+| `notifyBoxChanged` / `notifyTeamsChanged` / `flyPokemonToBox` / `flyPokemonToTarget` | `utils/boxFly.ts` | 通知盒子/队伍变更；支持双向抛物线飞入动画（飞向右下角盒子或目标队伍槽位） |
+| `runMigrationIfNeeded` / `migrateRawLocalData` | `utils/migrateStorage.js` | 启动时与旧备份导入时单次批量解析并归一化为 v7 纯 ID 独立快照结构 |
 | `analyzeTeamDefense` / `analyzeTeamOffense` / `analyzeTeamSpeed` | `utils/teamAnalysis.ts` | 队伍联防、打击面、速度轴 |
 | `validateTeamCompliance` | `utils/teamAnalysis.ts` | 用赛季规则里的 ID 列表做合规检查 |
 | `calcMemberDefenseMultiplier` | `utils/teamAnalysis.ts` | 单只成员对某属性的防御倍率 |
@@ -234,7 +243,9 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `checkImmunity` | `utils/koCalculation.ts` | 属性或特性免疫 |
 | `groupAttackResults` / `groupDefenseResults` | `utils/koCalculation.ts` | KO 分析页的分组 |
 | `batchExecute` | `utils/koCalculation.ts` | 限制并发地跑一批异步任务 |
-| `buildMemberPatchFromUsage` | `utils/usagePreset.ts` | 使用率主流配置 → 可写回成员的补丁 |
+| `buildMemberPatchFromUsage` / `loadChampionsSeasons` / `getCachedChampionsSeasons` / `buildConfigWithUsagePreset` | `utils/usagePreset.ts` | 使用率主流配置补丁（含 `natureId`/`moveIds`）、赛季列表内存缓存与一步拉取主流完整配置 |
+| `mergeLearnsetWithUsage` / `sortLearnsetByUsage` / `dedupeLearnsetByMove` / `pickDamagingUsageMoves` / `formatUsagePercent` | `utils/usageLearnset.ts` | 可学招式与使用率合并、按使用率排序、挑选攻击招式、格式化使用率 |
+| `getUsageRankChartDomain` / `sliceUsageRankHistory` / `findNearestRankPointIndex` / `computeRankDayDelta` / `computeRankIntervalCompare` / `getUsageRankSummary` / `computeRankTooltipPosition` | `utils/usageRankChart.ts` | 排名趋势图纯函数：纵轴留白范围、时间窗口裁切、指针坐标吸附、日环比与跨日区间对比、极值/均值统计、悬浮窗防溢出定位 |
 | `saveDamageTransfer` / `consumeDamageTransfer` | `utils/usagePreset.ts` | 把一套配置送到伤害计算器，读一次后清除 |
 | `generateTeamShareImage` | `utils/teamCardImage.ts` | 队伍分享长图 |
 
@@ -255,12 +266,19 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `Loading` | `components/Loading.tsx` | 加载占位 |
 | `Toast` | `components/Toast.jsx` | 短提示 |
 | `GlobalSearch` | `components/GlobalSearch.tsx` | 顶栏跨类搜索 |
-| `CustomSelect` | `components/CustomSelect.jsx` | 自定义下拉 |
+| `CustomSelect` | `components/CustomSelect.jsx` | 自定义下拉选择器（Portal `position: fixed` 浮层，自动贴底翻折，防裁剪容器截断） |
 | `SearchSelect` | `components/SearchSelect.tsx` | 可搜索下拉 |
 | `PokemonConfigCard` | `components/PokemonConfigCard.jsx` | 单只配置摘要卡 |
-| `PokemonEditor` | `components/PokemonEditor.jsx` | 性格、努力值、招式等编辑 |
-| `PokemonPickerList` | `components/PokemonPickerList.jsx` | 选宝可梦列表 |
+| `PokemonEditor` | `components/PokemonEditor.jsx` | 形态、特性、道具（可清空）、2×2 招式（可清空）、能力值摘要与一键套用赛季主流配置编辑 |
+| `PokemonPickerList` | `components/PokemonPickerList.jsx` | 选宝可梦横向数值表（默认按当前赛季使用率排行、支持单双打/属性/世代筛选与行尾一步添加主流配置） |
 | `StatCalculator` | `components/StatCalculator.jsx` | 能力值计算器 |
+| `BoxWorkspaceProvider` / `useBoxWorkspace` | `contexts/BoxWorkspaceContext.tsx` | 全局盒子抽屉、队伍页停靠联动、抗性补盲筛选与成员编辑抽屉状态中枢 |
+| `BoxHost` / `BoxFab` / `BoxDrawer` / `BoxManagerModal` | `components/box/` | 全局三态情境盒子悬浮按钮、停靠/遮罩联动抽屉与全屏整理弹层 |
+| `MemberEditorDrawer` / `TeamInlineMemberEditor` / `TeamSidebar` / `TeamHealthBar` / `TeamMemberSlot` | `components/teams/` | 队伍 Bento 工作台组件：盒子编辑抽屉、6 槽下方内联成员编辑器、左栏队伍列表、实时联防健康条与支持拖拽的 6 槽成员卡 |
+| `SideDrawer` | `components/layout/SideDrawer.tsx` | 左右侧滑抽屉，支持 `overlay`（Esc/遮罩关闭）与 `docked`（无遮罩停靠）双模式 |
+| `MobileDetailShell` | `components/layout/MobileDetailShell.tsx` | 窄屏整页详情壳，左上三条杠打开列表 |
+| `HamburgerButton` | `components/layout/HamburgerButton.tsx` | 三条杠按钮 |
+| `MoveDetailContent` / `AbilityDetailContent` / `ItemDetailContent` / `FieldEffectDetailContent` | `components/catalog/` | 资料库详情正文，桌面展开与窄屏整页共用 |
 
 ---
 

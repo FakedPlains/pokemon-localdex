@@ -243,7 +243,7 @@
 background: #fff;
 border-radius: 14px;
 box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
-width: 340px;
+width: min(340px, calc(100vw - 24px));
 max-height: 400px;
 display: flex;
 flex-direction: column;
@@ -538,7 +538,8 @@ animation: sc-picker-in 0.25s ease;
 }
 
 .sc-preset-nature .ss-dropdown {
-  min-width: 260px;
+  min-width: min(260px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
   width: max-content;
   right: auto;
   border-radius: 12px;
@@ -1446,4 +1447,3 @@ animation: sc-picker-in 0.25s ease;
   font-size: 12px;
   padding: 2px 0;
 }
-

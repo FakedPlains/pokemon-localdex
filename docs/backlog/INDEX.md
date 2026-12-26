@@ -1,7 +1,7 @@
 # 待办事项与演进总览（AI Agent 任务调度表）
 
 > **权威入口**：本文档将分散在审查记录、功能规划与爬虫演进中的所有有效待办去重汇总并统一编号。
-> 开始新需求前先核对本目录：与本次**一致**的 `[ ]` 条目一并完成并勾选本表与明细；只是**相似或相关**的条目先询问用户是否一并做。主动认领时按优先级从上到下挑选 `[ ]` 条目。规则全文见 [`../../AGENTS.md`](../../AGENTS.md) 第三节第 7 条。
+> **待办闭环**：开始新需求前先核对本目录（与本次**一致**的 `[ ]` 条目一并完成并勾选，**相似或相关**的先询问用户）；每次需求或改造收尾时，凡有**遗留未完成项、约定后续进行的事项或顺带发现的新问题**，必须同步登记回本表（部分完成则更新原条目剩余项）并在回复中告知用户。主动认领时按优先级从上到下挑选 `[ ]` 条目。规则全文见 [`../../AGENTS.md`](../../AGENTS.md) 第三节第 7 条。
 
 ---
 
@@ -27,8 +27,9 @@
 | `[x]` | **BUG-01** | P1 | `GetPokemonByAbility` 改为形态级反查（采用方案 A：排除 `gigantamax` 并折叠与默认形态同属性/同隐藏标记的纯外观 `alternate` 形态，保留 Mega/原始/地区/异属性等形态；备选方案 B 已记录），返回 `formId`/`formType`/`formName` 与对应形态图，Web 与小程序支持形态展示与跳入指定形态 | `backend/internal/{store,service}/`, `frontend/{shared-types,web,miniprogram}/` | `make test-go && make test-web` |
 | `[x]` | **BUG-02** | P1 | 修复 `ListMoves` / `ListAbilities` 的 `generation` 筛选语义，改按主表 `introduced_generation` 过滤（替代仅覆盖有差异文本的 `*_generation_records`） | `backend/internal/store/catalog.go` | `cd backend && go test -v ./internal/store/... ./internal/api/...` |
 | `[ ]` | **BUG-03** | P1 | 修复剩余 1 处 Store/Service 查询一致性：(1) ~~`GetPokemonCardPosition` 分支对齐 `ListPokemon`（`sort=usage`/`speed`）~~（已完成）；(2) ~~`ListPokemon` & `GetPokemonEvolution` 属性/特性查询固定当前世代~~（已完成）；(3) `GetPokemonUsage` 无 `formId` 时补稳定排序且修复 `teammateMap` ID 冲突 | `backend/internal/service/champions.go`, `backend/internal/store/champions_usage.go` | `cd backend && go test -v ./internal/service/...` |
-| `[ ]` | **BUG-04** | P1 | 伤害计算包装层与 `smogon_bundle.js` 准确性改进：(1) `build-smogon-bundle.mjs` 中 `typeEffectiveness` 与 `engine.go` 中 `buildBreakdown` 尽量复用 `smogon-calc` 真实结果而非硬编码/另算，补展示 `DefenderTera`，前端 `damageCalculation.ts` 使用后端返回的 `moveType`；(2) 升级 `@fakedplains/smogon-calc` 并重编 bundle 补齐 Champions（Gen 0）缺失的 105 个形态 | `scripts/build-smogon-bundle.mjs`, `backend/internal/battle/{engine.go,constants.go,smogon_bundle.js}`, `frontend/web/src/components/damage/damageCalculation.ts` | `make build-smogon-bundle && make test-go && make test-web` |
+| `[ ]` | **BUG-04** | P1 | 伤害计算包装层与 `smogon_bundle.js` 准确性改进：(1) `build-smogon-bundle.mjs` 中 `typeEffectiveness` 与 `engine.go` 中 `buildBreakdown` 尽量复用 `smogon-calc` 真实结果而非硬编码/另算，补展示 `DefenderTera`，前端 `damageCalculation.ts` 使用后端返回的 `moveType`；(2) 升级 `@fakedplains/smogon-calc` 并重编 bundle 补齐 Champions（Gen 0）缺失的 105 个形态；(3) 在 `build-smogon-bundle.mjs` 校验非空招式名是否属于目标世代合法招式（避免未知招式名静默算成 0 伤），并同步清理 `useKoAnalysis.ts` 无配招目标的 `"未知招式"` 占位请求 | `scripts/build-smogon-bundle.mjs`, `backend/internal/battle/{engine.go,constants.go,smogon_bundle.js}`, `frontend/web/src/{components/damage/damageCalculation.ts,hooks/useKoAnalysis.ts}` | `make build-smogon-bundle && make test-go && make test-web` |
 | `[ ]` | **BUG-05** | P1 | 补齐 pokechamdb 使用率别名映射（`诅咒之符→咒术之符`、`诅咒之躯→咒术之躯`、`引爆→诱爆`），重跑 `usage` 同步补全此前跳过的条目 | `backend/internal/service/usage_resolver.go` | `cd backend && go test -v ./internal/service/...` |
+| `[ ]` | **BUG-06** | P2 | 修复微信小程序 `npm run build:weapp` 编译报错：`babel-loader` 解析 `frontend/shared-types/src/constants.ts` 第 12 行泛型箭头函数 `<V>(...)` 报 `SyntaxError: Unexpected token`（排查小程序 `SafeImage` 改动验证时顺带发现） | `frontend/miniprogram/`, `frontend/shared-types/src/constants.ts` | `cd frontend && npm run build:weapp` |
 
 ### 2.2 产品功能演进（`FEAT-*`）
 
@@ -45,6 +46,7 @@
 | `[ ]` | **FEAT-07** | P2 | **实战选出辅助（Team Preview 6v6 速查面板）**：双方 12 只速度线同屏对比 + 对手赛季主流配置摘要 + 点击跳入伤害计算器 | `frontend/web/src/` | `make build-web && make test-web` |
 | `[ ]` | **FEAT-08** | P2 | **环境 Meta 仪表盘与多赛季趋势**：热门双人/三人 Core 组合、全局道具/招式/特性热榜、跨赛季排名涨跌榜 | `backend/internal/store/champions.go`, `backend/internal/api/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-09** | P2 | **微信小程序功能对齐**：优先同步 Champions 对战数据（BattleTab）、速度线列表与队伍属性联防概览 | `frontend/miniprogram/` | `cd frontend && npm run build:weapp` |
+| `[ ]` | **FEAT-10** | P2 | **详情页排名趋势支持跨赛季与规则维度**：基于本次详情页排名折线图交互与大图弹窗升级（前端 `UsageRankPoint` 已预留 `seasonCode`/`regulationCode` 字段，当前 `/usage/history` 仅支持单 `seasonId`），后续新增后端按多赛季/规则维度聚合的历史排名查询接口（逐点返回赛季与规则标识），前端 `UsageRankPanel` 接入跨赛季/按规则切换与分段展示 | `backend/internal/{store,service,api}/`, `frontend/shared-types/`, `frontend/web/src/components/pokedex/UsageRankPanel.tsx` | `make test-go && make build-web && make test-web` |
 
 ### 2.3 数据模型与爬虫演进（`DATA-*`）
 
@@ -67,6 +69,7 @@
 | `[ ]` | **ARCH-03** | P2 | **检索体验与写库性能增强**：图鉴属性筛选明确 AND/OR 与异形态匹配、`GetPokemonByMove` 支持形态展示、`GlobalSearch` 精确>前缀>包含排序、API 轻量只读内存缓存、`UpsertPokemonMoves` 事务内预缓存 | `backend/internal/{store,api,crawler}/` | `make test-go` |
 | `[ ]` | **ARCH-04** | P3 | **数据库增量 Schema 迁移机制**：引入 `backend/schema/migrations/` 编号迁移（配合 `schema_migrations` 表），支撑生产 PostgreSQL 安全执行 `ALTER TABLE` | `backend/schema/`, `backend/cmd/migrate/` | 本地 PG 迁移演练 |
 | `[ ]` | **ARCH-05** | P3 | **前端与 CI 工程优化**：`unifiedApi` 轻量请求缓存与并发去重；评估 `helpers.ts` 与 `shared-types` 去重；在保持 Linux native binding 兼容的前提下评估 CI lockfile 锁定方案 | `frontend/web/src/utils/`, `.github/workflows/build-and-deploy.yml` | `make build-web && make test-web` |
+| `[ ]` | **ARCH-06** | P2 | **治理 `nav.css` 全局裸标签样式污染**：将 `frontend/web/src/styles/nav.css` 中作用于全站的裸 `button` / `button.secondary` / `input` / `select` / `textarea` 规则逐步收敛到显式公共按钮与表单类（如 `shared-btn*`），消除新组件漏写 `padding: 0` 或 class 时隐式继承旧样式的隐患（由队伍空态按钮违和与侧栏三点按钮错位问题暴露） | `frontend/web/src/styles/{nav.css,shared.css}`, `frontend/web/src/` | `make build-web && make test-web` + 浏览器全页回归 |
 
 ---
 

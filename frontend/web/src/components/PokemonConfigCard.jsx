@@ -33,9 +33,9 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
     return () => document.removeEventListener("mousedown", handler);
   }, [menuOpen]);
 
-  // 按需获取宝可梦图片和类型信息
+  // 按需获取宝可梦图片和类型信息（已由全局批量水合则跳过单查）
   useEffect(() => {
-    if (data.imageUrl || !data.pokemonId) return;
+    if (data._hydrated || data.imageUrl || !data.pokemonId) return;
     let cancelled = false;
     unifiedApi(`/pokemon/${data.pokemonId}`).then((r) => {
       if (cancelled) return;
@@ -57,9 +57,9 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
     return () => { cancelled = true; };
   }, [data.pokemonId, data.imageUrl, data.formId]);
 
-  // 按需获取道具图片
+  // 按需获取道具图片（已由全局批量水合则跳过单查）
   useEffect(() => {
-    if (data.itemImageUrl || !data.itemId) return;
+    if (data._hydrated || data.itemImageUrl || !data.itemId) return;
     let cancelled = false;
     unifiedApi(`/items/${data.itemId}`).then((r) => {
       if (cancelled) return;
@@ -69,8 +69,9 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
     return () => { cancelled = true; };
   }, [data.itemId, data.itemImageUrl]);
 
-  // 按需获取招式类型信息
+  // 按需获取招式类型信息（已由全局批量水合则跳过单查）
   useEffect(() => {
+    if (data._hydrated) return;
     const moves = (data.moves || []).filter(Boolean);
     if (moves.length === 0 || data._movesInfo) return;
     if (!data.pokemonId) return;

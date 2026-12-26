@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -329,8 +330,26 @@ func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trig
 		log.Printf("[WORKER] Starting job %q (trigger=%s)", rj.spec.name, trigger)
 	}
 
+	var recorded bool
+	defer func() {
+		if !recorded {
+			rj.mu.Lock()
+			rj.running = false
+			rj.mu.Unlock()
+		}
+	}()
+
 	jobCtx := context.WithValue(ctx, triggerContextKey{}, trigger)
-	res, err := rj.spec.fn(jobCtx, rawParams)
+	res, err := func() (out any, fnErr error) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[WORKER] Job %q PANICKED (trigger=%s): %v\n%s", rj.spec.name, trigger, r, debug.Stack())
+				out = nil
+				fnErr = fmt.Errorf("panic: %v", r)
+			}
+		}()
+		return rj.spec.fn(jobCtx, rawParams)
+	}()
 	finished := time.Now().In(s.loc)
 
 	var recordedParams json.RawMessage
@@ -359,6 +378,7 @@ func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trig
 	rj.running = false
 	rj.totalRuns++
 	rj.lastRun = rec
+	recorded = true
 	rj.mu.Unlock()
 }
 

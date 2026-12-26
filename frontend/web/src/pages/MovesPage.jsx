@@ -3,11 +3,12 @@ import { unifiedApi } from "../utils/api.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import { TYPE_BG_COLORS, CATEGORY_COLORS } from "@pokemon-localdex/store-types/constants";
 import { typeIconSrc, categoryIconSrc } from "../utils/iconPaths.js";
-import { parseExpandParam, formatIntroducedGeneration } from "../utils/helpers.js";
+import { parseExpandParam } from "../utils/helpers.js";
 import Loading from "../components/Loading.tsx";
-import PokemonGrid from "../components/PokemonGrid.jsx";
-import GenerationTimeline from "../components/GenerationTimeline.jsx";
-import WikiLink from "../components/WikiLink.jsx";
+import MoveDetailContent from "../components/catalog/MoveDetailContent.jsx";
+import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
+import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
+import { useIsNarrow } from "../hooks/useIsNarrow.ts";
 
 /* ── 属性 Chip（图标 + 文字合并） ── */
 function TypeIconChip({ type }) {
@@ -32,29 +33,20 @@ function CategoryChip({ category }) {
   );
 }
 
-/* ── 学习方式翻译 ── */
-const LEARN_METHOD_NAMES = {
-  "升级": "升级",
-  "招式机": "招式机",
-  "遗传": "遗传",
-  "教学": "教学",
-  "level-up": "升级",
-  "machine": "招式机",
-  "egg": "遗传",
-  "tutor": "教学",
-};
-
-function formatLearnMethods(methods) {
-  if (!methods || methods.length === 0) return null;
-  return methods.map((m) => LEARN_METHOD_NAMES[m] || m).join("/");
-}
-
 const PAGE_SIZE = 50;
 
 export default function MovesPage({ query = "", type = "", category = "", generation = "" }) {
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
+  const [detailErrors, setDetailErrors] = useState({});
   const detailRequestsRef = useRef(new Set());
+  const mountedRef = useRef(true);
+  const isNarrow = useIsNarrow();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // 解析 URL 中的 expand 目标（如 #/moves?expand=123）
   const expandTargetRef = useRef(parseExpandParam());
@@ -120,12 +112,24 @@ export default function MovesPage({ query = "", type = "", category = "", genera
   const loadMoveDetail = useCallback((id) => {
     if (detailCache[id] || detailRequestsRef.current.has(id)) return;
     detailRequestsRef.current.add(id);
+    setDetailErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     unifiedApi(`/moves/${id}`)
       .then((r) => {
+        if (!mountedRef.current) return;
         setDetailCache((prev) => ({ ...prev, [id]: r.data }));
       })
-      .catch(() => {
+      .catch((err) => {
         detailRequestsRef.current.delete(id);
+        if (!mountedRef.current) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [id]: err instanceof Error ? err.message : "请求失败",
+        }));
       });
   }, [detailCache]);
 
@@ -158,19 +162,56 @@ export default function MovesPage({ query = "", type = "", category = "", genera
   const [pokemonExpanded, setPokemonExpanded] = useState({});
 
   const toggleExpand = useCallback((id) => {
-    if (expanded === id) {
+    if (!isNarrow && expanded === id) {
       setExpanded(null);
       return;
     }
     setExpanded(id);
     loadMoveDetail(id);
-  }, [expanded, loadMoveDetail]);
+  }, [expanded, loadMoveDetail, isNarrow]);
 
   const togglePokemonSection = useCallback((id) => {
     setPokemonExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
   if (initialOffset === null || (loading && moves.length === 0)) return <Loading />;
+
+  const expandedMove = moves.find((m) => m.id === expanded) || null;
+
+  if (isNarrow && expanded != null) {
+    return (
+      <MobileDetailShell
+        title={expandedMove?.nameZh || "招式详情"}
+        subtitle={expandedMove?.number ? `#${String(expandedMove.number).padStart(3, "0")}` : undefined}
+        onClose={() => setExpanded(null)}
+        listTitle="招式列表"
+        listContent={(
+          <CatalogMobileList
+            items={moves}
+            selectedId={expanded}
+            onSelect={toggleExpand}
+            renderItem={(move) => (
+              <>
+                <strong>{move.nameZh}</strong>
+                <span> {move.type || ""} {move.power != null ? `· ${move.power}` : ""}</span>
+              </>
+            )}
+          />
+        )}
+      >
+        <div className="panel catalog-mobile-detail">
+          <MoveDetailContent
+            detail={detailCache[expanded]}
+            error={detailErrors[expanded]}
+            onRetry={() => loadMoveDetail(expanded)}
+            moveId={expanded}
+            pokemonExpanded={!!pokemonExpanded[expanded]}
+            onTogglePokemon={togglePokemonSection}
+          />
+        </div>
+      </MobileDetailShell>
+    );
+  }
 
   return (
     <section className="mv-page">
@@ -247,89 +288,14 @@ export default function MovesPage({ query = "", type = "", category = "", genera
 
                 {isExpanded && (
                   <div className="mv-row-detail">
-                    {!detail ? (
-                      <Loading variant="inline" text="加载中…" />
-                    ) : (
-                      <>
-                        {/* 名称标签 */}
-                        <div className="mv-detail-names">
-                          {detail.nameJa && <span className="shared-name-tag shared-name-ja">{detail.nameJa}</span>}
-                          {detail.nameEn && <span className="shared-name-tag shared-name-en">{detail.nameEn}</span>}
-                          {detail.introducedGeneration && (
-                            <span className="shared-name-tag shared-name-gen">{formatIntroducedGeneration(detail.introducedGeneration)}</span>
-                          )}
-                          <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} />
-                        </div>
-
-                        {/* 基础数据 */}
-                        <div className="mv-detail-stats-grid">
-                          <div className="mv-detail-stat">
-                            <span className="mv-detail-stat-label">属性</span>
-                            <span className="mv-detail-stat-value">
-                              {detail.type ? <TypeIconChip type={detail.type} /> : "—"}
-                            </span>
-                          </div>
-                          <div className="mv-detail-stat">
-                            <span className="mv-detail-stat-label">分类</span>
-                            <span className="mv-detail-stat-value">
-                              <CategoryChip category={detail.category} />
-                            </span>
-                          </div>
-                          <div className="mv-detail-stat">
-                            <span className="mv-detail-stat-label">威力</span>
-                            <span className="mv-detail-stat-value">{detail.power ?? "—"}</span>
-                          </div>
-                          <div className="mv-detail-stat">
-                            <span className="mv-detail-stat-label">命中</span>
-                            <span className="mv-detail-stat-value">{detail.accuracy != null ? `${detail.accuracy}%` : "—"}</span>
-                          </div>
-                          <div className="mv-detail-stat">
-                            <span className="mv-detail-stat-label">PP</span>
-                            <span className="mv-detail-stat-value">{detail.pp ?? "—"}</span>
-                          </div>
-                        </div>
-
-                        {/* 效果说明 */}
-                        <div className="shared-detail-effect">
-                          <div className="shared-detail-effect-title">招式效果</div>
-                          <div className="shared-detail-effect-text">
-                            {detail.effectDetail || detail.description || "暂无详细说明"}
-                          </div>
-                        </div>
-
-                        {/* 世代变更 */}
-                        <GenerationTimeline generations={detail.generations} />
-
-                        {/* 能学习该招式的宝可梦 */}
-                        <div className="shared-pokemon-section">
-                          <button
-                            className={`shared-pokemon-toggle${pokemonExpanded[move.id] ? " shared-pokemon-toggle-open" : ""}`}
-                            onClick={() => togglePokemonSection(move.id)}
-                          >
-                            <span className="shared-pokemon-section-title">能学习该招式的宝可梦</span>
-                            <span className={`shared-pokemon-toggle-arrow${pokemonExpanded[move.id] ? " shared-pokemon-toggle-arrow-open" : ""}`}>▾</span>
-                          </button>
-                          {pokemonExpanded[move.id] && (
-                            <div className="shared-pokemon-content">
-                              <PokemonGrid
-                                apiPath={`/moves/${move.id}/pokemon`}
-                                emptyText="暂无能学习该招式的宝可梦数据"
-                                labelFn={(p) => formatLearnMethods(p.learnMethods)}
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* 来源 */}
-                        {detail.source?.url && (
-                          <div className="shared-source">
-                            <a href={detail.source.url} target="_blank" rel="noopener noreferrer">
-                              来源：{detail.source.title || "52Poké Wiki"}
-                            </a>
-                          </div>
-                        )}
-                      </>
-                    )}
+                    <MoveDetailContent
+                      detail={detail}
+                      error={detailErrors[move.id]}
+                      onRetry={() => loadMoveDetail(move.id)}
+                      moveId={move.id}
+                      pokemonExpanded={!!pokemonExpanded[move.id]}
+                      onTogglePokemon={togglePokemonSection}
+                    />
                   </div>
                 )}
               </div>

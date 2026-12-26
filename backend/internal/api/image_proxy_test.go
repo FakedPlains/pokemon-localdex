@@ -51,6 +51,20 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 					Body:       io.NopCloser(bytes.NewReader([]byte("<html>blocked</html>"))),
 				}, nil
 			}
+			if req.URL.Path == "/wiki/xss.svg" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/svg+xml"}},
+					Body:       io.NopCloser(bytes.NewReader([]byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>`))),
+				}, nil
+			}
+			if req.URL.Path == "/wiki/spoofed.png" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/png"}},
+					Body:       io.NopCloser(bytes.NewReader([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))),
+				}, nil
+			}
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"image/png"}},
@@ -66,11 +80,12 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 	})
 	h := srv.Handler()
 
-	// 1. Reject missing or non-whitelisted URLs (SSRF protection)
+	// 1. Reject missing or non-whitelisted URLs (SSRF / XSS host protection)
 	badURLs := []string{
 		"/api/image-proxy",
 		"/api/image-proxy?url=http://127.0.0.1:3030/health",
 		"/api/image-proxy?url=https://evil.example.com/a.png",
+		"/api/image-proxy?url=https://raw.githubusercontent.com/attacker/repo/main/xss.svg",
 		"/api/image-proxy?url=file:///etc/passwd",
 		"/api/image-proxy?url=https://s1.52poke.com:8443/wiki/a.png",
 		"/api/image-proxy?url=https://user:pass@s1.52poke.com/wiki/a.png",
@@ -97,6 +112,9 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 	}
 	if rec1.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("Content-Type = %q, want image/png", rec1.Header().Get("Content-Type"))
+	}
+	if rec1.Header().Get("Content-Security-Policy") != imageProxyCSPHeader {
+		t.Fatalf("Content-Security-Policy = %q, want %q", rec1.Header().Get("Content-Security-Policy"), imageProxyCSPHeader)
 	}
 	if !bytes.Equal(rec1.Body.Bytes(), samplePNG) {
 		t.Fatalf("response body mismatch")
@@ -129,12 +147,18 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 		t.Fatalf("If-None-Match => %d, want 304", rec3.Code)
 	}
 
-	// 5. Non-image HTML response is rejected with 502 and never cached
-	reqHTML := httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fcf-block.png", nil)
-	recHTML := httptest.NewRecorder()
-	h.ServeHTTP(recHTML, reqHTML)
-	if recHTML.Code != http.StatusBadGateway {
-		t.Fatalf("non-image response => %d, want 502", recHTML.Code)
+	// 5. Non-image HTML, SVG, and spoofed image/png responses are rejected with 502 and never cached
+	for _, rejected := range []string{
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fcf-block.png",
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fxss.svg",
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fspoofed.png",
+	} {
+		reqBad := httptest.NewRequest(http.MethodGet, rejected, nil)
+		recBad := httptest.NewRecorder()
+		h.ServeHTTP(recBad, reqBad)
+		if recBad.Code != http.StatusBadGateway {
+			t.Fatalf("GET %s => %d, want 502", rejected, recBad.Code)
+		}
 	}
 
 	// 6. Upstream 404 propagates as 404
@@ -143,5 +167,20 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 	h.ServeHTTP(rec404, req404)
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("upstream 404 => %d, want 404", rec404.Code)
+	}
+
+	// 7. Cross-origin request returns CORS header and Vary: Origin so cached non-CORS responses never poison Canvas reads
+	reqCORS := httptest.NewRequest(http.MethodGet, target, nil)
+	reqCORS.Header.Set("Origin", "https://dex.example.com")
+	recCORS := httptest.NewRecorder()
+	h.ServeHTTP(recCORS, reqCORS)
+	if recCORS.Code != http.StatusOK {
+		t.Fatalf("CORS GET => %d, want 200", recCORS.Code)
+	}
+	if got := recCORS.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("Access-Control-Allow-Origin = %q, want *", got)
+	}
+	if !bytes.Contains([]byte(recCORS.Header().Get("Vary")), []byte("Origin")) {
+		t.Fatalf("Vary = %q, want to contain Origin", recCORS.Header().Get("Vary"))
 	}
 }

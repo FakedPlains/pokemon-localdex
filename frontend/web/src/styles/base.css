@@ -53,6 +53,11 @@
   /* ── Legacy compat ── */
   --panel: var(--glass-l2);
   --panel-solid: #FFFFFF;
+
+  /* ── Page gutters: full-bleed content with side inset ── */
+  --page-gutter: clamp(32px, 4vw, 128px);
+  --page-max-width: 1720px;
+  --narrow-bp: 900px;
 }
 
 * { box-sizing: border-box; }
@@ -74,9 +79,27 @@ body {
 }
 
 .app-shell {
-  width: min(1200px, calc(100vw - 24px));
+  width: 100%;
+  max-width: calc(var(--page-max-width) + var(--page-gutter) * 2);
   margin: 0 auto;
-  padding: 20px 0 40px;
+  padding: 20px var(--page-gutter) 40px;
+}
+
+@media (max-width: 900px) {
+  :root {
+    --page-gutter: 16px;
+  }
+
+  .app-shell {
+    padding-top: 8px;
+    padding-bottom: 28px;
+  }
+}
+
+@media (max-width: 480px) {
+  :root {
+    --page-gutter: 12px;
+  }
 }
 
 /* ── Utility: glass highlight on top edge ── */

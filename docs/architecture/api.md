@@ -254,13 +254,16 @@
 
 **RequiredItemInfo**：`id`（字符串）、`nameZh`、`imageUrl?`。
 
-**EvolutionStep**（仅详情的 `evolutionChain`）
+**EvolutionStep**（仅详情的 `evolutionChain` 与 `/pokemon/:id/evolution`；当链缺少 `stage = 0` 根记录时由服务端自动在头部补全链首 `stage = 0` 节点）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `fromPokemonId` | number? | 进化前物种；链首可空 |
+| `fromPokemonId` | number? | 进化前物种；链首（`stage = 0`）可空 |
 | `fromNameZh` | string? | |
 | `fromFormId` | number? | |
+| `fromFormName` | string? | 进化前非默认形态展示名 |
+| `fromTypes` | string[]? | 进化前当前世代属性 |
+| `fromImage` | ImageAsset? | 进化前官图 |
 | `toPokemonId` | number | |
 | `toNameZh` | string | |
 | `toFormId` | number? | |
@@ -515,7 +518,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `generation` | number | 是 | 0–9 |
 | `attacker` | PokemonCalcInput | 是 | 须有 `pokemonId` 或 `name` |
 | `defender` | PokemonCalcInput | 是 | 同上 |
-| `move` | MoveCalcInput | 是 | 建议传 `id` 或 `name` |
+| `move` | MoveCalcInput | 是 | 须有 `id` 或 `name` |
 | `field` | FieldCalcInput | | 省略则按空场地 |
 
 **PokemonCalcInput**（攻防共用）
@@ -563,7 +566,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `breakdown.stab` | boolean | |
 | `breakdown.factors` | DamageFactor[] | `name` `effect` `value?` `category` |
 
-非 JSON 对象：`400` `请求体必须是 JSON 对象`。缺必填字段：`400` `缺少必填字段：generation, attacker, defender, move`。攻/防都没有 `pokemonId` 与 `name`：`400` 对应中文提示。计算失败：`400`，`error` 为引擎错误原文。
+非 JSON 对象：`400` `请求体必须是 JSON 对象`。缺必填字段：`400` `缺少必填字段：generation, attacker, defender, move`。攻/防都没有 `pokemonId` 与 `name`，或 `move` 没有 `id` 与 `name`，或传入 ID/名称无法解析出有效宝可梦/招式：`400` 对应中文提示。计算失败：`400`，`error` 为引擎错误原文。
 
 ### 5.2 `GET /search`
 
@@ -597,7 +600,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 | 字段 | 元素 | 主要字段 |
 | --- | --- | --- |
-| `pokemon` | ResolvedPokemon \| null | `query?` `pokemonId` `formId` `formType?` `formName?` `nameZh` `nameEn?` `formNameEn?` `primaryType?` `secondaryType?` `imageUrl?` `baseStats?` |
+| `pokemon` | ResolvedPokemon \| null | `query?` `pokemonId` `formId` `formType?` `formName?` `nameZh` `nameEn?` `formNameEn?` `primaryType?` `secondaryType?` `imageUrl?` `shinyImageUrl?` `baseStats?` |
 | `items` | ResolvedItem \| null | `query?` `id` `nameZh` `nameEn?` `imageUrl?` |
 | `abilities` | ResolvedAbility \| null | `query?` `id` `nameZh` `nameEn?` |
 | `moves` | ResolvedMove \| null | `query?` `id` `nameZh` `nameEn?` `type?` `category?` `power?` |
@@ -608,15 +611,16 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 **Query**：`url`（必填，原始图片 URL，需 URL 编码）。
 
-约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅 80/443；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`、`raw.githubusercontent.com`。
+约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅 80/443；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。响应内容按二进制魔数校验，仅允许安全位图格式（`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`），拒绝 `image/svg+xml` 与伪造 `Content-Type` 的非图片响应。
 
 成功：响应体为图片字节（HEAD 无 body）。响应头：
 
 | 头 | 值 |
 | --- | --- |
-| `Content-Type` | 上游或探测到的图片类型 |
+| `Content-Type` | 魔数校验后的位图类型 |
 | `Cache-Control` | `public, max-age=2592000, immutable` |
 | `ETag` | 内容哈希；`If-None-Match` 命中时 `304` |
+| `Content-Security-Policy` | `default-src 'none'; sandbox` |
 | `X-Content-Type-Options` | `nosniff` |
 | `Cross-Origin-Resource-Policy` | `cross-origin` |
 

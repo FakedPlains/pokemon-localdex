@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { unifiedApi } from "../utils/api.js";
+import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { useToast } from "../components/Toast.jsx";
 import { GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
 import { createDraftMember } from "../utils/helpers.js";
@@ -114,13 +115,19 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
   // ── 计算结果 ──
   const [result, setResult] = useState<DamageResult | null>(null);
   const [calculating, setCalculating] = useState(false);
+  const calcGuardRef = useRef(createLatestRequestGuard());
+
+  useEffect(() => {
+    const guard = calcGuardRef.current;
+    return () => guard.invalidate();
+  }, []);
 
   // ── 全局数据 ──
   const { attackerDetail, defenderDetail } = usePokemonDetails(attacker.pokemonId, defender.pokemonId);
   const { data: championsSeasonsData } = useApi<ChampionsSeasonSummary[]>("/champions/seasons");
   const championsSeasons = championsSeasonsData || [];
 
-  // 消费来自图鉴 BattleTab 的一键跳转预设
+  // 消费来自图鉴详情页的一键跳转预设
   useEffect(() => {
     const transfer = consumeDamageTransfer();
     if (!transfer) return;
@@ -227,6 +234,7 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
   const handleCalculate = useCallback(async () => {
     if (!selectedMove || !attacker.pokemonId || !defender.pokemonId) return;
 
+    const token = calcGuardRef.current.next();
     setCalculating(true);
     try {
       const { payload, meta } = buildDamageRequest({
@@ -272,14 +280,20 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
       const calcResult = await unifiedApi("/battle/damage", {
         method: "POST",
         body: JSON.stringify(payload),
+        signal: token.signal,
       });
 
+      if (!token.isCurrent()) return;
       setResult(buildDamageResult(calcResult.data, meta));
     } catch (err: unknown) {
+      if (!token.isCurrent() || isAbortError(err)) return;
       const message = err instanceof Error ? err.message : "未知错误";
       toast.error("计算失败: " + message);
+    } finally {
+      if (token.isCurrent()) {
+        setCalculating(false);
+      }
     }
-    setCalculating(false);
   }, [toast, selectedMove, calcDirection, attacker, attackerDetail, defender, defenderDetail, generation, isChampions, level,
     attackerMoveExtras.recalcKey, defenderMoveExtras.recalcKey,
     battleMode, field,
@@ -322,6 +336,8 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
   }, [recalcKey]);
 
   const handleReset = useCallback(() => {
+    calcGuardRef.current.invalidate();
+    setCalculating(false);
     setAttacker({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" });
     setDefender({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" });
     resetMoves();
@@ -365,7 +381,7 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
             <span className="dc-subtitle">{isChampions ? "Champions 模式 (SP)" : `第${generation}世代`}</span>
           </div>
           <div className="dc-header-right">
-            <select className="dc-gen-select" value={generation} onChange={(e) => { setGeneration(e.target.value); setResult(null); }}>
+            <select className="dc-gen-select" value={generation} onChange={(e) => { calcGuardRef.current.invalidate(); setCalculating(false); setGeneration(e.target.value); setResult(null); }}>
               {GENERATION_OPTIONS.map((g) => <option key={g} value={g}>{g}世代</option>)}
               <option value="0">Champions</option>
             </select>
@@ -429,7 +445,7 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
               detail={attackerDetail}
               isChampions={isChampions}
               onChange={setAttacker}
-              onClear={() => { setAttacker({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" }); clearAttackerMoves(); setResult(null); }}
+              onClear={() => { calcGuardRef.current.invalidate(); setCalculating(false); setAttacker({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" }); clearAttackerMoves(); setResult(null); }}
               boosts={attackerSide.values.boost}
               onBoostChange={attackerSide.onBoostChange}
               level={level}
@@ -505,7 +521,7 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
               detail={defenderDetail}
               isChampions={isChampions}
               onChange={setDefender}
-              onClear={() => { setDefender({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" }); clearDefenderMoves(); setResult(null); }}
+              onClear={() => { calcGuardRef.current.invalidate(); setCalculating(false); setDefender({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" }); clearDefenderMoves(); setResult(null); }}
               boosts={defenderSide.values.boost}
               onBoostChange={defenderSide.onBoostChange}
               level={level}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
 import { unifiedApi } from "../../utils/api.js";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
+import CustomSelect from "../CustomSelect.jsx";
 import TypeChip from "../TypeChip.tsx";
 import {
   analyzeTeamDefense,
@@ -17,6 +18,9 @@ interface TeamAnalysisPanelProps {
   teamName?: string;
   format?: string;
   compact?: boolean;
+  initialSubTab?: AnalysisSubTab;
+  externalSeasonId?: string;
+  onClickWeaknessType?: (typeName: string) => void;
 }
 
 type AnalysisSubTab = "defense" | "offense" | "speed" | "compliance";
@@ -46,14 +50,25 @@ export default function TeamAnalysisPanel({
   teamName,
   format,
   compact = false,
+  initialSubTab,
+  externalSeasonId,
+  onClickWeaknessType,
 }: TeamAnalysisPanelProps) {
-  const [subTab, setSubTab] = useState<AnalysisSubTab>("defense");
+  const [subTab, setSubTab] = useState<AnalysisSubTab>(initialSubTab || "defense");
   const [extraMoveInfo, setExtraMoveInfo] = useState<Record<string, { type?: string; category?: string; power?: number }>>({});
   const [baseStatsMap, setBaseStatsMap] = useState<Record<string, Record<string, number>>>({});
   const [seasons, setSeasons] = useState<ChampionsSeasonSummary[]>([]);
-  const [selectedSeasonId, setSelectedSeasonId] = useState<string>("");
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>(externalSeasonId ?? "");
   const [seasonRules, setSeasonRules] = useState<ChampionsSeasonRulesData | null>(null);
   const [rulesLoading, setRulesLoading] = useState(false);
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    if (externalSeasonId !== undefined) setSelectedSeasonId(externalSeasonId);
+  }, [externalSeasonId]);
 
   const validMembers = useMemo(
     () => (members || []).filter((m) => m && m.pokemonId),
@@ -68,7 +83,7 @@ export default function TeamAnalysisPanel({
         if (!cancelled) {
           const list = r?.data || [];
           setSeasons(list);
-          if (list.length > 0 && !selectedSeasonId) {
+          if (list.length > 0 && externalSeasonId === undefined && !selectedSeasonId) {
             setSelectedSeasonId(String(list[0].id));
           }
         }
@@ -176,6 +191,17 @@ export default function TeamAnalysisPanel({
     [validMembers, selectedSeasonId, seasonRules],
   );
 
+  const seasonSelectOptions = useMemo(
+    () => [
+      { value: "", label: "仅通用排位规则（Species / Item Clause）" },
+      ...seasons.map((s) => ({
+        value: String(s.id),
+        label: `${s.seasonCode} · ${s.regulationCode}${s.regulationName && s.regulationName !== s.regulationCode ? ` (${s.regulationName})` : ""}`,
+      })),
+    ],
+    [seasons],
+  );
+
   if (validMembers.length === 0) {
     return (
       <div className="team-analysis-empty">
@@ -253,7 +279,12 @@ export default function TeamAnalysisPanel({
               <div className="ta-summary-chips">
                 {defense.majorWeaknesses.length > 0 ? (
                   defense.majorWeaknesses.map((r) => (
-                    <span key={r.typeId} className="ta-summary-chip-wrap">
+                    <span
+                      key={r.typeId}
+                      className={`ta-summary-chip-wrap${onClickWeaknessType ? " ta-summary-chip-clickable" : ""}`}
+                      onClick={onClickWeaknessType ? () => onClickWeaknessType(r.typeName) : undefined}
+                      title={onClickWeaknessType ? `点击从盒子筛选抵抗「${r.typeName}」的宝可梦` : undefined}
+                    >
                       <TypeChip type={r.typeName} size="xs" />
                       <small>{r.weakTotal}弱</small>
                     </span>
@@ -465,19 +496,13 @@ export default function TeamAnalysisPanel({
         <div className="team-analysis-body">
           <div className="ta-compliance-toolbar">
             <label className="ta-compliance-label" htmlFor="ta-season-select">校验赛制：</label>
-            <select
+            <CustomSelect
               id="ta-season-select"
               className="ta-season-select"
               value={selectedSeasonId}
-              onChange={(e) => setSelectedSeasonId(e.target.value)}
-            >
-              <option value="">仅通用排位规则（Species / Item Clause）</option>
-              {seasons.map((s) => (
-                <option key={s.id} value={String(s.id)}>
-                  {s.seasonCode} · {s.regulationCode}{s.regulationName && s.regulationName !== s.regulationCode ? ` (${s.regulationName})` : ""}
-                </option>
-              ))}
-            </select>
+              options={seasonSelectOptions}
+              onChange={setSelectedSeasonId}
+            />
             {rulesLoading && <span className="ta-rules-loading">加载赛制池…</span>}
             {seasonRules && !rulesLoading && (
               <span className="ta-rules-meta">

@@ -1,17 +1,27 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import { parseExpandParam, formatIntroducedGeneration } from "../utils/helpers.js";
+import { parseExpandParam } from "../utils/helpers.js";
 import Loading from "../components/Loading.tsx";
-import PokemonGrid from "../components/PokemonGrid.jsx";
-import GenerationTimeline from "../components/GenerationTimeline.jsx";
-import WikiLink from "../components/WikiLink.jsx";
+import AbilityDetailContent from "../components/catalog/AbilityDetailContent.jsx";
+import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
+import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
+import { useIsNarrow } from "../hooks/useIsNarrow.ts";
 
 const PAGE_SIZE = 50;
 
 export default function AbilitiesPage({ query = "", generation = "" }) {
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
+  const [detailErrors, setDetailErrors] = useState({});
+  const detailRequestsRef = useRef(new Set());
+  const mountedRef = useRef(true);
+  const isNarrow = useIsNarrow();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // 解析 URL 中的 expand 目标
   const expandTargetRef = useRef(parseExpandParam());
@@ -68,6 +78,30 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
     topSentinelRef,
   } = useInfiniteApi(abilitiesPath, { pageSize: PAGE_SIZE, initialOffset });
 
+  const loadAbilityDetail = useCallback((id) => {
+    if (detailCache[id] || detailRequestsRef.current.has(id)) return;
+    detailRequestsRef.current.add(id);
+    setDetailErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    unifiedApi(`/abilities/${id}`)
+      .then((r) => {
+        if (!mountedRef.current) return;
+        setDetailCache((prev) => ({ ...prev, [id]: r.data }));
+      })
+      .catch((err) => {
+        detailRequestsRef.current.delete(id);
+        if (!mountedRef.current) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [id]: err instanceof Error ? err.message : "请求失败",
+        }));
+      });
+  }, [detailCache]);
+
   // 首屏加载完后定位展开目标（仅一次）
   useEffect(() => {
     const expandId = expandTargetRef.current;
@@ -81,11 +115,7 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
       expandTargetRef.current = null;
       const key = target.id;
       setExpanded(key);
-      if (!detailCache[key]) {
-        unifiedApi(`/abilities/${key}`).then((r) => {
-          setDetailCache((prev) => ({ ...prev, [key]: r.data }));
-        });
-      }
+      loadAbilityDetail(key);
       requestAnimationFrame(() => {
         const el = document.querySelector(`[data-ability-id="${key}"]`);
         if (el) el.scrollIntoView({ block: "center", behavior: "instant" });
@@ -96,29 +126,56 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
         window.history.replaceState(null, "", hash.slice(0, qIdx));
       }
     }
-  }, [abilities, loading, detailCache]);
+  }, [abilities, loading, loadAbilityDetail]);
 
   // 宝可梦区域展开状态（独立于特性详情的展开）
   const [pokemonExpanded, setPokemonExpanded] = useState({});
 
   const toggleExpand = useCallback((id) => {
-    if (expanded === id) {
+    if (!isNarrow && expanded === id) {
       setExpanded(null);
       return;
     }
     setExpanded(id);
-    if (!detailCache[id]) {
-      unifiedApi(`/abilities/${id}`).then((r) => {
-        setDetailCache((prev) => ({ ...prev, [id]: r.data }));
-      });
-    }
-  }, [expanded, detailCache]);
+    loadAbilityDetail(id);
+  }, [expanded, loadAbilityDetail, isNarrow]);
 
   const togglePokemonSection = useCallback((id) => {
     setPokemonExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
   if (initialOffset === null || (loading && abilities.length === 0)) return <Loading />;
+
+  const expandedAbility = abilities.find((a) => a.id === expanded) || null;
+
+  if (isNarrow && expanded != null) {
+    return (
+      <MobileDetailShell
+        title={expandedAbility?.nameZh || "特性详情"}
+        onClose={() => setExpanded(null)}
+        listTitle="特性列表"
+        listContent={(
+          <CatalogMobileList
+            items={abilities}
+            selectedId={expanded}
+            onSelect={toggleExpand}
+            renderItem={(ability) => <strong>{ability.nameZh}</strong>}
+          />
+        )}
+      >
+        <div className="panel catalog-mobile-detail">
+          <AbilityDetailContent
+            detail={detailCache[expanded]}
+            error={detailErrors[expanded]}
+            onRetry={() => loadAbilityDetail(expanded)}
+            abilityId={expanded}
+            pokemonExpanded={!!pokemonExpanded[expanded]}
+            onTogglePokemon={togglePokemonSection}
+          />
+        </div>
+      </MobileDetailShell>
+    );
+  }
 
   return (
     <section className="ab-page">
@@ -164,61 +221,14 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
 
                 {isExpanded && (
                   <div className="ab-row-detail">
-                    {!detail ? (
-                      <Loading variant="inline" text="加载中…" />
-                    ) : (
-                      <>
-                        {/* 名称标签 */}
-                        <div className="ab-detail-names">
-                          {detail.nameJa && <span className="shared-name-tag shared-name-ja">{detail.nameJa}</span>}
-                          {detail.nameEn && <span className="shared-name-tag shared-name-en">{detail.nameEn}</span>}
-                          {detail.introducedGeneration && (
-                            <span className="shared-name-tag shared-name-gen">{formatIntroducedGeneration(detail.introducedGeneration)}</span>
-                          )}
-                          <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} />
-                        </div>
-
-                        {/* 详细效果 */}
-                        <div className="shared-detail-effect">
-                          <div className="shared-detail-effect-title">特性效果</div>
-                          <div className="shared-detail-effect-text">
-                            {detail.effectDetail || detail.description || "暂无详细说明"}
-                          </div>
-                        </div>
-
-                        {/* 世代变更 */}
-                        <GenerationTimeline generations={detail.generations} />
-
-                        {/* 拥有该特性的宝可梦 */}
-                        <div className="shared-pokemon-section">
-                          <button
-                            className={`shared-pokemon-toggle${pokemonExpanded[key] ? " shared-pokemon-toggle-open" : ""}`}
-                            onClick={() => togglePokemonSection(key)}
-                          >
-                            <span className="shared-pokemon-section-title">拥有该特性的宝可梦</span>
-                            <span className={`shared-pokemon-toggle-arrow${pokemonExpanded[key] ? " shared-pokemon-toggle-arrow-open" : ""}`}>▾</span>
-                          </button>
-                          {pokemonExpanded[key] && (
-                            <div className="shared-pokemon-content">
-                              <PokemonGrid
-                                apiPath={`/abilities/${key}/pokemon`}
-                                emptyText="暂无拥有该特性的宝可梦数据"
-                                labelFn={(p) => p.isHidden ? "隐藏特性" : null}
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* 来源 */}
-                        {detail.source?.url && (
-                          <div className="shared-source">
-                            <a href={detail.source.url} target="_blank" rel="noopener noreferrer">
-                              来源：{detail.source.title || "52Poké Wiki"}
-                            </a>
-                          </div>
-                        )}
-                      </>
-                    )}
+                    <AbilityDetailContent
+                      detail={detail}
+                      error={detailErrors[key]}
+                      onRetry={() => loadAbilityDetail(key)}
+                      abilityId={key}
+                      pokemonExpanded={!!pokemonExpanded[key]}
+                      onTogglePokemon={togglePokemonSection}
+                    />
                   </div>
                 )}
               </div>

@@ -95,7 +95,7 @@ export default function InlineStatCalculator({ baseStats, diff, mode, onChange, 
     }
   }, [mode, applyPreset]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── Apply preset from BattleTab linkage（直接填充 SP 值，不做转换） ── */
+  /* ── Apply preset from usage linkage（直接填充 SP 值，不做转换） ── */
   useEffect(() => {
     if (!applyPreset) return;
     if (applyPreset.nature) {

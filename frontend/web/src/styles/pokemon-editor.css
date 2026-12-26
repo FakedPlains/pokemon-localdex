@@ -4,6 +4,8 @@
 
 .cfg-inline-wrap {
   margin-top: 16px;
+  min-width: 0;
+  max-width: 100%;
   border-radius: var(--radius);
   background: var(--glass-l4);
   backdrop-filter: var(--blur-md);
@@ -17,34 +19,38 @@
 .cfg-toolbar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-bottom: 14px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-l3);
 }
 
 .cfg-toolbar strong {
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
   flex-shrink: 0;
 }
 
 .cfg-toolbar-search {
-  flex: 0 1 320px;
-  min-width: 0;
+  flex: 1 1 220px;
+  max-width: 340px;
+  min-width: 160px;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 0 12px;
-  height: 30px;
+  height: 32px;
   border: 1px solid rgba(0, 0, 0, 0.10);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.02);
+  background: rgba(255, 255, 255, 0.72);
   transition: border-color 200ms, background 200ms, box-shadow 200ms;
 }
 
 .cfg-toolbar-search:focus-within {
   border-color: rgba(232, 69, 60, 0.4);
-  background: rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.96);
   box-shadow: 0 0 0 3px rgba(232, 69, 60, 0.08);
 }
 
@@ -55,11 +61,17 @@
   flex-shrink: 0;
 }
 
+/* Override global nav.css input padding/width so text aligns inside the 32px pill. */
 .cfg-toolbar-search-input {
   flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
   border: none;
+  border-radius: 0;
   background: transparent;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--ink);
   outline: none;
   line-height: 1.4;
@@ -67,21 +79,27 @@
 
 .cfg-toolbar-search-input::placeholder {
   color: var(--muted);
-  opacity: 0.7;
+  opacity: 0.75;
 }
 
 .cfg-toolbar-search-clear {
   width: 18px;
   height: 18px;
+  padding: 0;
+  line-height: 1;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   border: none;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.08);
   color: var(--muted);
-  font-size: 10px;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.15s, color 0.15s;
+}
+
+.cfg-toolbar-search-clear svg {
+  display: block;
 }
 
 .cfg-toolbar-search-clear:hover {
@@ -105,29 +123,33 @@
 }
 
 .cfg-toolbar-pokemon-change {
-  padding: 3px 10px;
-  border: 1px solid var(--border-l3);
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.7);
-  font-size: 11px;
-  color: var(--accent-strong);
+  background: rgba(255, 255, 255, 0.86);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .cfg-toolbar-pokemon-change:hover {
   background: rgba(232, 69, 60, 0.08);
   border-color: rgba(232, 69, 60, 0.3);
+  color: var(--accent-strong);
 }
 
 .cfg-toolbar-name {
-  width: 140px;
+  width: 152px;
   flex-shrink: 0;
   padding: 0 12px;
   height: 30px;
-  border: 1px solid rgba(0, 0, 0, 0.10);
+  border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.02);
+  background: rgba(255, 255, 255, 0.86);
   font-size: 12px;
   color: var(--ink);
   outline: none;
@@ -209,103 +231,200 @@
   line-height: 1.2;
 }
 
-/* ── 宝可梦选择列表（横向表格） ── */
+/* ── 宝可梦选择列表（统一筛选条 + 横向数值表格） ── */
 .cfg-picker {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 0;
+  gap: 10px;
+  padding: 2px 0 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.cfg-picker-search {
+.cfg-picker-drawer {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+.cfg-picker-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 14px;
-  border: 1px solid var(--border-l3);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.8);
-  transition: border-color 0.2s;
+  flex-shrink: 0;
 }
 
-.cfg-picker-search:focus-within {
-  border-color: var(--accent);
+.cfg-picker-search-box {
+  flex: 1 1 200px;
+  min-width: 170px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.86);
+  transition: border-color 180ms, background 180ms, box-shadow 180ms;
+}
+
+.cfg-picker-search-box:focus-within {
+  border-color: rgba(232, 69, 60, 0.45);
+  background: #fff;
   box-shadow: 0 0 0 3px rgba(232, 69, 60, 0.08);
 }
 
-.cfg-picker-search-icon {
-  width: 16px;
-  height: 16px;
+.cfg-picker-search-svg {
+  width: 14px;
+  height: 14px;
   color: var(--muted);
   flex-shrink: 0;
 }
 
-.cfg-picker-input {
+/* Override global nav.css input padding/width so text centers inside the 34px search bar. */
+.cfg-picker-search-field {
   flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
   border: none;
+  border-radius: 0;
   background: transparent;
-  font-size: 14px;
+  font-size: 12.5px;
   color: var(--ink);
   outline: none;
+  line-height: 1.4;
 }
 
-.cfg-picker-input::placeholder {
+.cfg-picker-search-field::placeholder {
   color: var(--muted);
+  opacity: 0.78;
 }
 
-.cfg-picker-clear {
-  width: 20px;
-  height: 20px;
+.cfg-picker-search-clear {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  line-height: 1;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   border: none;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.08);
   color: var(--muted);
-  font-size: 11px;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.15s, color 0.15s;
 }
 
-.cfg-picker-clear:hover {
+.cfg-picker-search-clear svg {
+  display: block;
+}
+
+.cfg-picker-search-clear:hover {
   background: rgba(232, 69, 60, 0.15);
   color: var(--accent-strong);
 }
 
-.cfg-picker-count {
+.cfg-picker-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cfg-picker-select .cs-trigger {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  background: rgba(255, 255, 255, 0.86);
   font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.cfg-picker-select-source .cs-trigger {
+  border-color: rgba(232, 69, 60, 0.22);
+  background: rgba(232, 69, 60, 0.05);
+  color: var(--accent-strong);
+}
+
+.cfg-picker-format-seg {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.055);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  gap: 2px;
+}
+
+.cfg-picker-seg-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
   color: var(--muted);
-  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 150ms, color 150ms, box-shadow 150ms;
+}
+
+.cfg-picker-seg-btn:hover {
+  color: var(--ink);
+}
+
+.cfg-picker-seg-btn.is-active {
+  background: #fff;
+  color: var(--accent-strong);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
 }
 
 .cfg-picker-table-wrap {
-  max-height: 420px;
-  overflow-y: auto;
+  max-height: 440px;
+  overflow: auto;
   border: 1px solid var(--border-l3);
-  border-radius: var(--radius-sm);
-  background: var(--glass-l3);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.62);
   backdrop-filter: var(--blur-sm);
+}
+
+.cfg-picker-drawer .cfg-picker-table-wrap {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
 }
 
 .cfg-picker-table {
   width: 100%;
+  min-width: 680px;
   border-collapse: collapse;
   font-size: 13px;
   table-layout: fixed;
+}
+
+.cfg-picker-table.is-usage-mode {
+  min-width: 760px;
 }
 
 .cfg-picker-table thead {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--glass-l5);
+  background: rgba(248, 250, 252, 0.96);
   backdrop-filter: var(--blur-md);
 }
 
 .cfg-picker-table th {
-  padding: 8px 4px;
+  padding: 9px 5px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--muted);
   text-align: left;
   border-bottom: 1px solid var(--border-l3);
@@ -314,21 +433,32 @@
 }
 
 .cfg-picker-table th:first-child {
-padding-left: 18px;
+  padding-left: 10px;
 }
 
-.cfg-th-img { width: 6%; }
-.cfg-th-name { width: 12%; }
-.cfg-th-types { width: 14%; }
-.cfg-th-abilities { width: 20%; }
+/* Fixed pixel columns prevent sprite images from colliding with adjacent text inside drawers. */
+.cfg-th-rank {
+  width: 56px;
+  text-align: center;
+  cursor: pointer;
+}
+.cfg-th-img { width: 48px; }
+.cfg-th-name { width: 132px; }
+.cfg-th-types { width: 122px; }
+.cfg-th-abilities { width: auto; }
+.cfg-th-action {
+  width: 82px;
+  text-align: center;
+}
 
 .cfg-picker-table th.cfg-th-stat {
-width: 6.8%;
-text-align: center;
-cursor: pointer;
-transition: color 0.15s;
+  width: 40px;
+  text-align: center;
+  cursor: pointer;
+  transition: color 0.15s;
 }
 
+.cfg-th-rank:hover,
 .cfg-th-stat:hover {
   color: var(--ink);
 }
@@ -348,26 +478,76 @@ transition: color 0.15s;
 }
 
 .cfg-picker-row:hover {
-  background: var(--glass-l3);
+  background: rgba(232, 69, 60, 0.045);
 }
 
 .cfg-picker-row:active {
-  background: rgba(232, 69, 60, 0.1);
+  background: rgba(232, 69, 60, 0.09);
 }
 
 .cfg-picker-row td {
-padding: 6px 4px;
-border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-vertical-align: middle;
+  padding: 7px 5px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.045);
+  vertical-align: middle;
 }
 
 .cfg-picker-row td:first-child {
-padding-left: 18px;
+  padding-left: 10px;
+  padding-right: 5px;
+}
+
+.cfg-td-rank {
+  text-align: center;
+}
+
+.cfg-rank-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1.1;
+}
+
+.cfg-rank-num {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.cfg-rank-num.is-top {
+  color: var(--accent-strong);
+}
+
+.cfg-rank-delta {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cfg-rank-delta.is-up {
+  color: #16a34a;
+}
+
+.cfg-rank-delta.is-down {
+  color: #dc2626;
+}
+
+.cfg-rank-none {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cfg-td-img {
+  width: 48px;
+  text-align: center;
 }
 
 .cfg-td-img img {
-  width: 34px;
-  height: 34px;
+  display: block;
+  margin: 0 auto;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
 }
 
@@ -376,7 +556,7 @@ padding-left: 18px;
 }
 
 .cfg-td-name-zh {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ink);
   font-size: 13px;
   display: block;
@@ -392,6 +572,52 @@ padding-left: 18px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.cfg-td-form-tag {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(232, 69, 60, 0.08);
+  color: var(--accent-strong);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cfg-td-action {
+  text-align: center;
+  padding-right: 10px !important;
+}
+
+.cfg-quick-add-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 69, 60, 0.28);
+  background: rgba(232, 69, 60, 0.08);
+  color: var(--accent-strong);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms, color 150ms, border-color 150ms;
+}
+
+.cfg-quick-add-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.cfg-quick-add-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .cfg-td-types {
@@ -459,44 +685,115 @@ text-overflow: clip;
   font-size: 14px;
 }
 
-/* ── 配置区 ── */
+/* ── 步骤 2：配置编辑区 ── */
 .cfg-editor {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 12px;
 }
 
-.cfg-top {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 0;
-  align-items: stretch;
-  padding: 20px 0;
-  border-bottom: 1px solid var(--border-l3);
-  background: var(--glass-l3);
-  border-radius: var(--radius-sm);
-}
-
-.cfg-col {
+.cfg-identity-bar {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
   justify-content: space-between;
-  height: 100%;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.cfg-identity-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   min-width: 0;
 }
 
-/* 第一栏：图片 + 特性 + 道具 */
-.cfg-col-first {
-  gap: 0;
-  padding: 0 24px;
-  justify-content: flex-start;
+.cfg-identity-name {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.cfg-identity-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.cfg-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 69, 60, 0.30);
+  background: rgba(232, 69, 60, 0.08);
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms, color 150ms, border-color 150ms;
+}
+
+.cfg-preset-btn:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.cfg-preset-btn:disabled {
+  opacity: 0.55;
+  border-color: rgba(15, 23, 42, 0.10);
+  background: rgba(15, 23, 42, 0.04);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.cfg-build-grid {
+  display: grid;
+  grid-template-columns: minmax(270px, 1.1fr) minmax(250px, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.cfg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  min-width: 0;
+}
+
+.cfg-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cfg-card-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .cfg-first-inner {
   display: flex;
   gap: 14px;
-  align-items: stretch;
+  align-items: center;
   flex: 1;
 }
 
@@ -512,43 +809,48 @@ text-overflow: clip;
 .cfg-first-meta {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   flex: 1;
   min-width: 0;
-  padding-top: 0;
   justify-content: center;
 }
 
+.cfg-meta-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .cfg-preview-img {
-  width: 90px;
-  height: 90px;
+  width: 88px;
+  height: 88px;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-sm);
-  background: var(--glass-l3);
-  border: 1px solid var(--border-l3);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(15, 23, 42, 0.08);
   overflow: visible;
   position: relative;
 }
 
 .cfg-preview-img > img:first-child {
-  width: 84px;
-  height: 84px;
+  width: 80px;
+  height: 80px;
   object-fit: contain;
 }
 
 /* 道具图片叠加在宝可梦图片右下角 */
 .cfg-item-overlay {
   position: absolute;
-  bottom: -4px;
-  right: -4px;
+  bottom: -5px;
+  right: -5px;
   width: 28px;
   height: 28px;
   object-fit: contain;
-  background: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.96);
   border-radius: 50%;
-  border: 1.5px solid var(--border-l3);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  border: 1.5px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
 }
 
 .cfg-preview-empty {
@@ -558,7 +860,7 @@ text-overflow: clip;
 
 .cfg-types {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   justify-content: center;
   flex-wrap: wrap;
 }
@@ -574,32 +876,146 @@ text-overflow: clip;
   height: 12px;
 }
 
-/* 第二栏：招式 */
-.cfg-col-moves {
+/* 招式 2x2 网格 */
+.cfg-moves-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  padding: 0 24px;
-  border-left: 1px solid var(--border-l3);
-  border-right: 1px solid var(--border-l3);
-  justify-content: center;
+  flex: 1;
+  align-content: center;
 }
 
-/* ── 形态切换滑块（toolbar 内联） ── */
+.cfg-move-empty-slot {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.cfg-move-slot {
+  height: 38px;
+  padding: 0 8px 0 10px !important;
+  border-radius: 10px !important;
+}
+
+.cfg-move-clear-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  line-height: 1;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.22);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 150ms;
+}
+
+.cfg-move-clear-btn svg {
+  display: block;
+}
+
+.cfg-move-clear-btn:hover {
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.cfg-item-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cfg-item-slot-row .cfg-slot-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.cfg-slot-placeholder {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.cfg-item-selected-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cfg-slot-clear-btn {
+  width: 30px;
+  height: 34px;
+  padding: 0;
+  line-height: 1;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 150ms, color 150ms, background 150ms;
+}
+
+.cfg-slot-clear-btn svg {
+  display: block;
+}
+
+.cfg-slot-clear-btn:hover {
+  border-color: rgba(232, 69, 60, 0.35);
+  background: rgba(232, 69, 60, 0.08);
+  color: var(--accent-strong);
+}
+
+.cfg-inline-clear-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  line-height: 1;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cfg-inline-clear-btn svg {
+  display: block;
+}
+
+.cfg-inline-clear-btn:hover {
+  background: rgba(232, 69, 60, 0.15);
+  color: var(--accent-strong);
+}
+
+/* ── 形态切换滑块（身份栏内联） ── */
 .cfg-form-slider-inline {
   display: inline-flex;
-  background: rgba(0, 0, 0, 0.06);
-  border-radius: 6px;
+  flex-wrap: wrap;
+  background: rgba(15, 23, 42, 0.055);
+  border-radius: 8px;
   padding: 2px;
-  gap: 1px;
-  margin-left: 8px;
-  vertical-align: middle;
+  gap: 2px;
 }
 
 .cfg-form-slider-item {
   padding: 3px 10px;
   border: none;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
-  font-size: 11px;
+  font-size: 11.5px;
+  font-weight: 600;
   color: var(--muted);
   cursor: pointer;
   transition: all 0.15s ease;
@@ -610,31 +1026,33 @@ text-overflow: clip;
 
 .cfg-form-slider-item:hover {
   color: var(--ink);
-  background: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.65);
 }
 
 .cfg-form-slider-active {
   background: #fff;
   color: var(--ink);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06);
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 /* ── 闪光标识（图片左上角，圆形容器，与道具风格统一） ── */
 .cfg-shiny-badge {
   position: absolute;
-  top: -4px;
-  left: -4px;
-  width: 28px;
-  height: 28px;
+  top: -5px;
+  left: -5px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  line-height: 1;
   display: grid;
   place-items: center;
-  font-size: 14px;
+  font-size: 13px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.94);
   border: 1.5px solid var(--border-l3);
   cursor: pointer;
-  opacity: 0.6;
+  opacity: 0.7;
   transition: all 0.2s;
   user-select: none;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
@@ -642,7 +1060,7 @@ text-overflow: clip;
 
 .cfg-shiny-badge:hover {
   opacity: 1;
-  transform: scale(1.12);
+  transform: scale(1.1);
   border-color: #f5c842;
   box-shadow: 0 2px 8px rgba(245, 200, 66, 0.3);
 }
@@ -662,42 +1080,29 @@ text-overflow: clip;
 
 .cfg-section-label {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-top: 0;
-  margin-bottom: 2px;
-}
-
-.cfg-section-mode-badge {
-  font-size: 9px;
-  background: linear-gradient(135deg, #7c3aed 0%, #a78bfa 100%);
-  color: #fff;
-  padding: 1px 4px;
-  border-radius: 4px;
-  margin-left: 4px;
-  text-transform: none;
-  letter-spacing: 0;
-  vertical-align: middle;
+  letter-spacing: 0.4px;
 }
 
 .cfg-ability-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
 }
-
 
 /* 通用 slot 按钮 */
 .cfg-slot-btn {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
-  padding: 7px 12px;
-  border: 1px solid var(--border-l3);
-  border-radius: var(--radius-sm);
-  background: var(--glass-l3);
-  font-size: 13px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--ink);
   text-align: left;
   cursor: pointer;
@@ -706,19 +1111,12 @@ text-overflow: clip;
 
 .cfg-slot-btn:hover {
   border-color: var(--accent);
-  background: var(--glass-l2);
+  background: #fff;
 }
 
-.cfg-slot-btn.cfg-slot-active {
-  border-color: var(--accent);
-  background: rgba(232, 69, 60, 0.06);
-  box-shadow: 0 0 0 2px rgba(232, 69, 60, 0.1);
-}
-
-/* 道具锁定态 */
 .cfg-slot-btn.cfg-slot-locked {
   cursor: not-allowed;
-  opacity: 0.65;
+  opacity: 0.7;
   background: rgba(0, 0, 0, 0.04);
   border-color: var(--border-l3);
   border-style: dashed;
@@ -728,85 +1126,181 @@ text-overflow: clip;
 .cfg-section-lock-badge {
   display: inline-block;
   margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.07);
   font-size: 10px;
-  font-weight: 500;
-  color: #888;
+  font-weight: 600;
+  color: var(--muted);
   vertical-align: middle;
-  letter-spacing: 0;
-  text-transform: none;
 }
 
-/* 第三栏：能力值概览 */
-.cfg-col-stats {
+/* ── 能力值与性格摘要卡 ── */
+.cfg-card-stats {
   cursor: pointer;
-  padding: 0 24px;
-  transition: background 0.15s;
-  justify-content: center;
+  transition: border-color 180ms, box-shadow 180ms;
 }
 
-.cfg-col-stats:hover {
-  background: rgba(255, 255, 255, 0.3);
+.cfg-card-stats:hover {
+  border-color: rgba(232, 69, 60, 0.35);
 }
 
-.cfg-stats-mini {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: 1;
-  justify-content: center;
+.cfg-card-stats.is-expanded {
+  border-color: rgba(232, 69, 60, 0.45);
+  box-shadow: 0 0 0 3px rgba(232, 69, 60, 0.07);
 }
 
-.cfg-stat-row {
+.cfg-stats-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cfg-stats-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cfg-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.07);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cfg-mode-pill.is-champions {
+  background: linear-gradient(135deg, #7c3aed 0%, #9333ea 100%);
+  color: #fff;
+}
+
+.cfg-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.cfg-stat-chip-muted {
+  color: var(--muted);
+}
+
+.cfg-nature-mod {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-left: 3px;
+}
+
+.cfg-stats-toggle-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 69, 60, 0.25);
+  background: rgba(232, 69, 60, 0.07);
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms, color 150ms;
+}
+
+.cfg-stats-toggle-btn:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.cfg-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cfg-stat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(248, 250, 252, 0.85);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.cfg-stat-cell-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 4px;
 }
 
 .cfg-stat-name {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  color: var(--ink);
-  width: 28px;
-  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cfg-stat-name.is-up {
+  color: #dc2626;
+}
+
+.cfg-stat-name.is-down {
+  color: #2563eb;
 }
 
 .cfg-stat-bar {
-  flex: 1;
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.08);
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
   overflow: hidden;
 }
 
 .cfg-stat-fill {
   height: 100%;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--accent);
-  transition: width 0.3s;
+  transition: width 0.28s;
 }
 
-.cfg-stat-row:nth-child(1) .cfg-stat-fill { background: #8AC654; }
-.cfg-stat-row:nth-child(2) .cfg-stat-fill { background: #F8CB3C; }
-.cfg-stat-row:nth-child(3) .cfg-stat-fill { background: #D98837; }
-.cfg-stat-row:nth-child(4) .cfg-stat-fill { background: #59C3D0; }
-.cfg-stat-row:nth-child(5) .cfg-stat-fill { background: #5890CD; }
-.cfg-stat-row:nth-child(6) .cfg-stat-fill { background: #A456D0; }
+.cfg-stat-fill-hp { background: #8AC654; }
+.cfg-stat-fill-atk { background: #F5B82E; }
+.cfg-stat-fill-def { background: #D98837; }
+.cfg-stat-fill-spa { background: #59C3D0; }
+.cfg-stat-fill-spd { background: #5890CD; }
+.cfg-stat-fill-spe { background: #A456D0; }
 
 .cfg-stat-val {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 800;
   color: var(--ink);
-  opacity: 0.8;
-  width: 24px;
-  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-.cfg-stat-total {
-  font-size: 12px;
-  color: var(--ink);
-  text-align: center;
+.cfg-stat-invested {
+  font-size: 10.5px;
   font-weight: 600;
-  margin-top: 2px;
+  color: rgba(15, 23, 42, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+
+.cfg-stat-invested.has-val {
+  color: var(--accent-strong);
+  font-weight: 700;
 }
 
 /* ── 道具搜索框（内联在道具位置） ── */
@@ -864,6 +1358,8 @@ text-overflow: clip;
   font-size: 12px;
   padding: 2px 4px;
   border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.15s, background 0.15s;
 }
 
@@ -985,25 +1481,57 @@ text-overflow: clip;
 }
 
 .cfg-panel-title {
-  font-size: 14px;
-  font-weight: 600;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
   flex: 1;
+}
+
+.cfg-panel-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.cfg-panel-clear-action {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 69, 60, 0.25);
+  background: rgba(232, 69, 60, 0.07);
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cfg-panel-clear-action:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
 }
 
 .cfg-panel-close {
   width: 28px;
   height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  padding: 0;
+  display: grid;
+  place-items: center;
   border: none;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.06);
   color: var(--muted);
   cursor: pointer;
-  font-size: 14px;
   line-height: 1;
-  transition: background 0.15s;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+
+.cfg-panel-close svg {
+  display: block;
 }
 
 .cfg-panel-close:hover {
@@ -1068,12 +1596,12 @@ text-overflow: clip;
   align-items: center;
   gap: 6px;
   border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   padding: 0 10px;
   background: var(--glass-l5);
   backdrop-filter: var(--blur-sm);
   box-shadow: 0 0 0 2px rgba(232, 69, 60, 0.1);
-  height: 35px;
+  height: 38px;
   box-sizing: border-box;
 }
 
@@ -1116,6 +1644,8 @@ text-overflow: clip;
   font-size: 12px;
   padding: 2px 4px;
   border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.15s, background 0.15s;
 }
 
@@ -1127,11 +1657,12 @@ text-overflow: clip;
 /* ── 招式面板表格 ── */
 .cfg-move-panel-wrap {
   max-height: 280px;
-  overflow-y: auto;
+  overflow: auto;
 }
 
 .cfg-move-panel-table {
   width: 100%;
+  min-width: 560px;
   border-collapse: collapse;
   font-size: 13px;
   table-layout: fixed;
@@ -1177,10 +1708,10 @@ padding-left: 16px;
 .cfg-move-panel-table .cfg-mtd-cat,
 .cfg-move-panel-table .cfg-mtd-num { text-align: center; }
 
-.cfg-mth-name { width: 13%; }
-.cfg-mth-type { width: 10%; }
-.cfg-mth-cat { width: 5%; }
-.cfg-mth-num { width: 7%; }
+.cfg-mth-name { width: 112px; }
+.cfg-mth-type { width: 82px; }
+.cfg-mth-cat { width: 44px; }
+.cfg-mth-num { width: 46px; }
 .cfg-mth-desc { width: auto; overflow: hidden; }
 
 .cfg-move-panel-table .cfg-mtd-desc {
@@ -1271,24 +1802,60 @@ padding-left: 16px;
   white-space: nowrap;
 }
 
-/* ── 底部操作栏 ── */
+/* ── 底部操作栏（内联与抽屉共用主次胶囊按钮） ── */
 .cfg-actions {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  margin-top: 12px;
-  padding-top: 10px;
+  margin-top: 4px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-l3);
 }
 
-.cfg-actions button {
-  padding: 6px 14px;
-  font-size: 12px;
-  border-radius: 8px;
+.cfg-action-primary {
+  height: 36px;
+  padding: 0 20px;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
 }
 
-.cfg-actions button.secondary {
-  padding: 6px 14px;
-  font-size: 12px;
-  border-radius: 8px;
+.cfg-action-primary:hover {
+  background: var(--accent-strong);
+}
+
+.cfg-action-secondary {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cfg-action-secondary:hover {
+  background: #fff;
+  border-color: rgba(232, 69, 60, 0.35);
+  color: var(--accent-strong);
+}
+
+@media (max-width: 720px) {
+  .cfg-build-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cfg-stats-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 

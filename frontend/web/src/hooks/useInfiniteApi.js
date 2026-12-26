@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
+import { createBidirectionalCoordinator, isAbortError } from "../utils/latestRequest.ts";
 
 /**
  * 瀑布流分页 hook —— 基于 offset/limit 的无限滚动加载。
@@ -30,7 +31,10 @@ export function useInfiniteApi(basePath, options = {}) {
   const topSentinelRef = useRef(null);  // 顶部哨兵
   const nextOffsetRef = useRef(0);      // 下一次向下加载的 offset
   const prevOffsetRef = useRef(0);      // 下一次向上加载的起始点（向下数）
-  const fetchIdRef = useRef(0);         // 防止竞态
+  const coordinatorRef = useRef(null);  // 会话代际 + 方向独立锁，避免上下并发互锁
+  if (!coordinatorRef.current) {
+    coordinatorRef.current = createBidirectionalCoordinator();
+  }
 
   // 构建带分页参数的完整 URL
   const buildUrl = useCallback((offset) => {
@@ -38,16 +42,21 @@ export function useInfiniteApi(basePath, options = {}) {
     return `${basePath}${sep}limit=${pageSize}&offset=${offset}`;
   }, [basePath, pageSize]);
 
-  // 加载一页数据（向下）
-  const fetchPageDown = useCallback(async (offset, isFirstLoad) => {
-    const id = ++fetchIdRef.current;
+  // 加载一页数据（向下或首屏）
+  const fetchPageDown = useCallback(async (offset, isFirstLoad, expectedEpoch) => {
+    const coordinator = coordinatorRef.current;
+    const ticket = isFirstLoad
+      ? coordinator.startFirst(expectedEpoch)
+      : coordinator.startDown();
+    if (!ticket) return;
+
     if (isFirstLoad) setLoading(true);
     else setLoadingMore(true);
     setError(null);
 
     try {
-      const result = await unifiedApi(buildUrl(offset));
-      if (id !== fetchIdRef.current) return; // 竞态丢弃
+      const result = await unifiedApi(buildUrl(offset), { signal: ticket.signal });
+      if (!ticket.isCurrent()) return;
 
       const newItems = result.data || [];
       const newTotal = result.total ?? 0;
@@ -62,12 +71,16 @@ export function useInfiniteApi(basePath, options = {}) {
       setHasMore(newHasMore);
       nextOffsetRef.current = offset + newItems.length;
     } catch (err) {
-      if (id !== fetchIdRef.current) return;
+      if (!ticket.isCurrent() || isAbortError(err)) return;
       setError(err);
     } finally {
-      if (id === fetchIdRef.current) {
-        setLoading(false);
-        setLoadingMore(false);
+      ticket.finish();
+      if (ticket.isCurrent()) {
+        if (isFirstLoad) {
+          setLoading(false);
+        } else {
+          setLoadingMore(false);
+        }
       }
     }
   }, [buildUrl]);
@@ -76,7 +89,9 @@ export function useInfiniteApi(basePath, options = {}) {
   const fetchPageUp = useCallback(async () => {
     if (prevOffsetRef.current <= 0) return;
 
-    const id = ++fetchIdRef.current;
+    const ticket = coordinatorRef.current.startUp();
+    if (!ticket) return;
+
     setLoadingPrev(true);
     setError(null);
 
@@ -88,8 +103,8 @@ export function useInfiniteApi(basePath, options = {}) {
     try {
       const sep = basePath.includes("?") ? "&" : "?";
       const url = `${basePath}${sep}limit=${count}&offset=${start}`;
-      const result = await unifiedApi(url);
-      if (id !== fetchIdRef.current) return;
+      const result = await unifiedApi(url, { signal: ticket.signal });
+      if (!ticket.isCurrent()) return;
 
       const newItems = result.data || [];
 
@@ -110,10 +125,11 @@ export function useInfiniteApi(basePath, options = {}) {
         }
       });
     } catch (err) {
-      if (id !== fetchIdRef.current) return;
+      if (!ticket.isCurrent() || isAbortError(err)) return;
       setError(err);
     } finally {
-      if (id === fetchIdRef.current) {
+      ticket.finish();
+      if (ticket.isCurrent()) {
         setLoadingPrev(false);
       }
     }
@@ -122,18 +138,30 @@ export function useInfiniteApi(basePath, options = {}) {
   // basePath 或 initialOffset 变化时重置并加载首页。
   // 当 initialOffset 尚未确定（null/undefined）时不发起请求，避免多打一次 offset=0 的列表查询。
   useEffect(() => {
+    const coordinator = coordinatorRef.current;
+    const epoch = coordinator.beginSession();
+    setLoadingMore(false);
+    setLoadingPrev(false);
+
     if (initialOffset == null) {
       // 起始位置未就绪：保持首屏 loading，不发请求
       setLoading(true);
-      return;
+      return () => {
+        coordinator.beginSession();
+      };
     }
+
     nextOffsetRef.current = initialOffset;
     prevOffsetRef.current = initialOffset;
     setData([]);
     setTotal(0);
     setHasMore(false);
     setHasPrev(initialOffset > 0);
-    fetchPageDown(initialOffset, true);
+    fetchPageDown(initialOffset, true, epoch);
+
+    return () => {
+      coordinator.beginSession();
+    };
   }, [fetchPageDown, initialOffset]);
 
   // 加载更多（向下）
@@ -190,13 +218,16 @@ export function useInfiniteApi(basePath, options = {}) {
 
   // 手动重置
   const reset = useCallback(() => {
+    const epoch = coordinatorRef.current.beginSession();
+    setLoadingMore(false);
+    setLoadingPrev(false);
     nextOffsetRef.current = 0;
     prevOffsetRef.current = 0;
     setData([]);
     setTotal(0);
     setHasMore(false);
     setHasPrev(false);
-    fetchPageDown(0, true);
+    fetchPageDown(0, true, epoch);
   }, [fetchPageDown]);
 
   return {

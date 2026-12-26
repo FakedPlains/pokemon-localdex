@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { proxyImageUrl } from "../utils/imageProxy.js";
+import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 
 // ── 类型定义 ──
 
@@ -66,6 +67,7 @@ export default function GlobalSearch({ route, onQueryChange, placeholder }: Glob
   const composingRef = useRef(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pageDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestGuardRef = useRef(createLatestRequestGuard());
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -83,9 +85,11 @@ export default function GlobalSearch({ route, onQueryChange, placeholder }: Glob
 
   // 切换页面时清空
   useEffect(() => {
+    requestGuardRef.current.invalidate();
     setInputValue("");
     setResults(null);
     setShowDropdown(false);
+    setLoading(false);
     setActiveIndex(-1);
     onQueryChange("");
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -104,9 +108,11 @@ export default function GlobalSearch({ route, onQueryChange, placeholder }: Glob
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // 清理 debounce
+  // 清理 debounce 与在途请求
   useEffect(() => {
+    const guard = requestGuardRef.current;
     return () => {
+      guard.invalidate();
       if (debounceRef.current) clearTimeout(debounceRef.current);
       if (pageDebounceRef.current) clearTimeout(pageDebounceRef.current);
     };
@@ -114,20 +120,28 @@ export default function GlobalSearch({ route, onQueryChange, placeholder }: Glob
 
   const fetchResults = useCallback(async (query: string) => {
     if (!query.trim()) {
+      requestGuardRef.current.invalidate();
       setResults(null);
       setShowDropdown(false);
       setLoading(false);
       return;
     }
+    const token = requestGuardRef.current.next();
     setLoading(true);
     try {
-      const res = await unifiedApi(`/search?q=${encodeURIComponent(query.trim())}&limit=5`);
+      const res = await unifiedApi(`/search?q=${encodeURIComponent(query.trim())}&limit=5`, {
+        signal: token.signal,
+      });
+      if (!token.isCurrent()) return;
       setResults(normalizeResults(res.data));
       setShowDropdown(true);
-    } catch {
+    } catch (err) {
+      if (!token.isCurrent() || isAbortError(err)) return;
       setResults(null);
     } finally {
-      setLoading(false);
+      if (token.isCurrent()) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -168,9 +182,13 @@ export default function GlobalSearch({ route, onQueryChange, placeholder }: Glob
   }, [fetchResults, onQueryChange]);
 
   const handleClear = useCallback(() => {
+    requestGuardRef.current.invalidate();
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (pageDebounceRef.current) clearTimeout(pageDebounceRef.current);
     setInputValue("");
     setResults(null);
     setShowDropdown(false);
+    setLoading(false);
     setActiveIndex(-1);
     onQueryChange("");
     inputRef.current?.focus();

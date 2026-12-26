@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { unifiedApi } from "../../utils/api.js";
+import { isAbortError } from "../../utils/latestRequest.ts";
 import Loading from "../Loading.tsx";
 
 //  子组件：招式槽位面板（4个招式，样式与盒子一致）
@@ -74,11 +75,20 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
   // 搜索招式（防抖，走 /moves API）
   useEffect(() => {
     if (editingSlot === null) return;
-    if (!query.trim()) { setSearchResults(null); return; }
+    if (!query.trim()) {
+      setSearchResults(null);
+      setLoading(false);
+      return;
+    }
     if (searchTimer.current) clearTimeout(searchTimer.current);
+    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     searchTimer.current = setTimeout(() => {
-      unifiedApi(`/moves?q=${encodeURIComponent(query.trim())}&limit=50`).then((r) => {
+      unifiedApi(`/moves?q=${encodeURIComponent(query.trim())}&limit=50`, {
+        signal: controller.signal,
+      }).then((r) => {
+        if (cancelled) return;
         setSearchResults((r.data || []).map((m) => ({
           value: m.nameZh || String(m.id),
           label: m.nameZh || String(m.id),
@@ -91,9 +101,17 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
           moveDescription: m.description || "",
         })));
         setLoading(false);
-      }).catch(() => { setSearchResults([]); setLoading(false); });
+      }).catch((err) => {
+        if (cancelled || isAbortError(err)) return;
+        setSearchResults([]);
+        setLoading(false);
+      });
     }, 300);
-    return () => { if (searchTimer.current) clearTimeout(searchTimer.current); };
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+    };
   }, [query, editingSlot]);
 
   // 点击外部关闭编辑

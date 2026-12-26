@@ -1,513 +1,791 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import ViewToggle from "../components/ViewToggle.jsx";
-import { createDraftMember, createDefaultStats } from "../utils/helpers.js";
-import {
-  getBox, saveBoxConfig, deleteBoxConfig, duplicateBoxConfig,
-  getTeams, saveTeam, deleteTeam,
-  resolveTeamMembers
-} from "../utils/teamStorage.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTeamsStore, useBoxStore } from "../hooks/useBoxStore.ts";
+import { useIsNarrow, useCanDockBox } from "../hooks/useIsNarrow.ts";
+import { useBoxWorkspace } from "../contexts/BoxWorkspaceContext.tsx";
 import { useToast } from "../components/Toast.jsx";
+import { unifiedApi } from "../utils/api.js";
+import { createDraftMember } from "../utils/helpers.js";
+import {
+  createTeamMemberSnapshot,
+  deleteTeam,
+  duplicateTeam,
+  getBoxConfig,
+  resolveTeamMembers,
+  saveTeam,
+  syncMemberToBox,
+} from "../utils/teamStorage.js";
+import { flyPokemonToBox, flyPokemonToTarget } from "../utils/boxFly.ts";
+import { hydrateConfigSync, useHydratedConfigs } from "../utils/entityHydration.ts";
+import {
+  buildConfigWithUsagePreset,
+  getCachedChampionsSeasons,
+  loadChampionsSeasons,
+  saveDamageTransfer,
+} from "../utils/usagePreset.ts";
 import CustomSelect from "../components/CustomSelect.jsx";
-import { BOX_SORT_OPTIONS, getDisplayedBoxConfigs } from "../components/teams/boxSort.ts";
-import BoxCard from "../components/teams/BoxCard.jsx";
-import BoxListRow from "../components/teams/BoxListRow.jsx";
-import PokemonConfigInlineEditor from "../components/teams/PokemonConfigInlineEditor.jsx";
-import TeamCard from "../components/teams/TeamCard.jsx";
-import TeamSlot from "../components/teams/TeamSlot.jsx";
+import SideDrawer from "../components/layout/SideDrawer.tsx";
+import TeamSidebar from "../components/teams/TeamSidebar.tsx";
+import TeamHealthBar from "../components/teams/TeamHealthBar.tsx";
+import TeamMemberSlot from "../components/teams/TeamMemberSlot.tsx";
+import TeamInlineMemberEditor from "../components/teams/TeamInlineMemberEditor.tsx";
 import TeamAnalysisPanel from "../components/teams/TeamAnalysisPanel.tsx";
 import TeamImportExportModal from "../components/teams/TeamImportExportModal.tsx";
-import Modal from "../components/Modal.tsx";
-
-// ══════════════════════════════════════════════
-//  主页面
-// ══════════════════════════════════════════════
 
 export default function TeamsPage() {
   const toast = useToast();
-  const [boxConfigs, setBoxConfigs] = useState([]);
-  const [editingConfig, setEditingConfig] = useState(null);
-  const [isNewConfig, setIsNewConfig] = useState(false);
+  const isNarrow = useIsNarrow();
+  const canDockBox = useCanDockBox();
+  const { teams } = useTeamsStore();
+  const { box } = useBoxStore();
+  const {
+    drawerOpen,
+    openBoxDrawer,
+    toggleBoxDrawer,
+    registerTeamBridge,
+  } = useBoxWorkspace();
 
-  const [teams, setTeams] = useState([]);
-  const [editingTeam, setEditingTeam] = useState(null);
-  const [isNewTeam, setIsNewTeam] = useState(false);
-  const [inlineEditSlot, setInlineEditSlot] = useState(null);
-  const [inlineEditDraft, setInlineEditDraft] = useState(null);
-  const [inlineEditIsNew, setInlineEditIsNew] = useState(false); // true=新建空槽位, false=编辑已有成员
-  const [inlinePickerSearch, setInlinePickerSearch] = useState("");
-  const inlineEditorRef = useRef(null);
-
-  const [activeTab, setActiveTab] = useState("box");
-  const [boxViewMode, setBoxViewMode] = useState("card"); // "card" | "list"
-  const [boxSearch, setBoxSearch] = useState("");
-  const [boxSortMode, setBoxSortMode] = useState("current");
-  const [pickerSearch, setPickerSearch] = useState("");
-  const [analyzingTeam, setAnalyzingTeam] = useState(null);
-  const [showEditorAnalysis, setShowEditorAnalysis] = useState(true);
+  const [activeTeamId, setActiveTeamId] = useState(() => teams[0]?.teamId || "");
+  const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
+  const [analysisTab, setAnalysisTab] = useState("defense");
+  const [highlightedSlot, setHighlightedSlot] = useState(null);
+  const [inlineEditor, setInlineEditor] = useState(null); // { slot, isNew, memberId?, sourceConfigId?, draft }
   const [ioModalOpen, setIoModalOpen] = useState(false);
   const [ioModalMode, setIoModalMode] = useState("import");
   const [ioModalTeamId, setIoModalTeamId] = useState("");
 
-  const editorRef = useRef(null);
-  const teamEditorRef = useRef(null);
+  // Champions 赛季列表与规则（用于健康条实时合规校验与新建成员使用率榜单）
+  const [seasons, setSeasons] = useState(() => getCachedChampionsSeasons() || []);
+  const [seasonsLoading, setSeasonsLoading] = useState(() => getCachedChampionsSeasons() === null);
+  const [quickAddingInlineKey, setQuickAddingInlineKey] = useState(null);
+  const [seasonRulesCache, setSeasonRulesCache] = useState({});
 
   useEffect(() => {
-    setBoxConfigs(getBox());
-    setTeams(getTeams());
-
-    // 监听迁移完成事件，刷新数据
-    const handleMigrationDone = () => {
-      setBoxConfigs(getBox());
-      setTeams(getTeams());
-    };
-    window.addEventListener("localdex-migration-done", handleMigrationDone);
-    return () => window.removeEventListener("localdex-migration-done", handleMigrationDone);
+    const cached = getCachedChampionsSeasons();
+    if (cached !== null) {
+      setSeasons(cached);
+      setSeasonsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSeasonsLoading(true);
+    loadChampionsSeasons()
+      .then((list) => {
+        if (!cancelled) {
+          setSeasons(list);
+          setSeasonsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSeasonsLoading(false);
+      });
+    return () => { cancelled = true; };
   }, []);
 
-  // 新建/编辑时自动滚动到编辑区域（仅在首次打开编辑器时触发，避免输入时反复滚动）
-  const prevEditingConfigRef = useRef(null);
+  // 自动保持 activeTeamId 有效
   useEffect(() => {
-    const wasEditing = prevEditingConfigRef.current != null;
-    const isEditing = editingConfig != null;
-    prevEditingConfigRef.current = editingConfig;
-    // 只在从"未编辑"切换到"编辑中"时滚动
-    if (isEditing && !wasEditing && editorRef.current) {
-      setTimeout(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+    if (teams.length === 0) {
+      if (activeTeamId) setActiveTeamId("");
+      return;
     }
-  }, [editingConfig]);
-
-  const prevEditingTeamRef = useRef(null);
-  useEffect(() => {
-    const wasEditing = prevEditingTeamRef.current != null;
-    const isEditing = editingTeam != null;
-    prevEditingTeamRef.current = editingTeam;
-    if (isEditing && !wasEditing && teamEditorRef.current) {
-      setTimeout(() => teamEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+    if (!activeTeamId || !teams.some((t) => t.teamId === activeTeamId)) {
+      setActiveTeamId(teams[0].teamId);
     }
-  }, [editingTeam]);
+  }, [teams, activeTeamId]);
 
-  const refreshBox = useCallback(() => setBoxConfigs(getBox()), []);
-  const refreshTeams = useCallback(() => setTeams(getTeams()), []);
+  // 汇总全部队伍成员做单次批量水合（覆盖左侧栏缩略图 + 当前队伍 + 联防分析）
+  const allTeamMembersFlat = useMemo(() => {
+    const flat = [];
+    for (const t of teams) {
+      const resolved = resolveTeamMembers(t);
+      for (const m of resolved) {
+        flat.push({ ...m, __teamId: t.teamId });
+      }
+    }
+    return flat;
+  }, [teams]);
 
-  const displayedBoxConfigs = useMemo(
-    () => getDisplayedBoxConfigs(boxConfigs, boxSearch, boxSortMode),
-    [boxConfigs, boxSearch, boxSortMode]
+  const { items: allHydratedMembers } = useHydratedConfigs(allTeamMembersFlat);
+
+  const hydratedMembersByTeam = useMemo(() => {
+    const map = new Map();
+    for (const m of allHydratedMembers) {
+      const tid = m.__teamId;
+      if (!tid) continue;
+      const arr = map.get(tid) || [];
+      arr.push(m);
+      map.set(tid, arr);
+    }
+    return map;
+  }, [allHydratedMembers]);
+
+  const activeTeam = useMemo(
+    () => teams.find((t) => t.teamId === activeTeamId) || null,
+    [teams, activeTeamId],
   );
 
-  // ── 盒子操作 ──
-  const handleNewConfig = useCallback(() => { setEditingConfig(createDraftMember()); setIsNewConfig(true); }, []);
-  const handleEditConfig = useCallback((config) => { setEditingConfig({ ...config }); setIsNewConfig(false); }, []);
-  const handleSaveConfig = useCallback(() => {
-    if (!editingConfig?.pokemonId) { toast.error("请先选择一只宝可梦。"); return; }
-    const configToSave = { ...editingConfig };
-    // 如果没有填写配置名称，默认使用宝可梦名称
-    const baseName = configToSave.configName?.trim() || configToSave.nameZh || configToSave.pokemonId || "未命名";
-    // 检查盒子中是否已有同名配置（排除自身）
-    const currentBox = getBox();
-    const existingNames = currentBox
-      .filter((c) => c.configId !== configToSave.configId)
-      .map((c) => c.configName || c.nameZh || c.pokemonId || "");
-    let finalName = baseName;
-    if (existingNames.includes(finalName)) {
-      let seq = 2;
-      while (existingNames.includes(`${baseName} ${seq}`)) seq++;
-      finalName = `${baseName} ${seq}`;
-    }
-    configToSave.configName = finalName;
-    saveBoxConfig(configToSave); refreshBox(); setEditingConfig(null); setIsNewConfig(false);
-  }, [editingConfig, refreshBox]);
-  const handleDeleteConfig = useCallback((configId) => { if (!window.confirm("确定删除这个配置吗？")) return; deleteBoxConfig(configId); refreshBox(); }, [refreshBox]);
-  const handleDuplicateConfig = useCallback((configId) => { duplicateBoxConfig(configId); refreshBox(); }, [refreshBox]);
-  const handleCancelEdit = useCallback(() => { setEditingConfig(null); setIsNewConfig(false); }, []);
-  const handleEditingConfigChange = useCallback((updater) => { setEditingConfig((prev) => (typeof updater === "function" ? updater(prev) : updater)); }, []);
+  const activeMembers = useMemo(
+    () => (activeTeam ? (hydratedMembersByTeam.get(activeTeam.teamId) || []) : []),
+    [activeTeam, hydratedMembersByTeam],
+  );
 
-  // ── 队伍操作 ──
-  const handleNewTeam = useCallback(() => { setEditingTeam({ teamId: "", name: "", format: "singles", members: [] }); setIsNewTeam(true); setInlineEditSlot(null); setInlineEditDraft(null); }, []);
-  const handleEditTeam = useCallback((team) => { setEditingTeam({ ...team, members: resolveTeamMembers(team) }); setIsNewTeam(false); setInlineEditSlot(null); setInlineEditDraft(null); }, []);
-  const handleSaveTeam = useCallback(() => {
-    if (!editingTeam) return;
-    if (!editingTeam.name?.trim()) { toast.error("请输入队伍名称。"); return; }
-    const validMembers = (editingTeam.members || []).filter((m) => m && m.pokemonId);
-    if (validMembers.length === 0) { toast.error("请至少添加一只宝可梦。"); return; }
-    const membersToSave = validMembers.map((m, i) => {
-      if (m.configId) return { slot: i + 1, configId: m.configId };
-      return {
-        slot: i + 1, pokemonId: m.pokemonId, nameZh: m.nameZh, level: Number(m.level || 50),
-        formKey: m.formKey || "", formName: m.formName || "",
-        itemId: m.itemId || "", itemName: m.itemName || "", itemImageUrl: m.itemImageUrl || "",
-        abilityId: m.abilityId || "", abilityName: m.abilityName || "", nature: m.nature || "认真",
-        moves: (m.moves || []).filter(Boolean), _movesInfo: m._movesInfo || undefined,
-        ivs: { ...createDefaultStats("iv"), ...(m.ivs || {}) },
-        evs: { ...createDefaultStats("ev"), ...(m.evs || {}) },
-        statMode: m.statMode || "classic", sps: m.sps || {}, champNature: m.champNature || m.nature || "认真",
-        imageUrl: m.imageUrl || "", shinyImageUrl: m.shinyImageUrl || "", isShiny: m.isShiny || false,
-        primaryType: m.primaryType || "", secondaryType: m.secondaryType || "",
-        baseStats: m.baseStats || null,
-      };
-    });
-    saveTeam({ ...editingTeam, members: membersToSave }); refreshTeams(); setEditingTeam(null); setIsNewTeam(false); setInlineEditSlot(null); setInlineEditDraft(null);
-  }, [editingTeam, refreshTeams]);
-  const handleDeleteTeam = useCallback((teamId) => { if (!window.confirm("确定删除这支队伍吗？")) return; deleteTeam(teamId); refreshTeams(); }, [refreshTeams]);
-  const handleCancelTeamEdit = useCallback(() => { setEditingTeam(null); setIsNewTeam(false); setInlineEditSlot(null); setInlineEditDraft(null); }, []);
-  const handleSelectFromBox = useCallback((slot, configId) => {
-    if (!editingTeam) return;
-    const config = boxConfigs.find((c) => c.configId === configId);
-    if (!config) return;
-    const members = [...(editingTeam.members || [])];
-    // 检查是否已存在相同宝可梦（排除当前槽位）
-    const duplicate = members.find((m) => m.slot !== slot && m.pokemonId === config.pokemonId);
-    if (duplicate) {
-      toast.error(`队伍中已存在「${config.nameZh || config.pokemonId}」，不能重复添加同一宝可梦。`);
-      return;
-    }
-    const idx = members.findIndex((m) => m.slot === slot);
-    const newMember = { ...config, slot, configId };
-    if (idx >= 0) members[idx] = newMember; else members.push(newMember);
-    setEditingTeam({ ...editingTeam, members });
-  }, [editingTeam, boxConfigs]);
-  const handleRemoveMember = useCallback((slot) => {
-    if (!editingTeam) return;
-    const remaining = (editingTeam.members || []).filter((m) => m.slot !== slot);
-    // 重新排列 slot 编号，保持紧凑
-    const reindexed = remaining.sort((a, b) => (a.slot || 0) - (b.slot || 0)).map((m, i) => ({ ...m, slot: i + 1 }));
-    setEditingTeam({ ...editingTeam, members: reindexed });
-  }, [editingTeam]);
-  const handleStartInlineEdit = useCallback((slot) => { setInlineEditSlot(slot); setInlineEditDraft(createDraftMember()); setInlineEditIsNew(true); setInlinePickerSearch(""); }, []);
-  const handleEditMember = useCallback((slot, member) => { setInlineEditSlot(slot); setInlineEditDraft({ ...member }); setInlineEditIsNew(false); setInlinePickerSearch(""); }, []);
-  const handleInlineEditDraftChange = useCallback((updater) => { setInlineEditDraft((prev) => (typeof updater === "function" ? updater(prev) : updater)); }, []);
-  const handleConfirmInlineEdit = useCallback(() => {
-    if (!editingTeam || !inlineEditDraft?.pokemonId) { toast.error("请先选择一只宝可梦。"); return; }
-    const members = [...(editingTeam.members || [])];
-    // 检查是否已存在相同宝可梦（排除当前槽位）
-    const duplicate = members.find((m) => m.slot !== inlineEditSlot && m.pokemonId === inlineEditDraft.pokemonId);
-    if (duplicate) {
-      toast.error(`队伍中已存在「${inlineEditDraft.nameZh || inlineEditDraft.pokemonId}」，不能重复添加同一宝可梦。`);
-      return;
-    }
-    const newMember = { ...inlineEditDraft, slot: inlineEditSlot };
-    const idx = members.findIndex((m) => m.slot === inlineEditSlot);
-    if (idx >= 0) members[idx] = newMember; else members.push(newMember);
-    setEditingTeam({ ...editingTeam, members }); setInlineEditSlot(null); setInlineEditDraft(null); setInlineEditIsNew(false);
-  }, [editingTeam, inlineEditSlot, inlineEditDraft]);
-  const handleCancelInlineEdit = useCallback(() => { setInlineEditSlot(null); setInlineEditDraft(null); setInlineEditIsNew(false); setInlinePickerSearch(""); }, []);
+  const activeSeasonId = activeTeam?.seasonId ? String(activeTeam.seasonId) : "";
 
-  // 打开内联编辑器时自动滚动到编辑卡片位置
   useEffect(() => {
-    if (inlineEditSlot && inlineEditorRef.current) {
-      setTimeout(() => {
-        inlineEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 50);
-    }
-  }, [inlineEditSlot]);
+    if (!activeSeasonId || seasonRulesCache[activeSeasonId]) return;
+    let cancelled = false;
+    unifiedApi(`/champions/seasons/${activeSeasonId}/rules`)
+      .then((r) => {
+        if (!cancelled && r?.data) {
+          setSeasonRulesCache((prev) => ({ ...prev, [activeSeasonId]: r.data }));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeSeasonId, seasonRulesCache]);
 
-  // 渐进式槽位：按顺序紧凑排列已有成员 + 1个空位（最多6个）
-  const teamSlots = useMemo(() => {
-    if (!editingTeam) return [];
-    const members = editingTeam.members || [];
-    // 按 slot 排序后紧凑排列
-    const sorted = [...members].sort((a, b) => (a.slot || 0) - (b.slot || 0));
-    const result = sorted.map((m, i) => ({ ...m, slot: i + 1 }));
-    // 如果还没满6个，追加一个空位
-    if (result.length < 6) {
-      result.push(null);
+  const activeSeasonRules = activeSeasonId ? (seasonRulesCache[activeSeasonId] || null) : null;
+
+  // 固定 6 槽视图（按 slot 1..6 映射）
+  const sixSlots = useMemo(() => {
+    const arr = [null, null, null, null, null, null];
+    for (let i = 0; i < activeMembers.length && i < 6; i++) {
+      const m = activeMembers[i];
+      const idx = Math.max(0, Math.min(5, (Number(m.slot) || (i + 1)) - 1));
+      if (!arr[idx]) {
+        arr[idx] = m;
+      } else {
+        const firstEmpty = arr.findIndex((x) => !x);
+        if (firstEmpty >= 0) arr[firstEmpty] = m;
+      }
     }
-    return result;
-  }, [editingTeam]);
+    return arr;
+  }, [activeMembers]);
+
+  // 切换队伍时关闭当前内联编辑器
+  useEffect(() => {
+    setInlineEditor(null);
+  }, [activeTeamId]);
+
+  const seasonSelectOptions = useMemo(
+    () => [
+      { value: "", label: "通用排位规则" },
+      ...seasons.map((s) => ({
+        value: String(s.id),
+        label: `${s.seasonCode} · ${s.regulationCode}`,
+      })),
+    ],
+    [seasons],
+  );
+
+  // 内联编辑草稿时实时合并到健康条预览成员中，选人/配招即见联防变化
+  const healthBarMembers = useMemo(() => {
+    if (!inlineEditor?.draft?.pokemonId) return activeMembers;
+    const previewDraft = hydrateConfigSync(inlineEditor.draft);
+    const nextSlots = [...sixSlots];
+    const idx = Math.max(0, Math.min(5, inlineEditor.slot - 1));
+    nextSlots[idx] = { ...previewDraft, slot: inlineEditor.slot };
+    return nextSlots.filter(Boolean);
+  }, [activeMembers, inlineEditor, sixSlots]);
+
+  // 队伍名称本地输入态（失焦或节流写入，避免频繁重渲染）
+  const [nameInput, setNameInput] = useState("");
+  const lastTeamIdRef = useRef("");
+  useEffect(() => {
+    if (activeTeam?.teamId !== lastTeamIdRef.current) {
+      lastTeamIdRef.current = activeTeam?.teamId || "";
+      setNameInput(activeTeam?.name || "");
+    } else if (activeTeam && activeTeam.name !== nameInput && document.activeElement?.getAttribute("data-team-name-input") !== "1") {
+      setNameInput(activeTeam.name || "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTeam?.teamId, activeTeam?.name]);
+
+  const persistTeamPatch = useCallback((team, patch) => {
+    if (!team) return null;
+    return saveTeam({ ...team, ...patch });
+  }, []);
+
+  const flashSlot = useCallback((slot) => {
+    setHighlightedSlot(slot);
+    window.setTimeout(() => setHighlightedSlot((prev) => (prev === slot ? null : prev)), 1200);
+  }, []);
+
+  // ── 队伍级操作 ──
+  const handleCreateTeam = useCallback(() => {
+    const idx = teams.length + 1;
+    const created = saveTeam({
+      teamId: "",
+      name: `新队伍 ${idx}`,
+      format: "doubles",
+      members: [],
+    });
+    setActiveTeamId(created.teamId);
+    setMobileListOpen(false);
+    toast.success(`已创建「${created.name}」`);
+  }, [teams.length, toast]);
+
+  const handleDuplicateTeam = useCallback((teamId) => {
+    const copy = duplicateTeam(teamId);
+    if (copy) {
+      setActiveTeamId(copy.teamId);
+      toast.success(`已复制队伍「${copy.name}」`);
+    }
+  }, [toast]);
+
+  const handleDeleteTeam = useCallback((teamId) => {
+    const target = teams.find((t) => t.teamId === teamId);
+    if (!target) return;
+    deleteTeam(teamId);
+    toast.info(`已删除队伍「${target.name || "未命名队伍"}」`, {
+      duration: 5000,
+      actionLabel: "撤销",
+      onAction: () => {
+        const restored = saveTeam(target);
+        setActiveTeamId(restored.teamId);
+      },
+    });
+  }, [teams, toast]);
+
+  // ── 成员级操作（即时自动保存 + 策略 1 独立快照）──
+  const handleAddFromBox = useCallback((boxConfig, targetSlot = null, sourceEl = null) => {
+    if (!activeTeam || !boxConfig?.pokemonId) return false;
+    const currentSlots = [...sixSlots];
+
+    let slotIndex = targetSlot ? Math.max(0, Math.min(5, targetSlot - 1)) : currentSlots.findIndex((s) => !s);
+    if (slotIndex < 0) {
+      toast.error("当前队伍已满 6 只，请先移除成员或选择具体槽位进行替换。");
+      return false;
+    }
+
+    const replacing = currentSlots[slotIndex];
+    const duplicate = currentSlots.find(
+      (m, idx) => idx !== slotIndex && m && String(m.pokemonId) === String(boxConfig.pokemonId),
+    );
+    if (duplicate) {
+      toast.error(`队伍中已存在「${boxConfig.nameZh || boxConfig.pokemonId}」，不能重复添加。`);
+      return false;
+    }
+
+    const snapshot = createTeamMemberSnapshot(boxConfig, slotIndex + 1);
+    if (!snapshot) return false;
+    currentSlots[slotIndex] = snapshot;
+
+    const nextMembers = currentSlots
+      .map((m, idx) => (m ? { ...m, slot: idx + 1 } : null))
+      .filter(Boolean);
+
+    persistTeamPatch(activeTeam, { members: nextMembers });
+
+    const finalSlot = nextMembers.findIndex((m) => m.memberId === snapshot.memberId) + 1 || (slotIndex + 1);
+    if (sourceEl) {
+      flyPokemonToTarget({
+        imageUrl: boxConfig.isShiny && boxConfig.shinyImageUrl ? boxConfig.shinyImageUrl : (boxConfig.imageUrl || ""),
+        fromEl: sourceEl,
+        toSelector: `[data-team-slot="${finalSlot}"]`,
+      });
+    }
+    flashSlot(finalSlot);
+    if (replacing) {
+      toast.success(`已将位置 #${finalSlot} 替换为「${boxConfig.configName || boxConfig.nameZh}」`);
+    }
+    return true;
+  }, [activeTeam, sixSlots, persistTeamPatch, toast, flashSlot]);
+
+  const handleDropBoxConfig = useCallback((slot, boxConfigId) => {
+    const found = box.find((c) => String(c.configId) === String(boxConfigId));
+    if (!found) return;
+    handleAddFromBox(found, slot, null);
+  }, [box, handleAddFromBox]);
+
+  const handleReorderSlots = useCallback((fromSlot, toSlot) => {
+    if (!activeTeam || fromSlot === toSlot) return;
+    const current = [...sixSlots];
+    const fromIdx = fromSlot - 1;
+    const toIdx = toSlot - 1;
+    if (!current[fromIdx]) return;
+
+    const temp = current[toIdx];
+    current[toIdx] = current[fromIdx];
+    current[fromIdx] = temp;
+
+    const compactMembers = current
+      .map((m) => m)
+      .filter(Boolean)
+      .map((m, i) => ({ ...m, slot: i + 1 }));
+
+    persistTeamPatch(activeTeam, { members: compactMembers });
+    flashSlot(toSlot);
+  }, [activeTeam, sixSlots, persistTeamPatch, flashSlot]);
+
+  const handleRemoveMember = useCallback((slot) => {
+    if (!activeTeam) return;
+    const prevMembers = resolveTeamMembers(activeTeam);
+    const removed = sixSlots[slot - 1];
+    if (!removed) return;
+
+    const remaining = sixSlots
+      .filter((m, idx) => idx !== slot - 1 && Boolean(m))
+      .map((m, idx) => ({ ...m, slot: idx + 1 }));
+
+    persistTeamPatch(activeTeam, { members: remaining });
+    toast.info(`已将「${removed.configName || removed.nameZh || "成员"}」移出队伍`, {
+      duration: 5000,
+      actionLabel: "撤销",
+      onAction: () => {
+        saveTeam({ ...activeTeam, members: prevMembers });
+      },
+    });
+  }, [activeTeam, sixSlots, persistTeamPatch, toast]);
+
+  const handleCreateOrEditMember = useCallback((slot, existingMember) => {
+    if (!activeTeam) return;
+    const isNew = !existingMember;
+    const initial = existingMember
+      ? hydrateConfigSync(existingMember)
+      : { ...createDraftMember(), statMode: activeTeam.seasonId ? "champions" : "classic" };
+    setAnalysisOpen(false);
+    setInlineEditor({
+      slot,
+      isNew,
+      memberId: existingMember?.memberId,
+      sourceConfigId: existingMember?.sourceConfigId,
+      draft: initial,
+    });
+  }, [activeTeam]);
+
+  const handleInlineDraftChange = useCallback((updater) => {
+    setInlineEditor((prev) => {
+      if (!prev) return prev;
+      const nextDraft = typeof updater === "function" ? updater(prev.draft) : updater;
+      return { ...prev, draft: nextDraft };
+    });
+  }, []);
+
+  const handleSaveInlineMember = useCallback(() => {
+    if (!activeTeam || !inlineEditor) return;
+    const updatedDraft = inlineEditor.draft;
+    if (!updatedDraft?.pokemonId) {
+      toast.error("请先选择一只宝可梦。");
+      return;
+    }
+    const current = [...sixSlots];
+    const slotIdx = Math.max(0, Math.min(5, inlineEditor.slot - 1));
+    const duplicate = current.find(
+      (m, idx) => idx !== slotIdx && m && String(m.pokemonId) === String(updatedDraft.pokemonId),
+    );
+    if (duplicate) {
+      toast.error(`队伍中已存在「${updatedDraft.nameZh || updatedDraft.pokemonId}」，不能重复添加。`);
+      return;
+    }
+    current[slotIdx] = {
+      ...updatedDraft,
+      slot: inlineEditor.slot,
+      memberId: inlineEditor.memberId || updatedDraft.memberId,
+      sourceConfigId: updatedDraft.sourceConfigId ?? inlineEditor.sourceConfigId,
+    };
+    const nextMembers = current.filter(Boolean).map((m, i) => ({ ...m, slot: i + 1 }));
+    persistTeamPatch(activeTeam, { members: nextMembers });
+    const savedSlot = inlineEditor.slot;
+    const wasNew = inlineEditor.isNew;
+    setInlineEditor(null);
+    flashSlot(savedSlot);
+    toast.success(wasNew ? "已添加至队伍" : "已保存成员配置");
+  }, [activeTeam, inlineEditor, sixSlots, persistTeamPatch, flashSlot, toast]);
+
+  const handleQuickAddInlineUsage = useCallback(async (pokemon, ctx) => {
+    if (!activeTeam || !inlineEditor || quickAddingInlineKey) return;
+    const current = [...sixSlots];
+    const slotIdx = Math.max(0, Math.min(5, inlineEditor.slot - 1));
+    const duplicate = current.find(
+      (m, idx) => idx !== slotIdx && m && String(m.pokemonId) === String(pokemon.id),
+    );
+    if (duplicate) {
+      toast.error(`队伍中已存在「${pokemon.nameZh || pokemon.id}」，不能重复添加。`);
+      return;
+    }
+
+    setQuickAddingInlineKey(ctx.rowKey);
+    try {
+      const { config, usage } = await buildConfigWithUsagePreset({
+        pokemon,
+        seasonId: ctx.seasonId,
+        format: ctx.format,
+        baseDraft: inlineEditor.draft,
+        isChampions: Boolean(activeTeam.seasonId || ctx.seasonId),
+      });
+      current[slotIdx] = {
+        ...config,
+        slot: inlineEditor.slot,
+        memberId: inlineEditor.memberId || config.memberId,
+      };
+      const nextMembers = current.filter(Boolean).map((m, i) => ({ ...m, slot: i + 1 }));
+      persistTeamPatch(activeTeam, { members: nextMembers });
+      const savedSlot = inlineEditor.slot;
+      setInlineEditor(null);
+      flashSlot(savedSlot);
+      const label = config.nameZh || pokemon.nameZh || String(pokemon.id);
+      toast.success(usage ? `已按主流配置添加「${label}」至位置 #${savedSlot}` : `已添加「${label}」至位置 #${savedSlot}`);
+    } catch {
+      toast.error("读取主流配置失败，请重试或点击该行手动配置。");
+    } finally {
+      setQuickAddingInlineKey(null);
+    }
+  }, [activeTeam, inlineEditor, quickAddingInlineKey, sixSlots, persistTeamPatch, flashSlot, toast]);
+
+  const handleSyncInlineDraftToBox = useCallback((draft, createNew, fromEl) => {
+    if (!draft?.pokemonId) {
+      toast.error("请先选择一只宝可梦。");
+      return;
+    }
+    const res = syncMemberToBox(draft, { createNew });
+    if (!res) return;
+    flyPokemonToBox({
+      imageUrl: draft.isShiny && draft.shinyImageUrl ? draft.shinyImageUrl : (draft.imageUrl || ""),
+      fromEl,
+    });
+    if (res.mode === "created") {
+      setInlineEditor((prev) => (prev ? {
+        ...prev,
+        sourceConfigId: res.config.configId,
+        draft: { ...prev.draft, sourceConfigId: res.config.configId },
+      } : prev));
+      toast.success("已另存为新的盒子配置");
+    } else {
+      toast.success("已同步更新回来源盒子配置");
+    }
+  }, [toast]);
+
+  const handleSyncMemberToBox = useCallback((member, createNew, fromEl) => {
+    const res = syncMemberToBox(member, { createNew });
+    if (!res) return;
+    flyPokemonToBox({
+      imageUrl: member.isShiny && member.shinyImageUrl ? member.shinyImageUrl : (member.imageUrl || ""),
+      fromEl,
+    });
+    if (res.mode === "created" && activeTeam && member.memberId) {
+      // 绑定新生成的 sourceConfigId，方便后续同步
+      const updatedMembers = activeMembers.map((m) =>
+        m.memberId === member.memberId ? { ...m, sourceConfigId: res.config.configId } : m,
+      );
+      persistTeamPatch(activeTeam, { members: updatedMembers });
+    }
+    toast.success(res.mode === "updated" ? "已同步更新回来源盒子配置" : "已保存到宝可梦盒子");
+  }, [activeTeam, activeMembers, persistTeamPatch, toast]);
+
+  const handleSendToDamage = useCallback((member, side) => {
+    saveDamageTransfer({
+      side,
+      generation: member.statMode === "champions" ? "0" : "9",
+      battleMode: activeTeam?.format === "singles" ? "singles" : "doubles",
+      member,
+    });
+    window.location.hash = "#/damage";
+  }, [activeTeam?.format]);
+
+  // 向全局 BoxWorkspaceContext 注册当前队伍桥接
+  useEffect(() => {
+    if (!activeTeam) {
+      registerTeamBridge(null);
+      return;
+    }
+    registerTeamBridge({
+      teamId: activeTeam.teamId,
+      teamName: activeTeam.name || "未命名队伍",
+      format: activeTeam.format || "singles",
+      members: activeMembers,
+      onAddFromBox: handleAddFromBox,
+      onHighlightSlot: flashSlot,
+    });
+  }, [activeTeam, activeMembers, handleAddFromBox, flashSlot, registerTeamBridge]);
+
+  useEffect(() => () => registerTeamBridge(null), [registerTeamBridge]);
+
+  const handleToggleAnalysis = useCallback((tab) => {
+    if (tab) {
+      if (analysisOpen && analysisTab === tab) {
+        setAnalysisOpen(false);
+      } else {
+        setAnalysisTab(tab);
+        setAnalysisOpen(true);
+      }
+    } else {
+      setAnalysisOpen((v) => !v);
+    }
+  }, [analysisOpen, analysisTab]);
+
+  const handleClickWeaknessType = useCallback((typeName) => {
+    openBoxDrawer({ resistType: typeName });
+    toast.info(`已在盒子中筛选抵抗 / 免疫「${typeName}」的宝可梦`);
+  }, [openBoxDrawer, toast]);
+
+  const sidebarNode = (
+    <TeamSidebar
+      teams={teams}
+      hydratedMembersByTeam={hydratedMembersByTeam}
+      activeTeamId={activeTeamId}
+      onSelectTeam={(tid) => {
+        setActiveTeamId(tid);
+        setMobileListOpen(false);
+      }}
+      onCreateTeam={handleCreateTeam}
+      onDuplicateTeam={handleDuplicateTeam}
+      onExportTeam={(tid) => {
+        setIoModalMode("export");
+        setIoModalTeamId(tid);
+        setIoModalOpen(true);
+      }}
+      onDeleteTeam={handleDeleteTeam}
+      onOpenImport={() => {
+        setIoModalMode("import");
+        setIoModalTeamId("");
+        setIoModalOpen(true);
+      }}
+      onOpenBackup={() => {
+        setIoModalMode("backup");
+        setIoModalTeamId(activeTeamId);
+        setIoModalOpen(true);
+      }}
+    />
+  );
+
+  const isDockedDesktop = canDockBox && drawerOpen && Boolean(activeTeam);
 
   return (
-    <section className="view-grid">
-      {/* 主面板 */}
-      <div className="panel">
-        <div className="panel-header">
-          <div>
-            <h2 className="panel-title">队伍构筑</h2>
-            <p className="panel-subtitle">在盒子中配置宝可梦，组建对战队伍并进行联防分析与 Showdown 导入导出。</p>
-          </div>
-          <div className="teams-header-right">
-            <span className="chip">{boxConfigs.length} 个配置 · {teams.length} 支队伍</span>
+    <section className={`teams-workbench-shell${isDockedDesktop ? " is-box-docked" : ""}`}>
+      {/* 桌面端左侧队伍栏 */}
+      {!isNarrow && sidebarNode}
+
+      {/* 移动端顶部队伍切换条 + 左侧抽屉 */}
+      {isNarrow && (
+        <>
+          <div className="team-mobile-topbar">
             <button
               type="button"
-              className="teams-io-btn"
-              onClick={() => { setIoModalMode("import"); setIoModalTeamId(""); setIoModalOpen(true); }}
+              className="team-mobile-list-btn"
+              onClick={() => setMobileListOpen(true)}
             >
-              Showdown 导入
+              <span>☰ 队伍列表（{teams.length}）</span>
             </button>
-            <button
-              type="button"
-              className="teams-io-btn teams-io-btn-secondary"
-              onClick={() => { setIoModalMode("export"); setIoModalTeamId(teams[0]?.teamId || ""); setIoModalOpen(true); }}
-            >
-              导出 / 备份
-            </button>
+            <div className="team-mobile-top-actions">
+              <button type="button" className="team-sb-new-btn" onClick={handleCreateTeam}>+ 新建</button>
+              <button
+                type="button"
+                className="team-sb-icon-btn"
+                onClick={() => { setIoModalMode("import"); setIoModalTeamId(""); setIoModalOpen(true); }}
+              >
+                导入
+              </button>
+            </div>
           </div>
-        </div>
+          <SideDrawer
+            open={mobileListOpen}
+            onClose={() => setMobileListOpen(false)}
+            side="left"
+            title="我的队伍"
+            width="min(320px, 88vw)"
+          >
+            {sidebarNode}
+          </SideDrawer>
+        </>
+      )}
 
-        <div className="team-builder">
-          {/* Tab 切换 */}
-          <div className="teams-tabs">
-            <button
-              className={`teams-tab${activeTab === "box" ? " teams-tab-active" : ""}`}
-              onClick={() => setActiveTab("box")}
-            >
-              宝可梦盒子
-              <span className="tab-count">{boxConfigs.length}</span>
-            </button>
-            <button
-              className={`teams-tab${activeTab === "teams" ? " teams-tab-active" : ""}`}
-              onClick={() => setActiveTab("teams")}
-            >
-              我的队伍
-              <span className="tab-count">{teams.length}</span>
-            </button>
+      {/* 中央 Bento 队伍工作区 */}
+      <div className="team-workspace panel">
+        {!activeTeam ? (
+          <div className="team-empty-stage">
+            <div className="team-empty-emblem" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+                <rect x="3" y="5" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="11" y="5" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="19" y="5" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="3" y="15" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="11" y="15" width="6" height="6" rx="2" fill="currentColor" opacity="0.22" />
+                <rect x="19" y="15" width="6" height="6" rx="2" fill="var(--accent)" />
+              </svg>
+            </div>
+            <h3>开始构筑你的第一支对战队伍</h3>
+            <p>队伍成员以独立快照保存，可与右下角宝可梦盒子拖拽联动、实时查看属性联防与速度线。</p>
+            <div className="team-empty-stage-actions">
+              <button
+                type="button"
+                className="team-empty-btn team-empty-btn-primary"
+                onClick={handleCreateTeam}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                  <path d="M8 3v10M3 8h10" />
+                </svg>
+                <span>新建空白队伍</span>
+              </button>
+              <button
+                type="button"
+                className="team-empty-btn team-empty-btn-secondary"
+                onClick={() => { setIoModalMode("import"); setIoModalTeamId(""); setIoModalOpen(true); }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10" />
+                </svg>
+                <span>Showdown / Pokepaste 导入</span>
+              </button>
+              <button
+                type="button"
+                className="team-empty-btn team-empty-btn-soft"
+                onClick={() => openBoxDrawer()}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="4.5" width="12" height="9" rx="1.5" />
+                  <path d="M2 7.5h12M6 4.5V3a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5v1.5" />
+                </svg>
+                <span>打开宝可梦盒子</span>
+                <span className="team-empty-btn-count">{box.length}</span>
+              </button>
+            </div>
           </div>
-
-          {/* ── 盒子 Tab ── */}
-          {activeTab === "box" && (
-            <>
-              {editingConfig ? (
-                <PokemonConfigInlineEditor
-                  ref={editorRef}
-                  title={isNewConfig ? "新建配置" : "编辑配置"}
-                  config={editingConfig}
-                  pickerSearch={pickerSearch}
-                  onPickerSearchChange={setPickerSearch}
-                  onChange={handleEditingConfigChange}
-                  onSave={handleSaveConfig}
-                  onCancel={handleCancelEdit}
-                  saveLabel={isNewConfig ? "添加到盒子" : "保存修改"}
+        ) : (
+          <>
+            {/* 单行工作区顶栏 */}
+            <header className="tw-topbar">
+              <div className="tw-topbar-left">
+                <input
+                  data-team-name-input="1"
+                  className="tw-name-input"
+                  value={nameInput}
+                  placeholder="未命名队伍"
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setNameInput(v);
+                    persistTeamPatch(activeTeam, { name: v });
+                  }}
                 />
-              ) : null}
-
-              {/* 操作栏：新建配置 + 视图切换（同一行） */}
-              <div className="box-action-bar">
-                {!editingConfig && (
-                  <button className="cfg-new-btn" onClick={handleNewConfig}>
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3v10M3 8h10"/></svg>
-                    <span>新建配置</span>
+                <div className="tw-format-seg" role="group" aria-label="对战格式">
+                  <button
+                    type="button"
+                    className={activeTeam.format === "singles" ? "is-active" : ""}
+                    onClick={() => persistTeamPatch(activeTeam, { format: "singles" })}
+                  >
+                    单打
                   </button>
-                )}
-                {boxConfigs.length > 0 && (
-                  <div className="box-tools">
-                    <div className="box-search-wrap search-input-wrap search-input-sm">
-                      <svg className="search-input-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" />
-                      </svg>
-                      <input
-                        className="search-input"
-                        value={boxSearch}
-                        onChange={(e) => setBoxSearch(e.target.value)}
-                        placeholder="搜索宝可梦或配置名称…"
-                      />
-                      {boxSearch && (
-                        <button className="search-input-clear" onClick={() => setBoxSearch("")}>✕</button>
-                      )}
-                    </div>
-                    <CustomSelect
-                      className="box-sort-select"
-                      value={boxSortMode}
-                      options={BOX_SORT_OPTIONS}
-                      onChange={setBoxSortMode}
-                    />
-                    <ViewToggle mode={boxViewMode} onChange={setBoxViewMode} />
-                  </div>
+                  <button
+                    type="button"
+                    className={activeTeam.format === "doubles" ? "is-active" : ""}
+                    onClick={() => persistTeamPatch(activeTeam, { format: "doubles" })}
+                  >
+                    双打
+                  </button>
+                </div>
+                {seasons.length > 0 && (
+                  <CustomSelect
+                    className="tw-season-select"
+                    value={activeSeasonId}
+                    options={seasonSelectOptions}
+                    onChange={(val) => {
+                      const num = val ? Number(val) : null;
+                      persistTeamPatch(activeTeam, { seasonId: num });
+                    }}
+                  />
                 )}
               </div>
 
-              {boxConfigs.length > 0 ? (
-                <>
-                  {displayedBoxConfigs.length > 0 && (
-                    <div className="box-result-meta">
-                      {displayedBoxConfigs.length === boxConfigs.length
-                        ? `共 ${boxConfigs.length} 个配置`
-                        : `显示 ${displayedBoxConfigs.length} / ${boxConfigs.length} 个配置`}
-                    </div>
-                  )}
-                  {displayedBoxConfigs.length === 0 ? (
-                    <div className="detail-empty box-filter-empty">
-                      <p>没有匹配的宝可梦配置。</p>
-                      <button className="box-filter-clear" onClick={() => setBoxSearch("")}>清空搜索</button>
-                    </div>
-                  ) : boxViewMode === "card" ? (
-                    <div className="te-card-grid">
-                      {displayedBoxConfigs.map((config) => (
-                        <BoxCard
-                          key={config.configId}
-                          config={config}
-                          onEdit={handleEditConfig}
-                          onDelete={handleDeleteConfig}
-                          onDuplicate={handleDuplicateConfig}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="box-list-view">
-                      <div className="box-list-header">
-                        <span className="box-list-hcol box-list-hcol-img"></span>
-                        <span className="box-list-hcol box-list-hcol-name">名称</span>
-                        <span className="box-list-hcol box-list-hcol-types">属性</span>
-                        <span className="box-list-hcol box-list-hcol-ability">特性</span>
-                        <span className="box-list-hcol box-list-hcol-nature">性格</span>
-                        <span className="box-list-hcol box-list-hcol-combined" title="种族值 / 能力值">HP</span>
-                        <span className="box-list-hcol box-list-hcol-combined" title="种族值 / 能力值">攻击</span>
-                        <span className="box-list-hcol box-list-hcol-combined" title="种族值 / 能力值">防御</span>
-                        <span className="box-list-hcol box-list-hcol-combined" title="种族值 / 能力值">特攻</span>
-                        <span className="box-list-hcol box-list-hcol-combined" title="种族值 / 能力值">特防</span>
-                        <span className="box-list-hcol box-list-hcol-combined" title="种族值 / 能力值">速度</span>
-                        <span className="box-list-hcol box-list-hcol-actions"></span>
-                      </div>
-                      {displayedBoxConfigs.map((config) => (
-                        <BoxListRow
-                          key={config.configId}
-                          config={config}
-                          onEdit={handleEditConfig}
-                          onDelete={handleDeleteConfig}
-                          onDuplicate={handleDuplicateConfig}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                !editingConfig && (
-                  <div className="detail-empty" style={{ textAlign: "center", padding: "40px 0" }}>
-                    <p>盒子里还没有宝可梦配置。</p>
-                    <p>点击「新建配置」来添加你的第一只宝可梦。</p>
-                  </div>
-                )
-              )}
-            </>
-          )}
-
-          {/* ── 队伍 Tab ── */}
-          {activeTab === "teams" && (
-            <>
-              {editingTeam ? (
-                <div className="cfg-inline-wrap" ref={teamEditorRef}>
-                  <div className="cfg-toolbar">
-                    <strong>{isNewTeam ? "新建队伍" : "编辑队伍"}</strong>
-                    <div className="team-edit-fields">
-                      <input
-                        className="team-edit-name"
-                        value={editingTeam.name || ""}
-                        onChange={(e) => setEditingTeam({ ...editingTeam, name: e.target.value })}
-                        placeholder="队伍名称"
-                      />
-                      <CustomSelect
-                        className="team-edit-format"
-                        value={editingTeam.format || "singles"}
-                        options={[{ value: "singles", label: "单打" }, { value: "doubles", label: "双打" }]}
-                        onChange={(val) => setEditingTeam({ ...editingTeam, format: val })}
-                      />
-                    </div>
-                    <button className="cfg-toolbar-cancel" onClick={handleCancelTeamEdit}>取消</button>
-                  </div>
-
-                  {inlineEditSlot && inlineEditDraft && (
-                    <PokemonConfigInlineEditor
-                      ref={inlineEditorRef}
-                      className="cfg-inline-wrap te-slot-inline-standalone"
-                      title={`位置 ${inlineEditSlot} — ${inlineEditIsNew ? "手动添加" : "编辑配置"}`}
-                      config={inlineEditDraft}
-                      pickerSearch={inlinePickerSearch}
-                      onPickerSearchChange={setInlinePickerSearch}
-                      onChange={handleInlineEditDraftChange}
-                      onSave={handleConfirmInlineEdit}
-                      onCancel={handleCancelInlineEdit}
-                      saveLabel={inlineEditIsNew ? "确认添加" : "保存修改"}
-                    />
-                  )}
-
-                  <div className="team-slot-grid">
-                    {teamSlots.map((member, i) => {
-                      const slot = i + 1;
-                      // 新建空槽位时隐藏该槽位；编辑已有成员时保留卡片展示
-                      if (inlineEditSlot === slot && inlineEditDraft && inlineEditIsNew) return null;
-                      return (
-                        <TeamSlot
-                          key={slot}
-                          slot={slot}
-                          member={member}
-                          boxConfigs={boxConfigs}
-                          onSelectFromBox={handleSelectFromBox}
-                          onRemove={handleRemoveMember}
-                          onInlineEdit={handleStartInlineEdit}
-                          onEditMember={handleEditMember}
-                        />
-                      );
-                    })}
-                  </div>
-
-                  <div className="cfg-actions">
-                    <button onClick={handleSaveTeam}>{isNewTeam ? "创建队伍" : "保存队伍"}</button>
-                    <button className="secondary" onClick={handleCancelTeamEdit}>取消</button>
-                    <button
-                      type="button"
-                      className="secondary teams-toggle-analysis-btn"
-                      onClick={() => setShowEditorAnalysis((v) => !v)}
-                    >
-                      {showEditorAnalysis ? "收起实时分析" : "展开实时分析"}
-                    </button>
-                  </div>
-
-                  {showEditorAnalysis && (
-                    <div className="teams-inline-analysis">
-                      <TeamAnalysisPanel
-                        members={editingTeam.members || []}
-                        teamName={editingTeam.name || "当前编辑队伍"}
-                        format={editingTeam.format}
-                        compact
-                      />
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <button className="cfg-new-btn" onClick={handleNewTeam}>
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M8 3v10M3 8h10"/></svg>
-                  <span>新建队伍</span>
+              <div className="tw-topbar-right">
+                <span className="tw-autosave-tag" title="所有修改已自动保存至本地">已自动保存</span>
+                <button
+                  type="button"
+                  className={`tw-box-toggle-btn${drawerOpen ? " is-open" : ""}`}
+                  onClick={toggleBoxDrawer}
+                >
+                  {drawerOpen ? "收起盒子池" : `盒子池 (${box.length})`}
                 </button>
-              )}
+                <button
+                  type="button"
+                  className="tw-sec-btn"
+                  onClick={() => {
+                    setIoModalMode("export");
+                    setIoModalTeamId(activeTeam.teamId);
+                    setIoModalOpen(true);
+                  }}
+                >
+                  导出 / 长图
+                </button>
+              </div>
+            </header>
 
-{!editingTeam && (
-                teams.length > 0 ? (
-                <div className="te-card-grid te-team-grid">
-                  {teams.map((team) => (
-                    <TeamCard
-                        key={team.teamId}
-                        team={team}
-                        onEdit={handleEditTeam}
-                        onDelete={handleDeleteTeam}
-                        onAnalyze={(t) => setAnalyzingTeam(t)}
-                        onExport={(t) => { setIoModalMode("export"); setIoModalTeamId(t.teamId); setIoModalOpen(true); }}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="detail-empty" style={{ textAlign: "center", padding: "40px 0" }}>
-                    <p>还没有创建队伍。</p>
-                    <p>先在「宝可梦盒子」中配置好宝可梦，然后在这里组建队伍，或点击右上角「Showdown 导入」一键抄队。</p>
-                  </div>
-                )
-              )}
-            </>
-          )}
-        </div>
-      </div>
+            {/* 实时健康摘要条（内联编辑时实时预览联防与速度变化） */}
+            <TeamHealthBar
+              members={healthBarMembers}
+              seasonRules={activeSeasonRules}
+              analysisOpen={analysisOpen}
+              activeSubTab={analysisTab}
+              onToggleAnalysis={handleToggleAnalysis}
+              onClickWeaknessType={handleClickWeaknessType}
+            />
 
-      {/* 队伍综合分析弹窗 */}
-      <Modal
-        open={Boolean(analyzingTeam)}
-        title={analyzingTeam ? `队伍分析 — ${analyzingTeam.name || "未命名队伍"}` : "队伍分析"}
-        onClose={() => setAnalyzingTeam(null)}
-        maxWidth="920px"
-      >
-        {analyzingTeam && (
-          <TeamAnalysisPanel
-            members={resolveTeamMembers(analyzingTeam)}
-            teamName={analyzingTeam.name}
-            format={analyzingTeam.format}
-          />
+            {/* 固定 6 槽位对战阵列 */}
+            <div className="tw-roster-grid">
+              {sixSlots.map((member, idx) => {
+                const slot = idx + 1;
+                const hasLinked = Boolean(member?.sourceConfigId && getBoxConfig(member.sourceConfigId));
+                return (
+                  <TeamMemberSlot
+                    key={slot}
+                    slot={slot}
+                    member={member}
+                    highlighted={highlightedSlot === slot}
+                    editing={inlineEditor?.slot === slot}
+                    hasLinkedBoxSource={hasLinked}
+                    onPickFromBox={(s) => openBoxDrawer({ pickSlot: s })}
+                    onCreateMember={(s) => handleCreateOrEditMember(s, null)}
+                    onEditMember={(s, m) => handleCreateOrEditMember(s, m)}
+                    onRemoveMember={handleRemoveMember}
+                    onSyncToBox={handleSyncMemberToBox}
+                    onSendToDamage={handleSendToDamage}
+                    onDropBoxConfig={handleDropBoxConfig}
+                    onReorderSlots={handleReorderSlots}
+                  />
+                );
+              })}
+            </div>
+
+            {/* 6 槽下方内联成员新建/编辑器（全程保持上方 6 槽与健康条可见） */}
+            {inlineEditor && (
+              <TeamInlineMemberEditor
+                slot={inlineEditor.slot}
+                teamName={activeTeam.name || "未命名队伍"}
+                isNew={inlineEditor.isNew}
+                draft={inlineEditor.draft}
+                hasLinkedBoxSource={Boolean(
+                  (inlineEditor.draft?.sourceConfigId || inlineEditor.sourceConfigId) &&
+                  getBoxConfig(inlineEditor.draft?.sourceConfigId || inlineEditor.sourceConfigId),
+                )}
+                seasons={seasons}
+                seasonsLoading={seasonsLoading}
+                defaultSeasonId={activeSeasonId || (seasons[0] ? String(seasons[0].id) : "")}
+                defaultFormat={activeTeam.format === "singles" ? "single" : "double"}
+                quickAddingKey={quickAddingInlineKey}
+                onQuickAddUsage={handleQuickAddInlineUsage}
+                onChange={handleInlineDraftChange}
+                onSave={handleSaveInlineMember}
+                onCancel={() => setInlineEditor(null)}
+                onSyncToBox={handleSyncInlineDraftToBox}
+              />
+            )}
+
+            {/* 可展开完整联防 / 打击 / 速度轴 / 合规面板 */}
+            {analysisOpen && (
+              <div className="tw-analysis-drawer">
+                <TeamAnalysisPanel
+                  members={activeMembers}
+                  teamName={activeTeam.name || "未命名队伍"}
+                  format={activeTeam.format}
+                  initialSubTab={analysisTab}
+                  externalSeasonId={activeSeasonId}
+                  onClickWeaknessType={handleClickWeaknessType}
+                  compact
+                />
+              </div>
+            )}
+          </>
         )}
-      </Modal>
+      </div>
 
       {/* Showdown 导入/导出 & 备份弹窗 */}
       <TeamImportExportModal
@@ -515,7 +793,7 @@ export default function TeamsPage() {
         initialMode={ioModalMode}
         initialTeamId={ioModalTeamId}
         onClose={() => setIoModalOpen(false)}
-        onDataChanged={() => { refreshBox(); refreshTeams(); }}
+        onDataChanged={() => {}}
       />
     </section>
   );

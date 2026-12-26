@@ -190,3 +190,22 @@ func TestCORSAllowedOrigins(t *testing.T) {
 		t.Fatalf("disallowed origin header = %q, want empty", got)
 	}
 }
+
+func TestBattleDamageValidationRejectsMissingMove(t *testing.T) {
+	srv := NewServer(nil, Config{})
+	h := srv.Handler()
+
+	body := []byte(`{
+		"generation": 9,
+		"attacker": {"pokemonId": 25, "name": "皮卡丘"},
+		"defender": {"pokemonId": 6, "name": "喷火龙"},
+		"move": {}
+	}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/battle/damage", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/battle/damage empty move => %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	}
+}

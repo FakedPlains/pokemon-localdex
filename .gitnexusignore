@@ -1,0 +1,19 @@
+# Generated / bundled code (avoid polluting the symbol graph)
+backend/internal/battle/smogon_bundle.js
+
+# Deprecated legacy archive docs
+docs/archive/
+
+# Lockfiles, dependencies & build outputs
+frontend/package-lock.json
+**/node_modules/
+apps/
+frontend/dist/
+frontend/miniprogram/dist/
+backend/bin/
+
+# Local runtime caches & crawler raw data
+backend/data/
+data/
+.idea/
+.gitnexus/

@@ -7,32 +7,64 @@ let globalToast = null;
 /**
  * 全局 Toast 通知
  * 类型: "error" | "success" | "info"
+ * 第三参数支持 number (duration) 或 { duration?, actionLabel?, onAction? }
  */
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const idRef = useRef(0);
+  const timersRef = useRef(new Map());
 
-  const addToast = useCallback((message, type = "info", duration = 3000) => {
-    const id = ++idRef.current;
-    setToasts((prev) => [...prev, { id, message, type, leaving: false }]);
+  const dismissToast = useCallback((id) => {
+    const existingTimer = timersRef.current.get(id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      timersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
     setTimeout(() => {
-      setToasts((prev) => prev.map((t) => t.id === id ? { ...t, leaving: true } : t));
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 300);
-    }, duration);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 260);
   }, []);
 
+  const addToast = useCallback((message, type = "info", durationOrOpts = 3000) => {
+    const opts = typeof durationOrOpts === "object" && durationOrOpts !== null
+      ? durationOrOpts
+      : { duration: durationOrOpts };
+    const duration = typeof opts.duration === "number" ? opts.duration : (opts.actionLabel ? 5000 : 3000);
+    const id = ++idRef.current;
+
+    setToasts((prev) => [
+      ...prev,
+      {
+        id,
+        message,
+        type,
+        leaving: false,
+        actionLabel: opts.actionLabel || "",
+        onAction: typeof opts.onAction === "function" ? opts.onAction : null,
+      },
+    ]);
+
+    const timer = setTimeout(() => {
+      timersRef.current.delete(id);
+      dismissToast(id);
+    }, duration);
+    timersRef.current.set(id, timer);
+  }, [dismissToast]);
+
   const toast = useMemo(() => ({
-    error: (msg, duration) => addToast(msg, "error", duration),
-    success: (msg, duration) => addToast(msg, "success", duration),
-    info: (msg, duration) => addToast(msg, "info", duration),
+    error: (msg, opts) => addToast(msg, "error", opts),
+    success: (msg, opts) => addToast(msg, "success", opts),
+    info: (msg, opts) => addToast(msg, "info", opts),
   }), [addToast]);
 
-  // 暴露给非组件代码使用（在 useEffect 中赋值，避免渲染阶段副作用）
   useEffect(() => {
     globalToast = toast;
-    return () => { globalToast = null; };
+    return () => {
+      globalToast = null;
+      for (const timer of timersRef.current.values()) clearTimeout(timer);
+      timersRef.current.clear();
+    };
   }, [toast]);
 
   return (
@@ -64,6 +96,18 @@ export function ToastProvider({ children }) {
               )}
             </span>
             <span className="toast-message">{t.message}</span>
+            {t.actionLabel && t.onAction && (
+              <button
+                type="button"
+                className="toast-action-btn"
+                onClick={() => {
+                  t.onAction();
+                  dismissToast(t.id);
+                }}
+              >
+                {t.actionLabel}
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -77,7 +121,6 @@ export function useToast() {
   return ctx;
 }
 
-// 供非组件代码调用（需确保 ToastProvider 已挂载）
 export function getToast() {
   return globalToast;
 }

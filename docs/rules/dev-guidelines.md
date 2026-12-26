@@ -52,9 +52,9 @@
 - **查询优先级**：
   - 宝可梦形态：`formId` → `pokemonId + formType` → `pokemonId` 默认形态 → 中文名 fallback。
   - 招式 / 特性 / 道具：`id` → 中文名 fallback。
-- **前端 state / localStorage 双字段存储**：同时保存数字 ID 与展示名（`pokemonId`+`nameZh`、`formId`+`formKey`/形态名、`abilityId`+`abilityName`、`itemId`+`itemName`、招式优先存 ID）。中文名仅用于展示和降级查询。
+- **前端 `localStorage` 纯 ID 存储与批量水合**：本地盒子（`localdex_box`）与队伍独立成员快照（`localdex_teams`）通过 `normalizeConfigForStorage()` 仅持久化数字 ID（`pokemonId`、`formId`、`itemId`、`abilityId`、`moveIds`、`natureId`、`champNatureId`、`teraTypeId`）与用户配置数值，剥离服务端名称、图片、属性与种族值冗余字段；页面展示统一经 `frontend/web/src/utils/entityHydration.ts` 合并去重后通过单次 `POST /api/resolve-names` 批量水合并内存缓存。
 - **招式表接口规范**：前端消费 `learnset/meta` 返回的 `forms: LearnsetFormMeta[]`，请求招式表时必须使用 `formId` 参数（旧 `formKeys` / `formType` / `form` 参数已废弃移除）。
-- **localStorage 迁移**：`frontend/web/src/main.jsx` 启动时异步执行迁移（当前版本 **v4**，标记 `localdex_migration_v4`），通过 `resolveFormId()` 多级匹配将旧中文 `formKey` 迁移到 `formId`，完成后派发 `localdex-migration-done` 事件。
+- **localStorage 迁移**：`frontend/web/src/main.jsx` 启动时异步执行迁移（当前版本 **v7**，标记 `localdex_migration_v7`），将旧名称/旧 `configId` 引用通过单次 `POST /api/resolve-names` 批量归一化为纯 ID 独立快照，完成后派发 `localdex-migration-done` 事件。
 
 ### 3.3 Schema 或 API 可见字段变更 5 步链路
 1. 修改 `backend/schema/schema.postgres.sql`（若涉及存量表变更，同步补充 `backend/schema/migrations/` 幂等增量 SQL）。
@@ -89,10 +89,14 @@
 - 页面级组件在 `App.jsx` 中保持 `React.lazy` + `Suspense` 按需分包加载。
 - 能力值与 EV/SP 计算统一从 `frontend/web/src/utils/statCalcModel.ts` 导入（`convertEvsToSps`、`convertSpsToEvs`、`calculateFinalStat` 等），禁止在其他组件重复实现。
 
-### 5.3 CSS 模块化规范
+### 5.3 CSS 模块化与防坑规范
 - 全部 CSS 放在 `frontend/web/src/styles/`，通过 `index.css` 汇总导入 Vite 打包，**禁止把应用 CSS 放进 `public/`**。
 - 遵循模块前缀命名空间：`shared-`、`nav-`、`pokedex-`、`stat-calc-`、`move-`、`ability-`、`item-`、`team-`、`box-`、`modal-`、`editor-`、`btd-`、`dc-`、`ko-`、`type-chart-`。
 - 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；响应式 `@media` 集中放进 `responsive.css`。
+- **禁止新增裸 `<button>`、裸 `<select>` 或依赖旧全局 `.secondary`**：历史 `nav.css` 对裸 `button` / `input` / `select` 声明了大内边距（`12px 14px` / `12px 16px`）、厚渐变背景与 `14px` 圆角；新增任何按钮必须显式挂载模块前缀类并声明 `padding`、`font-size`、`border-radius`、`background` 与 `:hover` 态；所有下拉选择统一复用 `CustomSelect` / `SearchSelect`，禁止使用原生 `<select>`；内嵌于复合搜索胶囊内的 `<input>` 必须显式重置 `padding: 0; width: auto; border-radius: 0;` 避免文字错位溢出背景。
+- **固定尺寸小图标按钮必须清零内边距并优先用 SVG**：所有固定宽高图标按钮（菜单、清除、关闭等）必须显式声明 `padding: 0; line-height: 1; display: grid; place-items: center;`（避免被全局 `button` 的 `padding` 挤偏），图标优先使用固定 `viewBox` 的内联 SVG（`display: block`），禁止依赖 `⋯` / `✕` 等 Unicode 字符排版居中。
+- **滚动/裁剪容器内的浮层必须 Portal 固定定位**：位于 `overflow: hidden / auto / scroll` 容器（如侧栏列表、表格行、可滚卡片）内的下拉菜单或气泡，严禁直接用容器内 `position: absolute`（0–1 条数据或首尾项必被裁切并撑出滚动条）；必须使用 `createPortal(..., document.body)` + `position: fixed` 按触发按钮 `getBoundingClientRect()` 定位（含贴底自动向上翻折，以及点击外部 / `Esc` / 滚动关闭）。
+- **UI 改动四态核验要求**：涉及页面/组件视觉改动时，须覆盖 **空态（0 条）**、**极少数据态（1 条）**、**常规满载态** 与 **窄屏态（≤900px）** 核验；重点检查按钮是否命中全局旧样式、图标是否居中、浮层是否被容器裁切。
 
 ### 5.4 必须复用的公共组件与工具
 
@@ -103,9 +107,10 @@
 - 共享工具：`parseExpandParam()`、`TYPE_BG_COLORS`、`TYPE_BG_COLORS_CARD`、`typeIconSrc()`、`categoryIconSrc()`。
 
 ### 5.5 复杂交互模块的特别约定
-- **图鉴详情抽屉（`DrawerContent`）跨 Tab 联动**：
-  - `BattleTab` 必须接收形态级 `formId`，并提供 `onApplyToCalc`（联动 `StatsTab` / `InlineStatCalculator` 的 `applyPreset`）与 `onSearchMove`（联动 `MovesTab` 的 `initialSearch`，整合在初始加载 effect 中，不另起冲突 effect）。
-  - 联动状态由 `DrawerContent` 统一管理，一次性消费后离开 Tab 时清空。
+- **图鉴详情 Bento 工作台（`PokedexDetailPanel` + `DrawerContent`）**：
+  - 选中宝可梦后桌面一次展开为「左紧凑列表（280px）+ 右单滚动 Bento 工作台」两栏结构，无 Tab 切换。
+  - 工作台顶部 Hero 卡片承载基础资料、形态、可点选装配的特性及（选赛季时）右侧紧凑排名趋势卡；主体双列网格左列为 `StatsTab`（种族值/能力值计算、道具/性格/SP 快捷配装、当前配装条、存盒子/入队/攻守速算），右列为 `SideMovesPanel`（带属性与分类图标，选赛季时按使用率排序，支持点 `+` 装配到当前 4 招）；底部双列展示属性克制、进化链与（选赛季时）常见队友卡片网格。
+  - 必须以形态级 `formId` 请求使用率与招式表；选赛季后首次自动预填 TOP1 主流配置，避免未配置直接算伤，并按 `(seasonId, format)` 前端缓存主流 TOP10 对手使用率配置。
 - **伤害计算页（`DamagePage`）**：
   - 保留经典 EV ↔ Champions SP 自动转换与形态切换自动绑定必须道具/特性。
   - 天气与场地分段按钮保持 toggle 行为（再次点击当前选项即清空）。
@@ -141,5 +146,6 @@
 - [ ] **微信小程序**：`cd frontend && npm run build:weapp` 无报错（涉及 Taro/页面结构改动在微信开发者工具核验）
 - [ ] **爬虫解析改动**：先小范围 `--dry-run` 验证输出，再按需小范围写库，确认目标 `DATABASE_URL` 为测试库而非生产库
 - [ ] **安全与文档**：未提交私密 `.env` 或临时产物；API 约定变更已写入 [`../architecture/api.md`](../architecture/api.md)，定时任务约定变更已写入 [`../architecture/worker.md`](../architecture/worker.md)
-- [ ] **待办核对**：已阅读 [`../backlog/`](../backlog/)；与本次一致的条目已完成并更新 `INDEX.md` 与明细，相似条目已询问用户
+- [ ] **待办闭环**：改造前已阅读 [`../backlog/`](../backlog/) 并勾选本次一致的已完成条目、询问相似条目；收尾时已将遗留未完成项及约定后续进行的事项登记回 `INDEX.md`（及对应明细）
 - [ ] **公共方法**：已查 [`shared.md`](./shared.md)；新写的跨调用方通用方法已登记，已删除的已从表中移除
+- [ ] **复杂代码注释**：复杂逻辑已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 9 条补充必要注释（英文为主、关键中文领域词括注），且已同步更新或清理过时注释

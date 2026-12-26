@@ -422,3 +422,58 @@ func TestRegisterTriggerParamsDefaultsAndErrors(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+func TestManualTriggerRecoversFromPanicAndUnlocksJob(t *testing.T) {
+	var attempts atomic.Int32
+	s, err := New(Config{Timezone: "Asia/Shanghai"}, stubPinger{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := Register(s, JobConfig[NoParams]{
+		Name:     "flaky-job",
+		Schedule: "0 4 * * *",
+		Fn: func(ctx context.Context, _ NoParams) (any, error) {
+			if attempts.Add(1) == 1 {
+				panic("unexpected nil deref")
+			}
+			return "recovered-ok", nil
+		},
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	h := s.Handler()
+
+	// 1st manual trigger panics in background goroutine — process must survive and release lock
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger/flaky-job", nil))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("first POST /trigger/flaky-job = %d, want 202", rec.Code)
+	}
+	s.wg.Wait()
+
+	statuses := s.Statuses()
+	if len(statuses) != 1 {
+		t.Fatalf("expected 1 status, got %d", len(statuses))
+	}
+	st := statuses[0]
+	if st.Running {
+		t.Fatalf("job should not remain running after panic")
+	}
+	if st.TotalRuns != 1 || st.LastRun == nil || st.LastRun.Success || !strings.Contains(st.LastRun.Error, "unexpected nil deref") {
+		t.Fatalf("unexpected status after panic: %+v (lastRun=%+v)", st, st.LastRun)
+	}
+
+	// 2nd manual trigger must succeed cleanly (lock was properly released)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/trigger/flaky-job", nil))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("second POST /trigger/flaky-job = %d, want 202", rec.Code)
+	}
+	s.wg.Wait()
+
+	st = s.Statuses()[0]
+	if st.Running || st.TotalRuns != 2 || st.LastRun == nil || !st.LastRun.Success || st.LastRun.Result != "recovered-ok" {
+		t.Fatalf("unexpected status after recovery run: %+v (lastRun=%+v)", st, st.LastRun)
+	}
+}

@@ -2,7 +2,7 @@
  * 图鉴抽屉（Drawer）视图层共享类型
  *
  * 这些类型描述 `resolvePokemonDisplayVariant()`（位于 utils/helpers.ts）
- * 的输入/输出结构，供 DrawerContent / StatsTab / MovesTab 等子组件统一引用，
+ * 的输入/输出结构，供 DrawerContent / StatsTab / SideMovesPanel 等子组件统一引用，
  * 避免各处重复定义同名类型导致 "Two different types with this name" 冲突。
  *
  * ── 设计原则 ──

@@ -332,8 +332,10 @@
 }
 
 .dex-list-panel-narrow {
-  flex: 0 0 295px;
-  max-width: 295px;
+  flex: 0 0 280px;
+  max-width: 280px;
+  min-width: 0;
+  overflow-x: hidden;
   /* no overflow-y: auto — scrolls with the page */
 }
 
@@ -348,7 +350,7 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 
 /* When detail is open, switch to compact single-column list */
 .dex-list-compact {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 8px;
 }
@@ -400,13 +402,16 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 .dex-item-compact {
   flex-direction: row;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 9px 10px;
   border-radius: var(--radius-sm);
   border-color: var(--border-l3);
   background: var(--glass-l3);
   text-align: left;
   box-shadow: var(--shadow-sm);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .dex-item-compact:hover {
@@ -427,41 +432,6 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 .dex-item-active:hover {
   transform: none;
   background: rgba(232, 69, 60, 0.06);
-}
-
-/* ── Icon-only mode (三栏 battle 模式下仅显示图片) ── */
-.dex-list-icon-only {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
-  gap: 6px;
-  padding: 8px;
-}
-
-.dex-item-icon-only {
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 6px;
-  border-radius: 10px;
-  gap: 0;
-  aspect-ratio: 1;
-}
-
-.dex-item-icon-only .dex-item-img {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: rgba(var(--type-rgb), 0.08);
-}
-
-.dex-item-icon-only:hover {
-  transform: none;
-  box-shadow: var(--shadow-hover);
-}
-
-.dex-item-icon-only.dex-item-active {
-  background: rgba(232, 69, 60, 0.08);
-  border-color: rgba(232, 69, 60, 0.3);
 }
 
 /* ── Numbers Container ── */
@@ -621,6 +591,10 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 
 .dex-item-compact .dex-item-name {
   text-align: left;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dex-item-form {
@@ -663,11 +637,119 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   gap: 3px;
 }
 
-/* ── Right: Detail Panel (sticky) ── */
+@media (min-width: 1600px) {
+  .dex-list:not(.dex-list-compact) {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 16px;
+    padding: 6px 16px 22px;
+  }
+
+  .dex-item:not(.dex-item-compact) {
+    gap: 7px;
+    padding: 20px 12px 18px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-img {
+    width: 94px;
+    height: 94px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-card-placeholder {
+    font-size: 31px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-dex {
+    top: 11px;
+    left: 13px;
+    font-size: 10.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-usage-rank {
+    top: 9px;
+    right: 9px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-rank-delta {
+    font-size: 9.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-info {
+    gap: 2px;
+    margin-top: 9px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-name {
+    font-size: 14.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-form {
+    font-size: 11.5px;
+  }
+
+  .dex-item:not(.dex-item-compact) .dex-item-types {
+    gap: 5px;
+    margin-top: 3px;
+  }
+
+  .dex-list-panel-narrow {
+    flex: 0 0 clamp(320px, 20vw, 360px);
+    max-width: clamp(320px, 20vw, 360px);
+  }
+
+  .dex-list-compact {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .dex-item-compact {
+    gap: 10px;
+    padding: 11px 12px;
+  }
+
+  .dex-item-compact .dex-item-numbers {
+    min-width: 42px;
+    gap: 3px;
+  }
+
+  .dex-item-compact .dex-item-usage-rank {
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+
+  .dex-item-compact .dex-item-dex {
+    font-size: 11px;
+  }
+
+  .dex-item-compact .dex-item-img {
+    width: 56px;
+    height: 56px;
+    border-radius: 14px;
+  }
+
+  .dex-item-compact .dex-item-name {
+    font-size: 15px;
+  }
+
+  .dex-item-compact .dex-item-form {
+    font-size: 11.5px;
+  }
+
+  .dex-item-compact .dex-item-en {
+    font-size: 11px;
+  }
+
+  .dex-item-compact .dex-item-types {
+    gap: 4px;
+  }
+}
+
+/* ── Right: Detail Bento Workbench (single sticky scroll container) ── */
 .dex-detail-panel {
   position: sticky;
   top: 72px; /* below the sticky nav */
-  padding: 24px;
+  padding: 0 0 84px;
   overflow-y: auto;
   max-height: calc(100vh - 84px);
   transform-origin: top center;
@@ -677,72 +759,31 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 
 .dex-detail-close {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 14px;
+  right: 14px;
   width: 32px;
   height: 32px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
   color: var(--muted);
   cursor: pointer;
-  transition: background 150ms, color 150ms;
-  z-index: 2;
+  transition: background 150ms, color 150ms, border-color 150ms;
+  z-index: 4;
 }
 
 .dex-detail-close:hover {
   background: rgba(232, 69, 60, 0.1);
+  border-color: rgba(232, 69, 60, 0.25);
   color: var(--accent-strong);
   transform: none;
   box-shadow: none;
 }
 
 /* .dex-drawer-loading — replaced by shared Loading component (see shared.css) */
-
-/* ── Battle Panel: 独立第三栏卡片，突破容器居中到左对齐 ── */
-.dex-page.dex-page-battle-open {
-  /* 突破 .app-shell 的 max-width 居中限制，扩展到全屏宽度 */
-  width: calc(100vw - 24px);
-  max-width: calc(100vw - 24px);
-  margin-left: calc(-1 * (100vw - 24px - min(1200px, calc(100vw - 24px))) / 2);
-  transition: margin-left 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.dex-body-with-battle .dex-list-panel-narrow {
-  flex: 0 0 160px;
-  max-width: 160px;
-}
-
-.dex-battle-panel {
-  position: sticky;
-  top: 72px;
-  padding: 24px;
-  overflow-y: auto;
-  max-height: calc(100vh - 84px);
-  transform-origin: top right;
-  flex: 1 1 0%;
-  min-width: 0;
-}
-
-.dex-battle-panel-header {
-  margin-bottom: 16px;
-}
-
-.dex-battle-panel-title {
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--ink, #2D2D2D);
-  margin: 0;
-}
-
-/* Tab bar 中的对战数据按钮样式 */
-.drawer-tab-battle {
-  margin-left: auto;
-}
 
 /* ── Drawer Hero ── */
 .drawer-hero {
@@ -1587,7 +1628,7 @@ display: block;
 .dex-back-to-top {
   position: fixed;
   bottom: 32px;
-  right: 32px;
+  right: max(28px, calc((100vw - var(--page-max-width, 1720px)) / 2 - 68px));
   width: 44px;
   height: 44px;
   border-radius: 50%;
