@@ -3,8 +3,8 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
-  // Default to relative "./" so a single static build works on root domains
-  // (VPS Docker, Cloudflare Pages) and subpaths (GitHub Pages /pokemon-localdex/).
+  // Default to relative "./" so static assets resolve consistently across
+  // Cloudflare Pages deployments and local static previews.
   base: process.env.VITE_BASE_PATH || "./",
   publicDir: "public",
   build: {

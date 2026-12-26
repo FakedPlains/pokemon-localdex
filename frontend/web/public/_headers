@@ -5,6 +5,13 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# HTML 入口 — 必须每次重新验证以获取最新资源引用
+# HTML 入口与部署期注入的运行时配置 — 必须每次重新验证以获取最新资源引用与后端地址
+/index.html
+  Cache-Control: no-cache
+
+/runtime-config.js
+  Cache-Control: no-cache
+
+# 全站安全响应头
 /*
   X-Content-Type-Options: nosniff

@@ -8,18 +8,15 @@
 
 ## 在线访问
 
-前端打 `frontend-v*`（或全量 `v*`）Tag 后，同一份 Web SPA 静态产物会**并行发布到三处站点**，统一对接 VPS 上的 Go API + PostgreSQL 16 后端（每日定时同步最新 Champions 赛季使用率数据）：
+前端打 `frontend-v*`（或全量 `release-v*`）Tag 后，Web SPA 静态产物会经审批发布至 **Cloudflare Pages**，对接 VPS 上的 Go API + PostgreSQL 16 后端（每日定时同步最新 Champions 赛季使用率数据）：
 
 | 站点 | 访问地址 | 部署方式与说明 |
 | --- | --- | --- |
-| **VPS** | [http://191.223.214.60](http://191.223.214.60) | **正在维护与更新** — 独立 VPS 部署（Go + PostgreSQL 16），每日定时自动同步最新 Champions 赛季使用率数据 |
-| **Cloudflare Pages** | [https://pokemon-localdex.pages.dev/](https://pokemon-localdex.pages.dev/) | Cloudflare Pages，后端已接入上述 VPS 数据源，访问效果同直接访问 VPS，**历史保留并迁移** — 早期 Cloudflare Pages + Worker + D1 架构 |
-| **GitHub Pages** | [https://fakedplains.github.io/pokemon-localdex/](https://fakedplains.github.io/pokemon-localdex/) | 同上，通过 GitHub Pages 托管前端页面 |
+| **Cloudflare Pages** | [https://pokemon-localdex.pages.dev/](https://pokemon-localdex.pages.dev/) | **唯一官方在线站点** — 前端托管于 Cloudflare Pages，后端对接 VPS 上的 Go API + PostgreSQL 16 数据源 |
 
 > 使用提示：
 > 
-> - 三个站点前端功能一致，后端数据同源，访问任意网址都可使用最新数据和功能，可根据网站响应速度自行选择
-> - 您的**宝可梦盒子与队伍数据保存在浏览器的 `localStorage` 中**，与访问域名绑定。如需将旧地址的队伍数据迁移到新地址，可在旧站「队伍」页使用 **JSON 导出 / Showdown 导出**，再到新地址一键导入。
+> - 您的**宝可梦盒子与队伍数据保存在浏览器的 `localStorage` 中**，与访问域名绑定。如需备份或迁移旧站点数据，可在「队伍」页使用 **JSON 导出 / Showdown 导出**，再到新地址一键导入。
 
 ---
 
@@ -82,7 +79,7 @@ localdex-api (Gin :3030)
   ├── internal/service  业务编排、跨表内存组装、DTO 映射、名称解析
   └── internal/battle   纯 Go 伤害引擎 (goja + //go:embed smogon_bundle.js)
         ▲
-        ├── Web SPA (React 18 + Vite + 玻璃拟态 UI，Nginx 独立容器)
+        ├── Web SPA (React 18 + Vite + 玻璃拟态 UI，Cloudflare Pages 静态托管)
         └── 微信小程序 (Taro 4.2.0 + React 18，SafeImage 代理)
 ```
 
@@ -119,26 +116,23 @@ pokemon-localdex/
 │       └── crawler/                  四层爬虫（工具/解析/DML-only 写库/source/form_name_rules.json）
 │
 ├── frontend/                         前端独立 npm workspace（Node.js 22+）
-│   ├── Dockerfile                    纯前端生产镜像（Node 22 构建 + nginx:1.27-alpine）
-│   ├── nginx.conf.template           Nginx 配置模板（支持 API_UPSTREAM 环境变量反代）
-│   ├── web/                          React 18 + Vite Web SPA（构建输出 -> frontend/dist/）
+│   ├── web/                          React 18 + Vite Web SPA（构建输出 -> frontend/dist/，部署至 Cloudflare Pages）
 │   ├── miniprogram/                  Taro 4.2.0 + React 18 微信小程序
 │   └── shared-types/                 前后端/多端共享 TypeScript 类型与常量
 │
-├── deploy/                           VPS 分组件独立生产部署配置（GHCR 镜像拉取）
+├── deploy/                           VPS 后端分组件独立生产部署配置（GHCR 镜像拉取）
 │   ├── db/                           统一单实例 PG 16 模板（按环境隔离多实例运行）
 │   ├── api/                          Go API compose / .env.example / systemd unit
 │   ├── worker/                       后台定时任务 worker compose / .env.example / systemd unit
-│   ├── web/                          Web SPA compose / Caddyfile / nginx.conf
-│   ├── deploy.sh                     统一或单组件部署/回滚脚本
+│   ├── deploy.sh                     后端统一或单组件部署/回滚脚本（db / api / worker）
 │   ├── db-ops.sh                     PostgreSQL 热备份 / 列表 / 原子回滚脚本（VPS 直跑与 CI 复用）
 │   └── worker-ops.sh                 Worker 定时任务状态查询与手动触发脚本（VPS 直跑与 CI 复用）
 │
 ├── scripts/                          辅助工具（ensure-db-tunnel.sh / build-smogon-bundle.mjs）
 ├── docs/                             结构化项目文档（architecture / rules / backlog / archive）
 ├── Makefile                          本地开发、构建、测试、隧道与 GHCR 推送快捷入口
-├── docker-compose.yml                本地全套多服务 Docker 联调编排
-└── .github/workflows/                按 Tag 前缀分流的 CI/CD 工作流（api/worker/backend/frontend/release + rollback + db-backup/restore）
+├── docker-compose.yml                本地后端多服务 Docker 联调编排（db + api + worker）
+└── .github/workflows/                按 Tag 前缀分流的 CI/CD 工作流（api/worker/backend/frontend/release + rollback + db-ops/worker-trigger）
 ```
 
 ---
@@ -240,7 +234,7 @@ DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler usage --season latest --format
 ```bash
 cd frontend
 npm run dev:weapp                                            # 开发模式（默认指向 http://localhost:3030）
-API_BASE_URL=http://191.223.214.60 npm run build:weapp       # 生产构建（输出 frontend/miniprogram/dist/）
+API_BASE_URL=https://api.example.com npm run build:weapp     # 生产构建（输出 frontend/miniprogram/dist/）
 ```
 
 ### 8. AI Coding Agent 代码知识图谱（GitNexus，可选）
@@ -257,34 +251,32 @@ node scripts/setup-gitnexus.mjs   # 或 make setup-gitnexus
 
 ## 生产部署与 CI/CD
 
-后端与数据层已迁出 Cloudflare Worker / D1，改为 **VPS 分组件独立配置 + GHCR 镜像拉取**（零服务端编译）；前端静态站可同时发布到 VPS、Cloudflare Pages 与 GitHub Pages。
+后端与数据层采用 **VPS 分组件独立配置 + GHCR 镜像拉取**（`db` + `api` + `worker`，零服务端编译）；Web 前端静态站统一部署至 **Cloudflare Pages**（历史 VPS Web 容器与 GitHub Pages 部署方式已归档至 `archive/frontend-vps-ghpages-deploy` 分支）。
 
 ### CI/CD 自动构建与发布（GitHub Actions）
 
-工作流位于 `.github/workflows/`，**仅在推送 Git Tag 时**按前缀分流触发并推送 `linux/amd64` 镜像至 GHCR（普通分支提交、PR 均不触发自动构建；镜像同时生成 `<tag>`、`latest` 与 `sha-<7位哈希>` 标签），配置 `SERVER_HOST` 后自动 SSH 登录 VPS 拉取新镜像重启对应服务：
+工作流位于 `.github/workflows/`，**仅在推送 Git Tag 时**按前缀分流触发（普通分支提交、PR 均不触发自动构建）。后端工作流构建并推送 `linux/amd64` 镜像至 GHCR（同时生成 `<tag>`、`latest` 与 `sha-<7位哈希>` 标签），配置 `SERVER_HOST` 后经 `prd-publish` 审批自动 SSH 登录 VPS 拉取新镜像重启对应服务；前端工作流经 `prd-publish` 审批直接部署至 Cloudflare Pages：
 
 | 工作流 | 触发条件（Git Tag） | 产出与部署目标 |
 | --- | --- | --- |
-| `.github/workflows/api.yml` | 推送 `api-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR API 镜像 + `prd-publish` 审批后自动同步 `deploy/deploy.sh` 与 `deploy/api/`（不覆盖 `.env`）并部署 VPS |
-| `.github/workflows/worker.yml` | 推送 `worker-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR Worker 镜像 + `prd-publish` 审批后自动同步 `deploy/deploy.sh` 与 `deploy/worker/`（含 `jobs.json`，不覆盖 `.env`）并部署 VPS |
-| `.github/workflows/frontend.yml` | 推送 `frontend-v*` / `release-v*` 或手动触发 | 一次静态构建复用三路部署（`prd-publish` 审批门禁）：<br>1. GHCR 前端镜像（`web`）+ 自动同步 `deploy/deploy.sh` 与 `deploy/web/`（不覆盖 `.env`）并部署 VPS<br>2. Cloudflare Pages（`pokemon-localdex.pages.dev`）<br>3. GitHub Pages（`fakedplains.github.io/pokemon-localdex/`） |
-| `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/deploy.sh` 与对应服务配置（不覆盖 `.env`）并将 VPS 指定服务（`api` / `worker` / `web` / `all`）回滚至指定 GHCR 标签 |
-| `.github/workflows/db-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 统一数据库运维：自动同步 `deploy/db-ops.sh` 与 `deploy/db/` 后，支持 `list` / `backup` / `restore`（输 `RESTORE` 确认）/ `exec-sql` / `exec-file`（仓库 `.sql` 文件，输 `EXEC` 确认，默认单事务并自动留安全快照） |
-| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 自动同步 `deploy/worker-ops.sh` 与 `deploy/worker/` 后查看 VPS Worker 任务状态或手动触发指定定时任务（`usage-sync` / `champions-season-sync` / `champions-regulation-sync`，支持传入 JSON 参数、异步触发或等待结果） |
+| `.github/workflows/api.yml` | 推送 `api-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR API 镜像 + `prd-publish` 审批后按差异增量同步 `deploy/deploy.sh` 与 `deploy/api/`（无变动跳过、不覆盖 `.env`）并部署 VPS |
+| `.github/workflows/worker.yml` | 推送 `worker-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR Worker 镜像 + `prd-publish` 审批后按差异增量同步 `deploy/deploy.sh` 与 `deploy/worker/`（含 `jobs.json`，无变动跳过、不覆盖 `.env`）并部署 VPS |
+| `.github/workflows/frontend.yml` | 推送 `frontend-v*` / `release-v*` 或手动触发 | 类型检查/单测 + 构建静态产物 + `prd-publish` 审批后注入 `PUBLIC_API_BASE_URL` 并部署至 Cloudflare Pages（`pokemon-localdex.pages.dev`） |
+| `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 按差异增量同步 `deploy/deploy.sh` 与对应服务配置（无变动跳过、不覆盖 `.env`）并将 VPS 指定后端服务（`api` / `worker` / `all`）回滚至指定 GHCR 标签 |
+| `.github/workflows/db-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 统一数据库运维：按差异增量同步 `deploy/db-ops.sh` 与 `deploy/db/` 后，支持 `list` / `backup` / `restore`（输 `RESTORE`）/ `exec-sql` & `exec-file`（输 `EXEC`）/ `restart`（输 `RESTART`，重启现有容器）/ `redeploy`（输 `REDEPLOY`，删旧容器启新容器并保留持久化卷），变更与生命周期操作均默认先留校验通过的安全快照 |
+| `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 按差异增量同步 `deploy/worker-ops.sh` 与 `deploy/worker/` 后查看 VPS Worker 任务状态或手动触发指定定时任务（`usage-sync` / `champions-season-sync` / `champions-regulation-sync`，支持传入 JSON 参数、异步触发或等待结果） |
 
-> **多站点共享单份静态产物**：前端构建使用相对路径 `base: "./"`，通过部署时覆写 `runtime-config.js` 注入 `window.__LOCALDEX_CONFIG__.apiBaseUrl`：
-> - **VPS Docker**：保持空串，走同源 Nginx `/api/*` 反代；
-> - **Cloudflare Pages / GitHub Pages**：读取 GitHub Repository Variable `PUBLIC_API_BASE_URL`（需为 HTTPS 后端地址，如自定义域名 Caddy 或 VPS `cloudflared` 隧道）。
+> **Cloudflare Pages 运行时后端注入**：前端构建产物保持环境无关，部署阶段由 CI 读取必填 GitHub Repository Variable `PUBLIC_API_BASE_URL`（HTTPS 后端地址，如 VPS `cloudflared` 隧道或独立 API 域名）写入 `dist/runtime-config.js`（`window.__LOCALDEX_CONFIG__.apiBaseUrl`）；响应头规则由 `frontend/web/public/_headers` 统一维护。
 
-本地也可直接交叉构建并推送（需先 `docker login ghcr.io`）：
+本地也可直接交叉构建并推送后端镜像（需先 `docker login ghcr.io`）：
 
 ```bash
-make ghcr-push          # 推送 api / worker / web 三个 linux/amd64 镜像
+make ghcr-push          # 推送 api / worker 两个 linux/amd64 镜像
 ```
 
-### 方式一：VPS 分组件容器部署（推荐）
+### 方式一：VPS 后端分组件容器部署（推荐）
 
-`deploy/` 下四个组件各自独立，可单机编排，也可跨服务器单独部署与回滚：
+`deploy/` 下三个后端组件各自独立，可单机编排，也可跨服务器单独部署与回滚：
 
 #### 1. 启动 PostgreSQL 16 实例（支持 prd / test 多环境隔离）
 
@@ -296,20 +288,18 @@ cp deploy/db/.env.example deploy/db/.env.test  # 测试库（可选）：127.0.0
 ./deploy/deploy.sh db --name localdex-db-test --env-file deploy/db/.env.test
 ```
 
-#### 2. 配置并部署应用服务
+#### 2. 配置并部署后端应用服务
 
 ```bash
 cp deploy/api/.env.example     deploy/api/.env          # DATABASE_URL / ALLOWED_ORIGINS
 cp deploy/worker/.env.example  deploy/worker/.env       # DATABASE_URL / WORKER_TRIGGER_TOKEN（任务调度已在 deploy/worker/jobs.json 纳管）
-cp deploy/web/.env.example     deploy/web/.env          # API_UPSTREAM / DOMAIN
 
-# 全量部署（含 Caddy 自动 HTTPS）
-./deploy/deploy.sh --with-proxy
+# 全量部署后端应用服务（api + worker）
+./deploy/deploy.sh
 
 # 按组件单独更新或回滚至指定 Tag
 ./deploy/deploy.sh api
 ./deploy/deploy.sh worker
-./deploy/deploy.sh web --with-proxy
 ./deploy/deploy.sh api --tag sha-abc1234
 ```
 
@@ -328,17 +318,16 @@ cp deploy/web/.env.example     deploy/web/.env          # API_UPSTREAM / DOMAIN
   ./deploy/worker-ops.sh trigger --job usage-sync --params '{"season":"M-9","formats":"double","dryRun":true}' --wait
   ```
 
-### 方式二：裸机单二进制 + systemd
+### 方式二：后端裸机单二进制 + systemd
 
 ```bash
-make build-web
 cd backend
 CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-api ./cmd/api
 CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-worker ./cmd/worker
 CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 ```
 
-参考 `deploy/api/pokemon-localdex.service`、`deploy/worker/pokemon-localdex-worker.service` 与 `deploy/web/nginx.conf` 完成托管与反代配置。
+参考 `deploy/api/pokemon-localdex.service` 与 `deploy/worker/pokemon-localdex-worker.service` 完成后端托管配置；前端静态产物通过 `make build-web` 构建后由 Cloudflare Pages 托管。
 
 ---
 

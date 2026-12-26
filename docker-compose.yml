@@ -106,56 +106,7 @@ services:
       retries: 3
       start_period: 10s
 
-  web:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
-    image: pokemon-localdex-web:latest
-    container_name: pokemon-localdex-web
-    restart: unless-stopped
-    depends_on:
-      api:
-        condition: service_healthy
-    ports:
-      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8080}:80"
-    environment:
-      API_UPSTREAM: "${API_UPSTREAM:-api:3030}"
-      TZ: "${TZ:-Asia/Shanghai}"
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
-
-  # Optional edge reverse proxy with automatic HTTPS via Caddy:
-  # Run with: docker compose --profile proxy up -d
-  caddy:
-    image: caddy:2-alpine
-    container_name: pokemon-localdex-caddy
-    profiles: ["proxy"]
-    restart: unless-stopped
-    depends_on:
-      api:
-        condition: service_healthy
-      web:
-        condition: service_healthy
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      DOMAIN: "${DOMAIN:-:80}"
-      API_UPSTREAM: "${API_UPSTREAM:-api:3030}"
-    volumes:
-      - ./deploy/web/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-
 volumes:
   pg_data:
   api_cache:
   worker_raw:
-  caddy_data:
-  caddy_config:

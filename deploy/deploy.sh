@@ -7,7 +7,6 @@ set -euo pipefail
 #   deploy/db/       (Unified single-instance PostgreSQL 16 template; launch per env with --name & --env-file)
 #   deploy/api/      (Go API -> GHCR)
 #   deploy/worker/   (Scheduled background worker -> GHCR)
-#   deploy/web/      (Web SPA + optional Caddy HTTPS -> GHCR)
 #
 # Usage:
 #   ./deploy/deploy.sh db --name localdex-db-prd  --env-file deploy/db/.env.prd   # Start prd PG & create localdex-net
@@ -15,33 +14,29 @@ set -euo pipefail
 #   ./deploy/deploy.sh db                                                         # Start PG using deploy/db/.env
 #   ./deploy/deploy.sh api                       # Pull & restart API only
 #   ./deploy/deploy.sh worker                    # Pull & restart Worker only
-#   ./deploy/deploy.sh web                       # Pull & restart Web only
-#   ./deploy/deploy.sh web --with-proxy          # Pull & restart Web + Caddy HTTPS
-#   ./deploy/deploy.sh                           # Deploy all app services (api + worker + web)
-#   ./deploy/deploy.sh --with-proxy              # Deploy api + worker + web + Caddy HTTPS
+#   ./deploy/deploy.sh                           # Deploy all backend app services (api + worker)
 #   ./deploy/deploy.sh api --tag sha-abc1234     # Deploy or rollback API to specific GHCR tag
-#   ./deploy/deploy.sh --tag sha-abc1234         # Deploy or rollback all app services to tag
+#   ./deploy/deploy.sh --tag sha-abc1234         # Deploy or rollback all backend app services to tag
 #
 # Backwards-compatible flags:
 #   --init-db          (alias for `db`)
-#   --service <name>   (alias for positional service name: db|api|worker|web)
+#   --service <name>   (alias for positional service name: db|api|worker)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPLOY_DIR="$ROOT_DIR/deploy"
 
-WITH_PROXY=false
 TAG_OVERRIDE=""
 NAME_OVERRIDE=""
 ENV_FILE_OVERRIDE=""
 TARGETS=()
 
 usage() {
-  sed -n '4,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '4,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    db|api|worker|web|all)
+    db|api|worker|all)
       TARGETS+=("$1")
       ;;
     crawler)
@@ -50,9 +45,6 @@ while [ "$#" -gt 0 ]; do
       ;;
     --init-db)
       TARGETS+=("db")
-      ;;
-    --with-proxy)
-      WITH_PROXY=true
       ;;
     --tag)
       shift
@@ -81,7 +73,7 @@ while [ "$#" -gt 0 ]; do
     --service)
       shift
       if [ "$#" -eq 0 ]; then
-        echo "[deploy] Error: --service requires a value (db|api|worker|web)" >&2
+        echo "[deploy] Error: --service requires a value (db|api|worker)" >&2
         exit 1
       fi
       if [ "$1" = "crawler" ]; then
@@ -104,14 +96,14 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-# Default target: all stateless app services (db is managed separately via `deploy.sh db`)
+# Default target: all stateless backend services (db is managed separately via `deploy.sh db`)
 if [ "${#TARGETS[@]}" -eq 0 ]; then
-  TARGETS=("api" "worker" "web")
+  TARGETS=("api" "worker")
 else
   EXPANDED=()
   for t in "${TARGETS[@]}"; do
     if [ "$t" = "all" ]; then
-      EXPANDED+=("api" "worker" "web")
+      EXPANDED+=("api" "worker")
     else
       EXPANDED+=("$t")
     fi
@@ -255,44 +247,13 @@ deploy_worker() {
   )
 }
 
-deploy_web() {
-  local svc_dir="$DEPLOY_DIR/web"
-  local env_file
-  env_file="$(resolve_env_file "web")"
-  local project_args=()
-  if [ -n "$NAME_OVERRIDE" ]; then
-    project_args=(-p "$NAME_OVERRIDE")
-  fi
-  (
-    unset COMPOSE_PROJECT_NAME
-    cd "$svc_dir"
-    # shellcheck disable=SC1090
-    set -a && source "$env_file" && set +a
-    require_network "${DOCKER_NETWORK:-localdex-net}"
-    if [ -n "$TAG_OVERRIDE" ]; then
-      export IMAGE_TAG="$TAG_OVERRIDE"
-    fi
-    local profile_args=()
-    local web_label="Web"
-    if [ "$WITH_PROXY" = true ]; then
-      profile_args=(--profile proxy)
-      web_label="Web + Caddy"
-    fi
-    echo "[deploy] Pulling & starting ${web_label} (tag=${IMAGE_TAG:-latest}, network=${DOCKER_NETWORK:-localdex-net})..."
-    docker compose "${project_args[@]}" --env-file "$env_file" "${profile_args[@]}" pull
-    docker compose "${project_args[@]}" --env-file "$env_file" "${profile_args[@]}" up -d --remove-orphans
-    wait_http "Web" "http://127.0.0.1:${WEB_PORT:-8080}/healthz" "$svc_dir" "web" "$env_file"
-  )
-}
-
 for target in "${TARGETS[@]}"; do
   case "$target" in
     db) deploy_db ;;
     api) deploy_api ;;
     worker) deploy_worker ;;
-    web) deploy_web ;;
     *)
-      echo "[deploy] Unknown service: $target (expected: db|api|worker|web)" >&2
+      echo "[deploy] Unknown service: $target (expected: db|api|worker)" >&2
       exit 1
       ;;
   esac

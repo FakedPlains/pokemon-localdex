@@ -30,7 +30,7 @@
 
 | 文档 | 内容摘要 |
 | --- | --- |
-| [`architecture/overview.md`](./architecture/overview.md) | 项目定位、目录结构、七层架构、数据流、环境变量与独立服务器部署拓扑（PostgreSQL 16 + Go API + Nginx Web + Docker Compose） |
+| [`architecture/overview.md`](./architecture/overview.md) | 项目定位、目录结构、七层架构、数据流、环境变量与生产部署拓扑（VPS PostgreSQL 16 + Go API/Worker + Cloudflare Pages Web） |
 | [`architecture/database.md`](./architecture/database.md) | 全部 33 张表结构分组、ER 关系、形态优先 & 世代范围模型、SQLite → PostgreSQL 迁移机制 |
 | [`architecture/api.md`](./architecture/api.md) | HTTP API 接口约定：通用信封、每个端点的请求参数与响应字段（图鉴/招式/特性/道具/场地/Champions/伤害计算/搜索/名称解析/图片代理） |
 | [`architecture/worker.md`](./architecture/worker.md) | Worker 接口约定：`/healthz` `/status` `POST /trigger`、`jobs.json` 与 `champions-season-sync` / `champions-regulation-sync` / `usage-sync` 的参数和执行结果 |
