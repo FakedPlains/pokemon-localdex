@@ -1,4 +1,4 @@
-name: Database Ops (Backup / Restore / SQL Exec)
+name: Database Ops (Backup / Restore / SQL / Lifecycle)
 
 on:
   workflow_dispatch:
@@ -14,6 +14,8 @@ on:
           - restore
           - exec-sql
           - exec-file
+          - restart
+          - redeploy
       db_env:
         description: "Target PostgreSQL environment on VPS (reads deploy/db/.env.<db_env>)"
         required: true
@@ -38,9 +40,14 @@ on:
         default: "latest"
         type: string
       pre_backup:
-        description: "[restore / exec-*] Create a safety backup snapshot before modifying the database"
+        description: "[restore / exec-* / restart / redeploy] Create a verified safety backup before operation"
         required: false
         default: true
+        type: boolean
+      pull_image:
+        description: "[redeploy] Pull latest postgres:16-alpine image before removing the old container"
+        required: false
+        default: false
         type: boolean
       sql_target:
         description: "[exec-sql] SQL statement | [exec-file] Repo-relative .sql path (e.g. backend/schema/schema.postgres.sql)"
@@ -53,7 +60,7 @@ on:
         default: false
         type: boolean
       confirm:
-        description: "Safety confirmation: leave blank for list/backup; type RESTORE for restore; type EXEC for exec-*"
+        description: "Safety confirmation: blank for list/backup; RESTORE for restore; EXEC for exec-*; RESTART for restart; REDEPLOY for redeploy"
         required: false
         default: ""
         type: string
@@ -90,6 +97,7 @@ jobs:
           KEEP_COUNT: ${{ inputs.keep_count }}
           BACKUP_FILE: ${{ inputs.backup_file }}
           PRE_BACKUP: ${{ inputs.pre_backup }}
+          PULL_IMAGE: ${{ inputs.pull_image }}
           SQL_TARGET: ${{ inputs.sql_target }}
           NO_TX: ${{ inputs.no_tx }}
           CONFIRM: ${{ inputs.confirm }}

@@ -263,7 +263,7 @@ node scripts/setup-gitnexus.mjs   # 或 make setup-gitnexus
 | `.github/workflows/worker.yml` | 推送 `worker-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR Worker 镜像 + `prd-publish` 审批后按差异增量同步 `deploy/deploy.sh` 与 `deploy/worker/`（含 `jobs.json`，无变动跳过、不覆盖 `.env`）并部署 VPS |
 | `.github/workflows/frontend.yml` | 推送 `frontend-v*` / `release-v*` 或手动触发 | 类型检查/单测 + 构建静态产物 + `prd-publish` 审批后注入 `PUBLIC_API_BASE_URL` 并部署至 Cloudflare Pages（`pokemon-localdex.pages.dev`） |
 | `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 按差异增量同步 `deploy/deploy.sh` 与对应服务配置（无变动跳过、不覆盖 `.env`）并将 VPS 指定后端服务（`api` / `worker` / `all`）回滚至指定 GHCR 标签 |
-| `.github/workflows/db-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 统一数据库运维：按差异增量同步 `deploy/db-ops.sh` 与 `deploy/db/` 后，支持 `list` / `backup` / `restore`（输 `RESTORE` 确认）/ `exec-sql` / `exec-file`（仓库 `.sql` 文件，输 `EXEC` 确认，默认单事务并自动留安全快照） |
+| `.github/workflows/db-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 统一数据库运维：按差异增量同步 `deploy/db-ops.sh` 与 `deploy/db/` 后，支持 `list` / `backup` / `restore`（输 `RESTORE`）/ `exec-sql` & `exec-file`（输 `EXEC`）/ `restart`（输 `RESTART`，重启现有容器）/ `redeploy`（输 `REDEPLOY`，删旧容器启新容器并保留持久化卷），变更与生命周期操作均默认先留校验通过的安全快照 |
 | `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 按差异增量同步 `deploy/worker-ops.sh` 与 `deploy/worker/` 后查看 VPS Worker 任务状态或手动触发指定定时任务（`usage-sync` / `champions-season-sync` / `champions-regulation-sync`，支持传入 JSON 参数、异步触发或等待结果） |
 
 > **Cloudflare Pages 运行时后端注入**：前端构建产物保持环境无关，部署阶段由 CI 读取必填 GitHub Repository Variable `PUBLIC_API_BASE_URL`（HTTPS 后端地址，如 VPS `cloudflared` 隧道或独立 API 域名）写入 `dist/runtime-config.js`（`window.__LOCALDEX_CONFIG__.apiBaseUrl`）；响应头规则由 `frontend/web/public/_headers` 统一维护。
