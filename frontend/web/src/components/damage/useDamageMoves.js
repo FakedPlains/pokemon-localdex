@@ -251,6 +251,17 @@ export default function useDamageMoves() {
     setCalcDirection("atk");
   }, [clearAttackerMoves]);
 
+  // Swap both sides' 4-move slots and flip calcDirection so the selected move stays on its owner.
+  const swapMoves = useCallback(() => {
+    setAtkMoves(defMoves);
+    setDefMoves(atkMoves);
+    setAtkMovesInfo(defMovesInfo);
+    setDefMovesInfo(atkMovesInfo);
+    setAtkSelectedSlot(defSelectedSlot);
+    setDefSelectedSlot(atkSelectedSlot);
+    setCalcDirection((prev) => (prev === "atk" ? "def" : "atk"));
+  }, [atkMoves, defMoves, atkMovesInfo, defMovesInfo, atkSelectedSlot, defSelectedSlot]);
+
   return {
     atkMoves,
     atkMovesInfo,
@@ -268,5 +279,6 @@ export default function useDamageMoves() {
     clearAttackerMoves,
     clearDefenderMoves,
     resetMoves,
+    swapMoves,
   };
 }

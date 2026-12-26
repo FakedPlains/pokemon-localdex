@@ -119,8 +119,7 @@
 | | `GET /field-effects/:id` | `FieldEffectDetail` \| `null` |
 | 对战 | `POST /battle/damage` | `DamageCalcResult` |
 | | `POST /battle/damage/batch` | `{ list: DamageCalcBatchItemResult[] }` |
-| 搜索 | `GET /search` | `GlobalSearchResults` |
-| | `POST /resolve-names` | `ResolveNamesResponse` |
+| 名称解析 | `POST /resolve-names` | `ResolveNamesResponse` |
 | 图片 | `GET` / `HEAD /image-proxy` | 图片字节，非 JSON |
 
 ---
@@ -156,8 +155,8 @@
 | `generation` | number | | 初登场世代 |
 | `seasonId` | number | | Champions 赛季主键，筛选该赛季可用池 |
 | `format` | string | | 仅 `single` / `double` 生效，配合 `seasonId` |
-| `sort` | string | | `usage`（须有 `seasonId`）或 `speed` / `spe` |
-| `order` | string | `desc` | 仅 `sort=speed` 时生效：`asc` 或 `desc` |
+| `sort` | string | `dex` | `dex`（图鉴编号）、`usage`（须有 `seasonId`）或 `speed` / `spe` |
+| `order` | string | 依 `sort` 而定 | `asc` 或 `desc`。`dex` / `usage` 默认 `asc`，`speed` 默认 `desc` |
 | `limit` | number | | 传入后才返回分页字段 |
 | `offset` | number | `0` | |
 
@@ -505,9 +504,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 ### 4.12 `GET /field-effects`
 
-**Query**：`kind`（可选整数）。不传则返回全部。
-
-`kind` 与全局搜索副标题一致：
+**Query**：`kind`（可选整数）、`q`（可选，按中/英/日名与描述模糊搜索）。不传则返回全部。
 
 | `kind` | 含义 |
 | --- | --- |
@@ -532,7 +529,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 ---
 
-## 五、伤害计算、搜索、名称解析、图片代理
+## 五、伤害计算、名称解析、图片代理
 
 ### 5.1 `POST /battle/damage`
 
@@ -618,22 +615,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 错误信封均为 HTTP `200`：参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；引擎业务错误 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
 
-### 5.2 `GET /search`
-
-| 参数 | 类型 | 默认 | 说明 |
-| --- | --- | --- | --- |
-| `q` | string | | 空白则各类均为 `[]`，不查库 |
-| `limit` | number | `5` | 钳制到 `1..20`，每类各自上限 |
-
-`data`：**GlobalSearchResults**
-
-| 字段 | 类型 |
-| --- | --- |
-| `pokemon` `moves` `abilities` `items` `fieldEffects` | GlobalSearchResultItem[] |
-
-**GlobalSearchResultItem**：`id`、`nameZh`、`nameEn?`、`subtitle?`、`image?`、`types?`。场地效果的 `subtitle` 使用 §4.12 的 `kind` 中文名。
-
-### 5.3 `POST /resolve-names`
+### 5.2 `POST /resolve-names`
 
 按输入顺序返回；解析失败的槽位为 `null`。未传的数组在响应里仍是空数组（四个键都存在）。
 

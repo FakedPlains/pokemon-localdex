@@ -44,12 +44,24 @@ func (q pokemonListQuery) toFilters() service.PokemonListFilters {
 	switch q.Sort {
 	case "usage":
 		sortKey = "usage"
+		if q.Order == "desc" {
+			sortOrder = "desc"
+		} else {
+			sortOrder = "asc"
+		}
 	case "speed", "spe":
 		sortKey = "speed"
 		if q.Order == "asc" {
 			sortOrder = "asc"
 		} else {
 			sortOrder = "desc"
+		}
+	case "", "dex", "id":
+		sortKey = "dex"
+		if q.Order == "desc" {
+			sortOrder = "desc"
+		} else {
+			sortOrder = "asc"
 		}
 	}
 

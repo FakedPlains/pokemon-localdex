@@ -2,6 +2,7 @@ import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { useApi } from "../hooks/useApi.js";
 import Loading from "../components/Loading.tsx";
+import PageSearchInput from "../components/PageSearchInput.tsx";
 import FieldEffectDetailContent from "../components/catalog/FieldEffectDetailContent.jsx";
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
 import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
@@ -25,6 +26,7 @@ function getExpandIdFromHash() {
 }
 
 export default function FieldEffectsPage() {
+  const [query, setQuery] = useState("");
   const [activeKind, setActiveKind] = useState(KIND_ALL);
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
@@ -89,12 +91,19 @@ export default function FieldEffectsPage() {
     }
   }, [allEffects, loadFieldEffectDetail]);
 
-  // 按分类筛选
+  // 按分类与关键词筛选（全量前端数据即时过滤）
   const filteredEffects = useMemo(() => {
     if (!allEffects) return [];
-    if (activeKind === KIND_ALL) return allEffects;
-    return allEffects.filter((e) => e.kind === activeKind);
-  }, [allEffects, activeKind]);
+    const byKind = activeKind === KIND_ALL
+      ? allEffects
+      : allEffects.filter((e) => e.kind === activeKind);
+    const q = query.trim().toLowerCase();
+    if (!q) return byKind;
+    return byKind.filter((e) => {
+      const hay = `${e.nameZh || ""} ${e.nameEn || ""} ${e.description || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [allEffects, activeKind, query]);
 
   // 计算每种分类的数量
   const kindCounts = useMemo(() => {
@@ -116,9 +125,8 @@ export default function FieldEffectsPage() {
     loadFieldEffectDetail(id);
   }, [expanded, loadFieldEffectDetail, isNarrow]);
 
-  if (loading) return <Loading />;
-
   const expandedEffect = (allEffects || []).find((e) => e.id === expanded) || null;
+  const hasActiveFilters = Boolean(query || activeKind !== KIND_ALL);
 
   if (isNarrow && expanded != null) {
     return (
@@ -147,69 +155,115 @@ export default function FieldEffectsPage() {
   }
 
   return (
-    <section className="fe-page">
-      <div className="panel fe-panel">
-        <div className="fe-header">
-          <h2 className="panel-title">场地效果</h2>
-          <span className="panel-subtitle">
-            天气、场地、异常状态、场侧和全场效果一览。点击展开查看触发来源与对战修正。
+    <section className="fe-page catalog-page">
+      <div className="catalog-hero">
+        <div className="catalog-hero-top">
+          <div className="catalog-title-group">
+            <h2 className="catalog-title">场地效果</h2>
+            <span className="catalog-count-pill">
+              {filteredEffects.length} / {allEffects ? allEffects.length : 0}
+            </span>
+          </div>
+          <span className="catalog-subtitle">
+            天气、场地、异常状态、场侧与全场效果一览 · 点击展开查看触发来源与修正倍率
           </span>
         </div>
 
-        {/* Kind tabs */}
-        <div className="fe-tabs">
-          {KIND_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              className={`fe-tab${activeKind === opt.id ? " fe-tab-active" : ""}`}
-              onClick={() => setActiveKind(opt.id)}
-            >
-              {opt.label}
-              {kindCounts[opt.id] != null && (
-                <span className="fe-tab-count">({kindCounts[opt.id]})</span>
-              )}
-            </button>
-          ))}
-        </div>
+        <div className="catalog-control-bar fe-control-bar">
+          <PageSearchInput
+            className="catalog-search-input"
+            value={query}
+            onChange={setQuery}
+            debounceMs={0}
+            placeholder="搜索场地效果名称 / 描述…"
+          />
 
-        {/* Effect list */}
-        {filteredEffects.length === 0 && !loading && (
+          <div className="fe-kind-seg" role="tablist" aria-label="场地效果分类">
+            {KIND_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={activeKind === opt.id}
+                className={`fe-tab${activeKind === opt.id ? " fe-tab-active" : ""}`}
+                onClick={() => setActiveKind(opt.id)}
+              >
+                <span>{opt.label}</span>
+                {kindCounts[opt.id] != null && (
+                  <span className="fe-tab-count">{kindCounts[opt.id]}</span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="catalog-reset-btn"
+              onClick={() => {
+                setQuery("");
+                setActiveKind(KIND_ALL);
+              }}
+            >
+              清空
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="panel fe-panel catalog-list-surface">
+        {loading && <Loading variant="inline" text="正在加载场地效果…" />}
+
+        {!loading && filteredEffects.length === 0 && (
           <div className="fe-empty">没有找到匹配的场地效果。</div>
         )}
 
-        <div className="fe-list">
-          {filteredEffects.map((effect) => {
-            const isExpanded = expanded === effect.id;
-            const detail = detailCache[effect.id];
-            return (
-              <div key={effect.id} id={`fe-item-${effect.id}`} className={`fe-row${isExpanded ? " fe-row-expanded" : ""}`}>
-                <button className="fe-row-header" onClick={() => toggleExpand(effect.id)}>
-                  <span className="fe-row-kind-badge" data-kind={effect.kind}>
-                    {FIELD_EFFECT_KIND_LABELS[effect.kind] || "未知"}
-                  </span>
-                  <span className="fe-row-name">{effect.nameZh}</span>
-                  {effect.nameEn && <span className="fe-row-name-en">{effect.nameEn}</span>}
-                  <span className="fe-row-desc">{effect.description || ""}</span>
-                  <span className="fe-row-meta">
-                    {effect.maxTurns && <span className="fe-row-meta-tag">{effect.maxTurns}回合</span>}
-                    {effect.maxLayers && <span className="fe-row-meta-tag">最多{effect.maxLayers}层</span>}
-                  </span>
-                  <span className={`fe-row-arrow${isExpanded ? " fe-row-arrow-open" : ""}`}>▾</span>
-                </button>
+        {!loading && filteredEffects.length > 0 && (
+          <div className="fe-list">
+            {filteredEffects.map((effect) => {
+              const isExpanded = expanded === effect.id;
+              const detail = detailCache[effect.id];
+              return (
+                <div key={effect.id} id={`fe-item-${effect.id}`} className={`fe-row${isExpanded ? " fe-row-expanded" : ""}`}>
+                  <button
+                    type="button"
+                    className="fe-row-header"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleExpand(effect.id)}
+                  >
+                    <span className="fe-row-kind-badge" data-kind={effect.kind}>
+                      {FIELD_EFFECT_KIND_LABELS[effect.kind] || "未知"}
+                    </span>
+                    <span className="fe-row-name-wrap">
+                      <span className="fe-row-name">{effect.nameZh}</span>
+                      {effect.nameEn && <span className="fe-row-name-en">{effect.nameEn}</span>}
+                    </span>
+                    <span className="fe-row-desc">{effect.description || ""}</span>
+                    <span className="fe-row-meta">
+                      {effect.maxTurns && <span className="fe-row-meta-tag">{effect.maxTurns}回合</span>}
+                      {effect.maxLayers && <span className="fe-row-meta-tag">最多{effect.maxLayers}层</span>}
+                    </span>
+                    <span className={`fe-row-arrow${isExpanded ? " fe-row-arrow-open" : ""}`} aria-hidden="true">
+                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M3 4.5L6 7.5L9 4.5" />
+                      </svg>
+                    </span>
+                  </button>
 
-                {isExpanded && (
-                  <div className="fe-row-detail">
-                    <FieldEffectDetailContent
-                      detail={detail}
-                      error={detailErrors[effect.id]}
-                      onRetry={() => loadFieldEffectDetail(effect.id)}
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  {isExpanded && (
+                    <div className="fe-row-detail">
+                      <FieldEffectDetailContent
+                        detail={detail}
+                        error={detailErrors[effect.id]}
+                        onRetry={() => loadFieldEffectDetail(effect.id)}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </section>
   );

@@ -93,6 +93,7 @@ func (PokemonFormImageModel) TableName() string { return "pokemon_form_images" }
 type PokemonQueryFilter struct {
 	Query      string
 	Generation *int
+	OrderDesc  bool
 	Limit      *int
 	Offset     int
 }
@@ -160,11 +161,15 @@ func (s *Store) FindPokemonByIDOrName(ctx context.Context, idOrName string) (*Po
 }
 
 func (s *Store) ListPokemonByFilter(ctx context.Context, filter PokemonQueryFilter) ([]PokemonModel, error) {
+	orderClause := "id ASC"
+	if filter.OrderDesc {
+		orderClause = "id DESC"
+	}
 	tx := applyPokemonFilter(
 		s.gdb.WithContext(ctx).Model(&PokemonModel{}).
 			Select("id", "name_zh", "name_ja", "name_en", "introduced_generation"),
 		filter,
-	).Order("id ASC")
+	).Order(orderClause)
 	if filter.Limit != nil && *filter.Limit > 0 {
 		tx = tx.Limit(*filter.Limit + 1)
 		if filter.Offset > 0 {

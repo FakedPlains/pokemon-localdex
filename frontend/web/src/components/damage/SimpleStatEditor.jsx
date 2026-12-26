@@ -3,7 +3,7 @@ import { STAT_KEYS, STAT_LABELS } from "@pokemon-localdex/store-types/constants"
 import { calculateFinalStat, getNatureMultiplier } from "../../utils/statCalcModel";
 import { BOOST_STATS, DEFAULT_BOOSTS, EV_MAX, EV_TOTAL_MAX, IV_MAX, SP_MAX, SP_TOTAL_MAX } from "./damageConstants.ts";
 
-//  子组件：简化能力值编辑器（含性格指示 + 努力值上限）
+//  子组件：能力值编辑器（含性格指示、努力值/SP 上限与能力等级步进）
 // ══════════════════════════════════════════════════════════════
 
 export default function SimpleStatEditor({ member, detail, isChampions, onChange, boosts, onBoostChange, level }) {
@@ -42,6 +42,7 @@ export default function SimpleStatEditor({ member, detail, isChampions, onChange
     ? STAT_KEYS.reduce((s, k) => s + (member.sps?.[k] || 0), 0)
     : STAT_KEYS.reduce((s, k) => s + (member.evs?.[k] || 0), 0);
   const totalMax = isChampions ? SP_TOTAL_MAX : EV_TOTAL_MAX;
+  const hasBoosts = Object.values(boosts || DEFAULT_BOOSTS).some((v) => v !== 0);
 
   return (
     <div className={"dc-stat-editor" + (isChampions ? " dc-stat-champions" : "")}>
@@ -54,6 +55,7 @@ export default function SimpleStatEditor({ member, detail, isChampions, onChange
         <span className="dc-stat-col-final">实际</span>
         <span className="dc-stat-col-boost">等级</span>
       </div>
+
       {STAT_KEYS.map((key) => {
         const base = baseStats[key] || 0;
         const iv = member.ivs?.[key] ?? 31;
@@ -61,6 +63,7 @@ export default function SimpleStatEditor({ member, detail, isChampions, onChange
         const ev = member.evs?.[key] || 0;
         const final = calculateFinalStat(memberWithLevel, detail, key);
         const isBoostable = BOOST_STATS.includes(key);
+        const boostVal = boosts?.[key] || 0;
 
         // 性格加成指示
         const mult = key === "hp" ? 1 : getNatureMultiplier(nature, key);
@@ -78,6 +81,7 @@ export default function SimpleStatEditor({ member, detail, isChampions, onChange
                 min={0}
                 max={IV_MAX}
                 value={iv}
+                aria-label={`${STAT_LABELS[key]}个体值`}
                 onChange={(e) => handleIvChange(key, e.target.value)}
               />
             )}
@@ -87,26 +91,38 @@ export default function SimpleStatEditor({ member, detail, isChampions, onChange
               min={0}
               max={isChampions ? SP_MAX : EV_MAX}
               value={isChampions ? sp : ev}
+              aria-label={`${STAT_LABELS[key]}${isChampions ? "SP" : "努力值"}`}
               onChange={(e) => handleStatChange(key, e.target.value)}
             />
             <span className={`dc-stat-col-nature ${natureClass}`}>{natureLabel}</span>
             <span className={"dc-stat-col-final" + (final ? "" : " dc-stat-na")}>{final ?? "—"}</span>
-            {/* 能力等级：HP 无增减，显示占位 */}
             {isBoostable ? (
               <span className="dc-stat-col-boost dc-boost-inline">
                 <button
+                  type="button"
                   className="dc-boost-btn-sm"
-                  disabled={(boosts?.[key] || 0) <= -6}
-                  onClick={() => onBoostChange(key, (boosts?.[key] || 0) - 1)}
-                >−</button>
-                <span className={"dc-boost-val" + ((boosts?.[key] || 0) > 0 ? " dc-boost-pos" : (boosts?.[key] || 0) < 0 ? " dc-boost-neg" : "")}>
-                  {(boosts?.[key] || 0) > 0 ? "+" : ""}{boosts?.[key] || 0}
+                  disabled={boostVal <= -6}
+                  aria-label={`降低${STAT_LABELS[key]}等级`}
+                  onClick={() => onBoostChange(key, boostVal - 1)}
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                    <path d="M2 5h6" />
+                  </svg>
+                </button>
+                <span className={"dc-boost-val" + (boostVal > 0 ? " dc-boost-pos" : boostVal < 0 ? " dc-boost-neg" : "")}>
+                  {boostVal > 0 ? "+" : ""}{boostVal}
                 </span>
                 <button
+                  type="button"
                   className="dc-boost-btn-sm"
-                  disabled={(boosts?.[key] || 0) >= 6}
-                  onClick={() => onBoostChange(key, (boosts?.[key] || 0) + 1)}
-                >+</button>
+                  disabled={boostVal >= 6}
+                  aria-label={`提升${STAT_LABELS[key]}等级`}
+                  onClick={() => onBoostChange(key, boostVal + 1)}
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                    <path d="M5 2v6M2 5h6" />
+                  </svg>
+                </button>
               </span>
             ) : (
               <span className="dc-stat-col-boost dc-boost-inline dc-boost-placeholder">—</span>
@@ -114,13 +130,22 @@ export default function SimpleStatEditor({ member, detail, isChampions, onChange
           </div>
         );
       })}
-      <div className="dc-stat-total">
-        {isChampions ? "SP" : "努力值"}合计: <strong>{evTotal}</strong> / {totalMax}
-        {evTotal >= totalMax && <span className="dc-stat-full"> (已满)</span>}
+
+      <div className="dc-stat-footer">
+        <div className="dc-stat-total">
+          {isChampions ? "SP" : "努力值"}合计：<strong>{evTotal}</strong> / {totalMax}
+          {evTotal >= totalMax && <span className="dc-stat-full"> 已满</span>}
+        </div>
+        {hasBoosts && (
+          <button
+            type="button"
+            className="dc-boost-reset"
+            onClick={() => { BOOST_STATS.forEach((k) => onBoostChange(k, 0)); }}
+          >
+            重置等级
+          </button>
+        )}
       </div>
-      {Object.values(boosts || DEFAULT_BOOSTS).some((v) => v !== 0) && (
-        <button className="dc-boost-reset" onClick={() => { BOOST_STATS.forEach((k) => onBoostChange(k, 0)); }}>重置等级</button>
-      )}
     </div>
   );
 }

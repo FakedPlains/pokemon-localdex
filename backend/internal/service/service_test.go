@@ -260,7 +260,7 @@ func TestServiceAgainstPostgres(t *testing.T) {
 	}
 
 	// Field effects
-	feList, err := s.ListFieldEffects(ctx, nil)
+	feList, err := s.ListFieldEffects(ctx, nil, "")
 	if err != nil {
 		t.Fatalf("ListFieldEffects: %v", err)
 	}
@@ -269,12 +269,16 @@ func TestServiceAgainstPostgres(t *testing.T) {
 		if err != nil || feDetail == nil {
 			t.Fatalf("GetFieldEffect: err=%v detail=%+v", err, feDetail)
 		}
+		feFiltered, err := s.ListFieldEffects(ctx, nil, feList[0].NameZh)
+		if err != nil || len(feFiltered) == 0 {
+			t.Fatalf("ListFieldEffects(q): err=%v len=%d", err, len(feFiltered))
+		}
 	}
 
-	// Global search
-	gs, err := s.GlobalSearch(ctx, "皮卡", 5)
-	if err != nil || len(gs.Pokemon) == 0 {
-		t.Fatalf("GlobalSearch: err=%v pokemon=%d", err, len(gs.Pokemon))
+	// Dex descending order check
+	descRes, err := s.ListPokemon(ctx, PokemonListFilters{Sort: "dex", Order: "desc", Limit: &lim, Offset: 0})
+	if err != nil || len(descRes.Items) < 2 || descRes.Items[0].DexNumber <= descRes.Items[1].DexNumber {
+		t.Fatalf("ListPokemon(dex desc): err=%v items=%+v", err, descRes.Items)
 	}
 
 	// End-to-end battle calculation backed by PostgreSQL via service.CalculateDamage

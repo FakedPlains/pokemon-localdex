@@ -40,13 +40,14 @@
 | `[ ]` | **FEAT-01** | P1 | **KO 分析器重构为环境主流对局分析**（旧前端 KO 页面已下线，~~后端 `POST /api/battle/damage/batch` 已落地~~）：待结合 `ARCH-07` 完成伤害计算与缓存专项重新设计后，重构环境主流对局分析体验（一键导入赛季 TOP N 主流配置、导入我方盒子/队伍、补全世代/单双打/天气/场地/双墙/太晶配置） | `backend/internal/{api,service,battle}/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-02** | P1 | **交互式速度线对比器（Speed Tiers）**：输入实数或选盒子宝可梦，支持顺风/围巾/能力等级/麻痹/天气特性/戏法空间修正，展示赛制池内超车位置与最小 EV/SP | `frontend/web/src/utils/statCalcModel.ts`, `frontend/web/src/` | `make build-web && make test-web` |
 | `[ ]` | **FEAT-03** | P1 | **高级组合筛选（“找拼图”多维检索）**：支持多招式 AND + 特性 + 防御抗性 + 种族值区间 + Champions 赛制可用池组合查询 | `backend/internal/store/pokemon_list.go`, `backend/internal/api/`, `frontend/web/src/pages/PokedexPage.tsx` | `make test-go && make build-web && make test-web` |
-| `[ ]` | **FEAT-04** | P1 | **升级属性克制表**：双属性防御查询（含特性/太晶修正）+ 1–4 招式打击面与盲点宝可梦检索 | `frontend/web/src/pages/TypeChartPage.jsx` | `make build-web && make test-web` |
+| `[ ]` | **FEAT-04** | P1 | **升级属性克制表**：双属性防御查询（含特性/太晶修正）+ 1–4 招式打击面与盲点宝可梦检索 | `frontend/web/src/components/TypeChartDropdown.tsx` | `make build-web && make test-web` |
 | `[ ]` | **FEAT-05** | P2 | **EV / SP 反推与综合耐久优化器**：给定剩余总量求解最优 HP/Def/SpD 配比（含 16n-1 等阈值提示），及按目标确一/确耐反推最小投入 | `backend/internal/battle/`, `backend/internal/api/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-06** | P2 | **伤害计算器进阶**：双打集火 / 连续两招联合击杀概率、固定关键对局（Pin Calcs）侧边栏实时联动 | `frontend/web/src/pages/DamagePage.tsx`, `frontend/web/src/components/damage/` | `make build-web && make test-web` |
 | `[ ]` | **FEAT-07** | P2 | **实战选出辅助（Team Preview 6v6 速查面板）**：双方 12 只速度线同屏对比 + 对手赛季主流配置摘要 + 点击跳入伤害计算器 | `frontend/web/src/` | `make build-web && make test-web` |
 | `[ ]` | **FEAT-08** | P2 | **环境 Meta 仪表盘与多赛季趋势**：热门双人/三人 Core 组合、全局道具/招式/特性热榜、跨赛季排名涨跌榜 | `backend/internal/store/champions.go`, `backend/internal/api/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-09** | P2 | **微信小程序功能对齐**：优先同步 Champions 对战数据（BattleTab）、速度线列表与队伍属性联防概览 | `frontend/miniprogram/` | `cd frontend && npm run build:weapp` |
 | `[ ]` | **FEAT-10** | P2 | **详情页排名趋势支持跨赛季与规则维度**：基于本次详情页排名折线图交互与大图弹窗升级（前端 `UsageRankPoint` 已预留 `seasonCode`/`regulationCode` 字段，当前 `/usage/history` 仅支持单 `seasonId`），后续新增后端按多赛季/规则维度聚合的历史排名查询接口（逐点返回赛季与规则标识），前端 `UsageRankPanel` 接入跨赛季/按规则切换与分段展示 | `backend/internal/{store,service,api}/`, `frontend/shared-types/`, `frontend/web/src/components/pokedex/UsageRankPanel.tsx` | `make test-go && make build-web && make test-web` |
+| `[ ]` | **FEAT-11** | P3 | **顶栏右侧工具区扩展主题与多语言切换**：基于顶栏重构预留的 `.top-nav-utilities` 右侧工具位，后续接入浅色/深色主题切换与中/英/日多语言切换功能 | `frontend/web/src/App.jsx`, `frontend/web/src/styles/{base.css,nav.css}` | `make build-web && make test-web` + 浏览器视觉回归 |
 
 ### 2.3 数据模型与爬虫演进（`DATA-*`）
 

@@ -8,23 +8,61 @@ import {
 import { calculateFinalStat, convertEvsToSps, convertSpsToEvs } from "../../utils/statCalcModel";
 import { unifiedApi } from "../../utils/api.js";
 import { isAbortError } from "../../utils/latestRequest.ts";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import CustomSelect from "../CustomSelect.jsx";
+import ExternalImage from "../ExternalImage.tsx";
 import SearchSelect from "../SearchSelect.jsx";
 import TypeChip from "../TypeChip.jsx";
+import { useToast } from "../Toast.jsx";
 import { resolveTeamMembers } from "../../utils/teamStorage.js";
 import { useBoxStore, useTeamsStore } from "../../hooks/useBoxStore.ts";
 import { useHydratedConfigs } from "../../utils/entityHydration.ts";
 import SimplePokemonList from "./SimplePokemonList.jsx";
 import SimpleStatEditor from "./SimpleStatEditor.jsx";
 import { NATURE_SELECT_OPTIONS, TERA_TYPE_OPTIONS } from "./damageConstants.ts";
-import { buildMemberPatchFromUsage } from "../../utils/usagePreset.ts";
+import { buildConfigWithUsagePreset, buildMemberPatchFromUsage } from "../../utils/usagePreset.ts";
 
-//  子组件：宝可梦配置面板（攻击方/防守方通用）
+function formatSeasonShort(s) {
+  if (!s) return "";
+  const rawCode = String(s.seasonCode || "").trim();
+  const seasonLabel = /^s/i.test(rawCode) ? rawCode : `S${rawCode}`;
+  const rawReg = String(s.regulationCode || "").trim();
+  const regLabel = rawReg ? (/^reg\b/i.test(rawReg) ? rawReg : `Reg ${rawReg}`) : "";
+  return regLabel ? `${seasonLabel} · ${regLabel}` : seasonLabel;
+}
+
+//  子组件：宝可梦配置面板（攻击方/防守方通用 Bento 卡片）
 // ══════════════════════════════════════════════════════════════
 
-export default function PokemonConfigPanel({ title, member, detail, isChampions, onChange, onClear, boosts, onBoostChange, level, onMovesSync, curHP, onCurHPChange, teraType, setTeraType, generation, battleMode = "doubles", championsSeasons = [] }) {
+export default function PokemonConfigPanel({
+  title,
+  side = "atk",
+  isActiveAttacker = false,
+  member,
+  detail,
+  isChampions,
+  onChange,
+  onClear,
+  boosts,
+  onBoostChange,
+  level,
+  onMovesSync,
+  curHP,
+  onCurHPChange,
+  teraType,
+  setTeraType,
+  generation,
+  battleMode = "doubles",
+  championsSeasons = [],
+  seasonsLoading = false,
+}) {
+  const toast = useToast();
   const [pickerSearch, setPickerSearch] = useState("");
   const [pickerTab, setPickerTab] = useState("search"); // "search" | "box" | "team"
+  const [manualMode, setManualMode] = useState(null); // null = follow default ("usage" if season exists)
+  const [selectedSeasonId, setSelectedSeasonId] = useState(() => (
+    championsSeasons?.[0]?.id ? String(championsSeasons[0].id) : ""
+  ));
+  const [quickAddingKey, setQuickAddingKey] = useState(null);
   const [itemQuery, setItemQuery] = useState("");
   const [itemResults, setItemResults] = useState([]);
   const [itemOpen, setItemOpen] = useState(false);
@@ -32,17 +70,38 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
   const itemWrapRef = useRef(null);
   const img = member.imageUrl || (detail ? getPokemonPreviewImage(detail)?.url : "") || "";
 
-  // detail 加载后：通过 formId 匹配形态，匹配不上则 fallback 到默认形态
+  // Populate initial season once seasons arrive without overriding a user's manual selection.
+  useEffect(() => {
+    if (championsSeasons.length > 0) {
+      setSelectedSeasonId((prev) => prev || String(championsSeasons[0].id));
+    }
+  }, [championsSeasons]);
+
+  const effectiveSeasonId = selectedSeasonId || (championsSeasons?.[0]?.id ? String(championsSeasons[0].id) : "");
+  const effectiveMode = manualMode ?? (effectiveSeasonId ? "usage" : "all");
+  const isUsageMode = effectiveMode === "usage" && Boolean(effectiveSeasonId);
+
+  const sourceOptions = useMemo(() => {
+    const opts = [];
+    for (const s of championsSeasons) {
+      opts.push({ value: `season:${s.id}`, label: `使用率 · ${formatSeasonShort(s)}` });
+    }
+    opts.push({ value: "all", label: "全部图鉴" });
+    return opts;
+  }, [championsSeasons]);
+
+  const currentSourceValue = isUsageMode ? `season:${effectiveSeasonId}` : "all";
+
+  // Match formId when detail arrives; fall back to default form and auto-bind requiredItem.
   useEffect(() => {
     if (!detail) return;
     const forms = detail.forms || [];
 
     if (member.formId) {
       const matched = forms.find((f) => String(f.id) === String(member.formId));
-      if (matched) return; // formId 正确，无需处理
+      if (matched) return;
     }
 
-    // formId 缺失或匹配不上，设置默认形态
     const defaultForm = forms.find((f) => f.isDefault) || forms[0];
     if (defaultForm?.id) {
       const updates = { formId: String(defaultForm.id) };
@@ -55,7 +114,7 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
     }
   }, [detail]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 形态列表（过滤超极巨化）
+  // Form selector options (exclude Gigantamax forms).
   const formOptions = useMemo(() => {
     if (!detail) return [];
     const forms = detail.forms || [];
@@ -74,7 +133,6 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
     if (!form) return;
     const imgs = form.images || detail.images;
     const officialImg = imgs?.official || imgs?.sprite;
-    // 切换形态时默认选中第一个特性
     const formAbilities = form.abilities || [];
     const normalAbilities = formAbilities.filter((ab) => !ab.isHidden);
     const firstAbility = normalAbilities[0] || formAbilities[0];
@@ -92,23 +150,21 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
       abilityId: defaultAbilityId,
       abilityName: defaultAbilityName,
     };
-    // 形态绑定道具：自动设置/清除道具
     if (form.requiredItem) {
       updates.itemId = form.requiredItem.id ? String(form.requiredItem.id) : "";
       updates.itemName = form.requiredItem.nameZh || "";
       updates.itemImageUrl = form.requiredItem.imageUrl || "";
     } else {
-      // 切换到无绑定道具的形态时，如果之前的道具是被形态锁定的，则清除
       const prevForm = member.formId ? forms.find((f) => String(f.id) === String(member.formId)) : null;
       if (prevForm?.requiredItem) {
         updates.itemId = "";
+        updates.itemName = "";
         updates.itemImageUrl = "";
       }
     }
     onChange({ ...member, ...updates });
   };
 
-  // 当前形态：通过 formId 匹配
   const currentForm = useMemo(() => {
     if (!detail) return null;
     const forms = detail.forms || [];
@@ -120,19 +176,17 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
     return forms.find((f) => f.isDefault) || forms[0];
   }, [detail, member.formId]);
 
-  // 道具是否被形态锁定
   const isItemLocked = Boolean(currentForm?.requiredItem);
 
-  // 拉取最新赛季的使用率主流配置（按当前单/双打和形态）
-  const latestSeasonId = championsSeasons?.[0]?.id ? String(championsSeasons[0].id) : "";
+  // Fetch Champions season usage preset for current form & format.
   const usageFormat = battleMode === "singles" ? "single" : "double";
   useEffect(() => {
-    if (!member.pokemonId || !latestSeasonId) {
+    if (!member.pokemonId || !effectiveSeasonId) {
       setUsageData(null);
       return;
     }
     let cancelled = false;
-    const params = new URLSearchParams({ seasonId: latestSeasonId, format: usageFormat });
+    const params = new URLSearchParams({ seasonId: effectiveSeasonId, format: usageFormat });
     const fid = currentForm?.id || member.formId;
     if (fid) params.set("formId", String(fid));
     unifiedApi(`/pokemon/${member.pokemonId}/usage?${params.toString()}`)
@@ -143,7 +197,7 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
         if (!cancelled) setUsageData(null);
       });
     return () => { cancelled = true; };
-  }, [member.pokemonId, member.formId, currentForm?.id, latestSeasonId, usageFormat]);
+  }, [member.pokemonId, member.formId, currentForm?.id, effectiveSeasonId, usageFormat]);
 
   const handleApplyUsagePreset = (spreadIndex = 0) => {
     if (!usageData) return;
@@ -174,7 +228,7 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
     if (onMovesSync) onMovesSync(nextMember);
   };
 
-  // 特性列表（分普通/隐藏）— 使用 ref 防止切换形态时闪烁
+  // Preserve previous ability list during form transitions to avoid flicker.
   const abilityListRef = useRef([]);
   const abilityList = useMemo(() => {
     if (!detail) return abilityListRef.current;
@@ -191,14 +245,13 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
       if (detail.hiddenAbility) topAbilities.push({ id: "", name: detail.hiddenAbility, isHidden: true });
       result = topAbilities;
     }
-    // 只有当列表内容真正变化时才更新（避免空数组闪烁）
     if (result.length > 0 || abilityListRef.current.length === 0) {
       abilityListRef.current = result;
     }
     return abilityListRef.current;
   }, [detail, currentForm]);
 
-  // 道具搜索（防抖）
+  // Debounced item search.
   useEffect(() => {
     if (!itemQuery.trim()) { setItemResults([]); return; }
     let cancelled = false;
@@ -219,20 +272,30 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
     };
   }, [itemQuery]);
 
-  // 道具下拉框点击外部关闭
+  // Close item dropdown on outside click or Escape.
   useEffect(() => {
-    const handler = (e) => {
+    if (!itemOpen) return;
+    const handlePointer = (e) => {
       if (itemWrapRef.current && !itemWrapRef.current.contains(e.target)) setItemOpen(false);
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
+    const handleKey = (e) => {
+      if (e.key === "Escape") setItemOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointer);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handlePointer);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [itemOpen]);
 
   const handlePickPokemon = (p) => {
     const pImg = getPokemonPreviewImage(p);
     onChange({
       ...createDraftMember(),
       pokemonId: String(p.id),
+      formId: p.formId ? String(p.formId) : "",
+      formName: p.formName || "",
       nameZh: p.nameZh || "",
       primaryType: p.primaryType || "",
       secondaryType: p.secondaryType || "",
@@ -243,8 +306,35 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
     setPickerSearch("");
   };
 
-  // 从盒子/队伍配置中选择，带入完整配置（等级、性格、努力值、形态、特性、道具等）
-  // 根据当前页面模式（经典/Champions）自动转换 EV↔SP，转换规则与队伍配置页一致
+  // One-click usage preset loader matching Box's "+ 主流" flow.
+  const handleQuickAddUsage = async (pokemon, ctx) => {
+    if (quickAddingKey) return;
+    setQuickAddingKey(ctx.rowKey);
+    try {
+      const { config, usage } = await buildConfigWithUsagePreset({
+        pokemon,
+        seasonId: ctx.seasonId,
+        format: ctx.format,
+        baseDraft: { ...createDraftMember(), level: level || 50 },
+        isChampions,
+      });
+      onChange({
+        ...createDraftMember(),
+        ...config,
+        statMode: isChampions ? "champions" : "classic",
+      });
+      if (onMovesSync) onMovesSync(config);
+      setPickerSearch("");
+      const label = config.nameZh || pokemon.nameZh || String(pokemon.id);
+      toast.success(usage ? `已按主流配置载入「${label}」至${title}` : `已载入「${label}」基础配置至${title}`);
+    } catch {
+      toast.error("读取主流配置失败，请重试或点击该行手动配置。");
+    } finally {
+      setQuickAddingKey(null);
+    }
+  };
+
+  // Load full config from Box or Team with automatic Classic EV <-> Champions SP conversion.
   const handlePickFromConfig = (cfg) => {
     const draft = createDraftMember();
     const cfgMode = cfg.statMode || "classic";
@@ -285,12 +375,11 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
       sps: finalSps,
       statMode: targetMode,
     });
-    // 同步招式到槽位
     if (onMovesSync) onMovesSync(cfg);
     setPickerSearch("");
   };
 
-  // 获取盒子和队伍数据（统一经批量水合层还原详情，零 N+1 请求）
+  // Hydrate Box and Team entries via shared batch resolver (zero N+1).
   const { box: boxConfigs } = useBoxStore();
   const { teams } = useTeamsStore();
   const teamMembersFlat = useMemo(() => {
@@ -314,52 +403,108 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
   }, [hydratedTeamMembers]);
 
   return (
-    <div className="dc-pokemon-panel">
+    <div className="dc-card dc-pokemon-panel">
       <div className="dc-panel-title-row">
-        <strong>{title}</strong>
+        <div className="dc-card-title-group">
+          <span className={`dc-side-dot${side === "atk" ? " dc-side-dot-atk" : " dc-side-dot-def"}`} />
+          <strong>{title}</strong>
+          {isActiveAttacker && <span className="dc-active-role-badge">出招中</span>}
+        </div>
         {member.pokemonId && (
-          <button className="dc-btn-text" onClick={() => { onClear(); setPickerSearch(""); }}>更换</button>
+          <button
+            type="button"
+            className="dc-ghost-link"
+            onClick={() => { onClear(); setPickerSearch(""); }}
+          >
+            更换
+          </button>
         )}
       </div>
 
       {!member.pokemonId ? (
         <div className="dc-picker-wrap">
-          {/* 来源切换标签 */}
-          <div className="dc-picker-tabs">
-            <button className={"dc-picker-tab" + (pickerTab === "search" ? " dc-picker-tab-active" : "")} onClick={() => setPickerTab("search")}>搜索</button>
-            <button className={"dc-picker-tab" + (pickerTab === "box" ? " dc-picker-tab-active" : "")} onClick={() => setPickerTab("box")}>盒子{boxConfigs.length > 0 && <span className="dc-picker-tab-count">{boxConfigs.length}</span>}</button>
-            <button className={"dc-picker-tab" + (pickerTab === "team" ? " dc-picker-tab-active" : "")} onClick={() => setPickerTab("team")}>队伍{teams.length > 0 && <span className="dc-picker-tab-count">{teams.length}</span>}</button>
+          <div className="dc-picker-tabs" role="tablist" aria-label={`${title}选择来源`}>
+            <button type="button" role="tab" aria-selected={pickerTab === "search"} className={"dc-picker-tab" + (pickerTab === "search" ? " dc-picker-tab-active" : "")} onClick={() => setPickerTab("search")}>搜索</button>
+            <button type="button" role="tab" aria-selected={pickerTab === "box"} className={"dc-picker-tab" + (pickerTab === "box" ? " dc-picker-tab-active" : "")} onClick={() => setPickerTab("box")}>
+              盒子{boxConfigs.length > 0 && <span className="dc-picker-tab-count">{boxConfigs.length}</span>}
+            </button>
+            <button type="button" role="tab" aria-selected={pickerTab === "team"} className={"dc-picker-tab" + (pickerTab === "team" ? " dc-picker-tab-active" : "")} onClick={() => setPickerTab("team")}>
+              队伍{teams.length > 0 && <span className="dc-picker-tab-count">{teams.length}</span>}
+            </button>
           </div>
 
-          {/* 搜索模式 */}
           {pickerTab === "search" && (
             <>
-              <div className="cfg-toolbar-search">
-                <svg className="cfg-toolbar-search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" />
-                </svg>
-                <input
-                  className="cfg-toolbar-search-input"
-                  placeholder={"搜索" + title + "宝可梦名称 / 编号…"}
-                  value={pickerSearch}
-                  onChange={(e) => setPickerSearch(e.target.value)}
+              <div className="dc-picker-search-row">
+                <div className="dc-search-box dc-picker-search-input-box">
+                  <svg className="dc-search-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" />
+                  </svg>
+                  <input
+                    className="dc-search-field"
+                    placeholder={`搜索${title}名称 / 编号…`}
+                    value={pickerSearch}
+                    onChange={(e) => setPickerSearch(e.target.value)}
+                  />
+                  {pickerSearch && (
+                    <button type="button" className="dc-search-clear" aria-label="清空搜索" onClick={() => setPickerSearch("")}>
+                      <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                        <path d="M2 2l6 6M8 2L2 8" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+                <CustomSelect
+                  className="dc-picker-source-select"
+                  value={currentSourceValue}
+                  options={sourceOptions}
+                  align="right"
+                  onChange={(val) => {
+                    if (val === "all") {
+                      setManualMode("all");
+                    } else if (val.startsWith("season:")) {
+                      setSelectedSeasonId(val.slice("season:".length));
+                      setManualMode("usage");
+                    }
+                  }}
                 />
-                {pickerSearch && (
-                  <button className="cfg-toolbar-search-clear" onClick={() => setPickerSearch("")}>✕</button>
-                )}
               </div>
-              <SimplePokemonList search={pickerSearch} onSelect={handlePickPokemon} />
+              <SimplePokemonList
+                search={pickerSearch}
+                onSelect={handlePickPokemon}
+                onQuickAddUsage={handleQuickAddUsage}
+                quickAddingKey={quickAddingKey}
+                seasonId={effectiveSeasonId}
+                isUsageMode={isUsageMode}
+                battleFormat={usageFormat}
+                seasonsLoading={seasonsLoading}
+                awaitingSeasons={!effectiveSeasonId && manualMode === null}
+              />
             </>
           )}
 
-          {/* 盒子模式 */}
           {pickerTab === "box" && (
             <div className="dc-simple-list">
-              {boxConfigs.length === 0 && <div className="dc-simple-list-hint">盒子中没有配置，请先在“宝可梦配置”页面添加</div>}
+              {boxConfigs.length === 0 && (
+                <div className="dc-simple-list-hint">盒子中暂无配置，可点击右下角「宝可梦盒子」快速添加</div>
+              )}
               {boxConfigs.map((cfg) => (
-                <button key={cfg.configId} className="dc-simple-list-item" onClick={() => handlePickFromConfig(cfg)}>
-                  {cfg.imageUrl && <img className="dc-simple-list-img" src={proxyImageUrl(cfg.imageUrl)} alt="" />}
-                  <span className="dc-simple-list-name">{cfg.nameZh || cfg.pokemonId}</span>
+                <button key={cfg.configId} type="button" className="dc-simple-list-item" onClick={() => handlePickFromConfig(cfg)}>
+                  <ExternalImage
+                    className="dc-simple-list-img"
+                    fallbackClassName="dc-simple-list-img dc-simple-list-img-fallback"
+                    src={cfg.imageUrl}
+                    alt={cfg.nameZh || ""}
+                    fallbackText="?"
+                  />
+                  <span className="dc-simple-list-info">
+                    <span className="dc-simple-list-name">{cfg.nameZh || cfg.pokemonId}</span>
+                    {(cfg.configName || cfg.itemName || cfg.nature) && (
+                      <span className="dc-simple-list-sub">
+                        {[cfg.configName, cfg.itemName, cfg.nature].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
+                  </span>
                   <span className="dc-simple-list-types">
                     {cfg.primaryType && <TypeChip type={cfg.primaryType} size="xs" />}
                     {cfg.secondaryType && <TypeChip type={cfg.secondaryType} size="xs" />}
@@ -369,19 +514,33 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
             </div>
           )}
 
-          {/* 队伍模式 */}
           {pickerTab === "team" && (
             <div className="dc-simple-list">
-              {teams.length === 0 && <div className="dc-simple-list-hint">没有队伍，请先在“我的队伍”页面创建</div>}
+              {teams.length === 0 && (
+                <div className="dc-simple-list-hint">暂无队伍，请先前往「队伍」页面创建</div>
+              )}
               {teams.map((team) => {
                 const members = membersByTeamId.get(team.teamId) || [];
                 return (
                   <div key={team.teamId} className="dc-team-group">
                     <div className="dc-team-group-title">{team.name || "未命名队伍"}</div>
                     {members.filter((m) => m.pokemonId).map((m, i) => (
-                      <button key={m.memberId || m.configId || i} className="dc-simple-list-item" onClick={() => handlePickFromConfig(m)}>
-                        {m.imageUrl && <img className="dc-simple-list-img" src={proxyImageUrl(m.imageUrl)} alt="" />}
-                        <span className="dc-simple-list-name">{m.nameZh || m.pokemonId}</span>
+                      <button key={m.memberId || m.configId || i} type="button" className="dc-simple-list-item" onClick={() => handlePickFromConfig(m)}>
+                        <ExternalImage
+                          className="dc-simple-list-img"
+                          fallbackClassName="dc-simple-list-img dc-simple-list-img-fallback"
+                          src={m.imageUrl}
+                          alt={m.nameZh || ""}
+                          fallbackText="?"
+                        />
+                        <span className="dc-simple-list-info">
+                          <span className="dc-simple-list-name">{m.nameZh || m.pokemonId}</span>
+                          {(m.itemName || m.nature) && (
+                            <span className="dc-simple-list-sub">
+                              {[m.itemName, m.nature].filter(Boolean).join(" · ")}
+                            </span>
+                          )}
+                        </span>
                         <span className="dc-simple-list-types">
                           {m.primaryType && <TypeChip type={m.primaryType} size="xs" />}
                           {m.secondaryType && <TypeChip type={m.secondaryType} size="xs" />}
@@ -399,9 +558,21 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
           {/* 宝可梦头部信息 */}
           <div className="dc-pokemon-header">
             <div className="dc-pokemon-avatar-wrap">
-              {img && <img className="dc-pokemon-avatar" src={proxyImageUrl(img)} alt="" />}
+              <ExternalImage
+                className="dc-pokemon-avatar"
+                fallbackClassName="dc-pokemon-avatar dc-pokemon-avatar-fallback"
+                src={img}
+                alt={member.nameZh || ""}
+                fallbackText="?"
+              />
               {member.itemImageUrl && (
-                <img className="dc-item-overlay" src={proxyImageUrl(member.itemImageUrl)} alt="" />
+                <ExternalImage
+                  className="dc-item-overlay"
+                  fallbackClassName="dc-item-overlay-hidden"
+                  src={member.itemImageUrl}
+                  alt={member.itemName || ""}
+                  fallbackText=""
+                />
               )}
             </div>
             <div className="dc-pokemon-info">
@@ -422,14 +593,15 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
                   </div>
                 )}
               </div>
-              {/* 特性按钮紧跟属性后面 */}
               <div className="dc-ability-inline">
                 {abilityList.length > 0 ? abilityList.map((ab) => {
                   const isActive = (ab.id && member.abilityId === ab.id) || member.abilityName === ab.name || member.abilityId === ab.name;
                   return (
                     <button
                       key={ab.name}
+                      type="button"
                       className={"dc-ability-btn" + (isActive ? " dc-ability-btn-active" : "") + (ab.isHidden ? " dc-ability-btn-hidden" : "")}
+                      aria-pressed={isActive}
                       onClick={() => onChange({ ...member, abilityId: ab.id || ab.name, abilityName: ab.name })}
                     >
                       {ab.name}{ab.isHidden ? " (隐)" : ""}
@@ -454,6 +626,7 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
               {formOptions.map((opt) => (
                 <button
                   key={opt.value}
+                  type="button"
                   className={"dc-form-btn" + (String(currentForm?.id || member.formId || "") === opt.value ? " dc-form-btn-active" : "")}
                   onClick={() => handleFormChange(opt.value)}
                 >
@@ -492,7 +665,7 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
           {/* 性格 + 道具（一行） */}
           <div className="dc-config-row dc-nature-item-row">
             <div className="dc-config-field dc-nature-field">
-              <span>性格</span>
+              <span className="dc-field-label">性格</span>
               <SearchSelect
                 value={member.nature || "认真"}
                 options={NATURE_SELECT_OPTIONS}
@@ -501,19 +674,48 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
               />
             </div>
             <div className="dc-config-field">
-              <span>道具</span>
+              <span className="dc-field-label">道具</span>
               {isItemLocked ? (
-<div className="dc-item-locked">
-                {member.itemImageUrl && <img className="dc-item-locked-img" src={proxyImageUrl(member.itemImageUrl)} alt="" />}
-{member.itemName || member.itemId || "—"}
-</div>
+                <div className="dc-item-locked">
+                  {member.itemImageUrl && (
+                    <ExternalImage
+                      className="dc-item-locked-img"
+                      fallbackClassName="dc-item-overlay-hidden"
+                      src={member.itemImageUrl}
+                      alt=""
+                      fallbackText=""
+                    />
+                  )}
+                  <span className="dc-item-selected-name">{member.itemName || member.itemId || "—"}</span>
+                </div>
               ) : (
                 <div className="dc-item-search-wrap" ref={itemWrapRef}>
-{member.itemId && !itemOpen ? (
-<div className="dc-item-selected" onClick={() => setItemOpen(true)}>
-                {member.itemImageUrl && <img className="dc-item-selected-img" src={proxyImageUrl(member.itemImageUrl)} alt="" />}
-<span className="dc-item-selected-name">{member.itemName || member.itemId}</span>
-<button className="dc-item-clear" onClick={(e) => { e.stopPropagation(); onChange({ ...member, itemId: "", itemName: "", itemImageUrl: "" }); setItemQuery(""); }}>×</button>
+                  {member.itemId && !itemOpen ? (
+                    <div className="dc-item-selected" onClick={() => setItemOpen(true)}>
+                      {member.itemImageUrl && (
+                        <ExternalImage
+                          className="dc-item-selected-img"
+                          fallbackClassName="dc-item-overlay-hidden"
+                          src={member.itemImageUrl}
+                          alt=""
+                          fallbackText=""
+                        />
+                      )}
+                      <span className="dc-item-selected-name">{member.itemName || member.itemId}</span>
+                      <button
+                        type="button"
+                        className="dc-item-clear"
+                        aria-label="清除道具"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onChange({ ...member, itemId: "", itemName: "", itemImageUrl: "" });
+                          setItemQuery("");
+                        }}
+                      >
+                        <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                          <path d="M2 2l6 6M8 2L2 8" />
+                        </svg>
+                      </button>
                     </div>
                   ) : (
                     <input
@@ -530,6 +732,7 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
                       {itemResults.map((item) => (
                         <button
                           key={item.id}
+                          type="button"
                           className="dc-item-option"
                           onClick={() => {
                             onChange({ ...member, itemId: String(item.id), itemName: item.nameZh || "", itemImageUrl: item.imageUrl || "" });
@@ -537,7 +740,15 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
                             setItemOpen(false);
                           }}
                         >
-                          {item.imageUrl && <img className="dc-item-option-img" src={proxyImageUrl(item.imageUrl)} alt="" />}
+                          {item.imageUrl && (
+                            <ExternalImage
+                              className="dc-item-option-img"
+                              fallbackClassName="dc-item-overlay-hidden"
+                              src={item.imageUrl}
+                              alt=""
+                              fallbackText=""
+                            />
+                          )}
                           <span>{item.nameZh || ""}</span>
                         </button>
                       ))}
@@ -555,7 +766,6 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
           <SimpleStatEditor
             member={member}
             detail={(() => {
-              // 使用当前形态的 baseStats
               if (!detail) return null;
               if (currentForm && currentForm.baseStats) return { ...detail, baseStats: currentForm.baseStats };
               return detail;
@@ -573,15 +783,17 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
             const maxHP = calculateFinalStat(memberWithLevel, detail, "hp") || 1;
             const hpVal = curHP > 0 ? curHP : maxHP;
             const pct = Math.round((hpVal / maxHP) * 100);
+            const isDamaged = curHP > 0 && curHP < maxHP;
             return (
               <div className="dc-curhp-section">
-                <span className="dc-curhp-label">HP</span>
+                <span className="dc-curhp-label">当前 HP</span>
                 <input
                   className="dc-curhp-num"
                   type="number"
                   min={0}
                   max={maxHP}
                   value={hpVal}
+                  aria-label="当前 HP 数值"
                   onChange={(e) => {
                     const v = Math.max(0, Math.min(maxHP, Number(e.target.value) || 0));
                     onCurHPChange(v >= maxHP ? 0 : v);
@@ -596,6 +808,7 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
                   min={0}
                   max={100}
                   value={pct}
+                  aria-label="当前 HP 百分比"
                   onChange={(e) => {
                     const p = Math.max(0, Math.min(100, Number(e.target.value) || 0));
                     const v = Math.round((p / 100) * maxHP);
@@ -603,6 +816,15 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
                   }}
                 />
                 <span className="dc-curhp-paren">%)</span>
+                {isDamaged && (
+                  <button
+                    type="button"
+                    className="dc-curhp-reset"
+                    onClick={() => onCurHPChange(0)}
+                  >
+                    满血
+                  </button>
+                )}
               </div>
             );
           })()}
@@ -611,5 +833,3 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
     </div>
   );
 }
-
-// ══════════════════════════════════════════════════════════════

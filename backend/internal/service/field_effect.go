@@ -74,8 +74,8 @@ var fieldEffectKindLabels = map[int]string{
 
 // ── Service Methods ──
 
-func (s *Service) ListFieldEffects(ctx context.Context, kind *int) ([]FieldEffectSummary, error) {
-	rows, err := s.store.ListFieldEffects(ctx, kind)
+func (s *Service) ListFieldEffects(ctx context.Context, kind *int, query string) ([]FieldEffectSummary, error) {
+	rows, err := s.store.ListFieldEffects(ctx, kind, query)
 	if err != nil {
 		return nil, err
 	}

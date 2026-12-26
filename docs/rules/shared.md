@@ -267,7 +267,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `ExternalImage` | `components/ExternalImage.tsx` | 外链图，自动走 `/image-proxy`、默认 `loading="lazy" decoding="async"` 与失败占位 |
 | `Loading` | `components/Loading.tsx` | 加载占位 |
 | `Toast` | `components/Toast.jsx` | 短提示 |
-| `GlobalSearch` | `components/GlobalSearch.tsx` | 顶栏跨类搜索 |
+| `PageSearchInput` | `components/PageSearchInput.tsx` | 资料库页内防抖搜索框，支持清除按钮与右侧筛选触发按钮 |
+| `TypeChartDropdown` | `components/TypeChartDropdown.tsx` | 顶栏属性克制表悬浮下拉抽屉（桌面端悬停预览、点击固定，窄屏端带遮罩展开） |
 | `CustomSelect` | `components/CustomSelect.jsx` | 自定义下拉选择器（Portal `position: fixed` 浮层，自动贴底翻折，防裁剪容器截断） |
 | `SearchSelect` | `components/SearchSelect.tsx` | 可搜索下拉 |
 | `PokemonConfigCard` | `components/PokemonConfigCard.jsx` | 单只配置摘要卡 |

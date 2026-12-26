@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { DEFAULT_BOOSTS } from "./damageConstants";
 
-type DamageSideValues = {
+export type DamageSideValues = {
   curHP: number;
   status: string;
   toxicCounter: number;
@@ -28,6 +28,33 @@ type DamageSideValues = {
   isDynamaxed: boolean;
   alliesFainted: number;
 };
+
+export function countActiveSideModifiers(values: DamageSideValues): number {
+  let count = 0;
+  if (values.status && values.status !== "none") count++;
+  if (values.stealthRock) count++;
+  if (values.spikes > 0) count++;
+  if (values.steelsurge) count++;
+  if (values.reflect) count++;
+  if (values.lightScreen) count++;
+  if (values.auroraVeil) count++;
+  if (values.protect) count++;
+  if (values.helpingHand) count++;
+  if (values.tailwind) count++;
+  if (values.friendGuard) count++;
+  if (values.switchingOut) count++;
+  if (values.seeded) count++;
+  if (values.saltCured) count++;
+  if (values.foresight) count++;
+  if (values.flowerGift) count++;
+  if (values.powerTrick) count++;
+  if (values.steelySpirit) count++;
+  if (values.battery) count++;
+  if (values.powerSpot) count++;
+  if (values.isDynamaxed) count++;
+  if (values.alliesFainted > 0) count++;
+  return count;
+}
 
 export default function useDamageSideState() {
   const [curHP, setCurHP] = useState(0);
@@ -63,6 +90,62 @@ export default function useDamageSideState() {
   const clearBattleSpecials = useCallback(() => {
     setIsDynamaxed(false);
     setAlliesFainted(0);
+  }, []);
+
+  const resetAll = useCallback(() => {
+    setCurHP(0);
+    setStatus("none");
+    setToxicCounter(0);
+    setStealthRock(false);
+    setSpikes(0);
+    setSteelsurge(false);
+    setReflect(false);
+    setLightScreen(false);
+    setAuroraVeil(false);
+    setProtect(false);
+    setHelpingHand(false);
+    setTailwind(false);
+    setFriendGuard(false);
+    setBoost({ ...DEFAULT_BOOSTS });
+    setSwitchingOut(false);
+    setSeeded(false);
+    setSaltCured(false);
+    setForesight(false);
+    setFlowerGift(false);
+    setPowerTrick(false);
+    setSteelySpirit(false);
+    setBattery(false);
+    setPowerSpot(false);
+    setIsDynamaxed(false);
+    setAlliesFainted(0);
+  }, []);
+
+  const replaceValues = useCallback((next: DamageSideValues) => {
+    setCurHP(next.curHP);
+    setStatus(next.status);
+    setToxicCounter(next.toxicCounter);
+    setStealthRock(next.stealthRock);
+    setSpikes(next.spikes);
+    setSteelsurge(next.steelsurge);
+    setReflect(next.reflect);
+    setLightScreen(next.lightScreen);
+    setAuroraVeil(next.auroraVeil);
+    setProtect(next.protect);
+    setHelpingHand(next.helpingHand);
+    setTailwind(next.tailwind);
+    setFriendGuard(next.friendGuard);
+    setBoost({ ...DEFAULT_BOOSTS, ...next.boost });
+    setSwitchingOut(next.switchingOut);
+    setSeeded(next.seeded);
+    setSaltCured(next.saltCured);
+    setForesight(next.foresight);
+    setFlowerGift(next.flowerGift);
+    setPowerTrick(next.powerTrick);
+    setSteelySpirit(next.steelySpirit);
+    setBattery(next.battery);
+    setPowerSpot(next.powerSpot);
+    setIsDynamaxed(next.isDynamaxed);
+    setAlliesFainted(next.alliesFainted);
   }, []);
 
   const values = useMemo<DamageSideValues>(() => ({
@@ -152,5 +235,7 @@ export default function useDamageSideState() {
     setCurHP,
     onBoostChange,
     clearBattleSpecials,
+    resetAll,
+    replaceValues,
   };
 }

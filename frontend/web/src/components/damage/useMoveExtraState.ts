@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 
-type MoveExtraValues = {
+export type MoveExtraValues = {
   critical: boolean;
   moveHits: number;
   timesUsed: number;
@@ -27,6 +27,16 @@ export default function useMoveExtraState() {
     setUseMax(false);
     setIsStellarFirstUse(false);
     setTimesUsedWithMetronome(0);
+  }, []);
+
+  const replaceValues = useCallback((next: MoveExtraValues) => {
+    setCritical(next.critical);
+    setMoveHits(next.moveHits);
+    setTimesUsed(next.timesUsed);
+    setUseZ(next.useZ);
+    setUseMax(next.useMax);
+    setIsStellarFirstUse(next.isStellarFirstUse);
+    setTimesUsedWithMetronome(next.timesUsedWithMetronome);
   }, []);
 
   const values = useMemo<MoveExtraValues>(() => ({
@@ -67,5 +77,6 @@ export default function useMoveExtraState() {
     },
     recalcKey: JSON.stringify(values),
     reset,
+    replaceValues,
   };
 }

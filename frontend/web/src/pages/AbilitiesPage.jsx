@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import { parseExpandParam } from "../utils/helpers.js";
+import { GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
+import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.js";
 import Loading from "../components/Loading.tsx";
+import CustomSelect from "../components/CustomSelect.jsx";
+import PageSearchInput from "../components/PageSearchInput.tsx";
 import AbilityDetailContent from "../components/catalog/AbilityDetailContent.jsx";
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
 import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
@@ -10,13 +13,31 @@ import { useIsNarrow } from "../hooks/useIsNarrow.ts";
 
 const PAGE_SIZE = 50;
 
-export default function AbilitiesPage({ query = "", generation = "" }) {
+export default function AbilitiesPage() {
+  const [query, setQuery] = useState("");
+  const [generation, setGeneration] = useState("");
   const [expanded, setExpanded] = useState(null);
   const [detailCache, setDetailCache] = useState({});
   const [detailErrors, setDetailErrors] = useState({});
   const detailRequestsRef = useRef(new Set());
   const mountedRef = useRef(true);
   const isNarrow = useIsNarrow();
+
+  const generationSelectOptions = useMemo(() => ([
+    { value: "", label: "全部世代" },
+    ...GENERATION_OPTIONS.filter((g) => g >= 3).map((g) => ({
+      value: String(g),
+      label: formatGenerationLabel(g),
+    })),
+    { value: "99", label: "Champions" },
+  ]), []);
+
+  const hasActiveFilters = Boolean(query || generation);
+
+  const handleResetFilters = useCallback(() => {
+    setQuery("");
+    setGeneration("");
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -144,8 +165,7 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
     setPokemonExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  if (initialOffset === null || (loading && abilities.length === 0)) return <Loading />;
-
+  const isInitialLoading = initialOffset === null || (loading && abilities.length === 0);
   const expandedAbility = abilities.find((a) => a.id === expanded) || null;
 
   if (isNarrow && expanded != null) {
@@ -178,17 +198,52 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
   }
 
   return (
-    <section className="ab-page">
-      <div className="panel ab-panel">
-        <div className="ab-header">
-          <h2 className="panel-title">特性资料</h2>
-          <span className="panel-subtitle">
-            共收录 {total > 0 ? total : abilities.length} 个特性，按编号排序。点击展开查看详细效果与世代变更。
+    <section className="ab-page catalog-page">
+      <div className="catalog-hero">
+        <div className="catalog-hero-top">
+          <div className="catalog-title-group">
+            <h2 className="catalog-title">特性资料</h2>
+            <span className="catalog-count-pill">
+              共 {total > 0 ? total : abilities.length} 个
+            </span>
+          </div>
+          <span className="catalog-subtitle">
+            按编号排序 · 点击条目展开查看详细效果、世代变更与持有宝可梦
           </span>
         </div>
 
+        <div className="catalog-control-bar">
+          <PageSearchInput
+            className="catalog-search-input"
+            value={query}
+            onChange={setQuery}
+            placeholder="搜索特性名（中 / 英 / 日）…"
+          />
 
-        {abilities.length === 0 && !loading && (
+          <div className="catalog-inline-filters">
+            <CustomSelect
+              className={`catalog-filter-select${generation ? " is-active" : ""}`}
+              value={generation}
+              options={generationSelectOptions}
+              onChange={setGeneration}
+            />
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="catalog-reset-btn"
+                onClick={handleResetFilters}
+              >
+                清空
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="panel ab-panel catalog-list-surface">
+        {isInitialLoading && <Loading variant="inline" text="正在加载特性…" />}
+
+        {!isInitialLoading && abilities.length === 0 && (
           <div className="ab-empty">没有找到匹配的特性。</div>
         )}
 
@@ -205,17 +260,26 @@ export default function AbilitiesPage({ query = "", generation = "" }) {
             const detail = detailCache[key];
             return (
               <div key={ability.id} data-ability-id={ability.id} className={`ab-row${isExpanded ? " ab-row-expanded" : ""}`}>
-                <button className="ab-row-header" onClick={() => toggleExpand(key)}>
+                <button
+                  type="button"
+                  className="ab-row-header"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleExpand(key)}
+                >
                   <span className="ab-row-number">
                     {ability.number ? String(ability.number).padStart(3, "0") : "—"}
                   </span>
-                  <span className="ab-row-name">{ability.nameZh}</span>
-                  {ability.nameEn && <span className="ab-row-name-en">{ability.nameEn}</span>}
+                  <span className="ab-row-name-wrap">
+                    <span className="ab-row-name">{ability.nameZh}</span>
+                    {ability.nameEn && <span className="ab-row-name-en">{ability.nameEn}</span>}
+                  </span>
                   <span className="ab-row-desc">
                     {ability.description || "暂无说明"}
                   </span>
-                  <span className={`ab-row-arrow${isExpanded ? " ab-row-arrow-open" : ""}`}>
-                    ▾
+                  <span className={`ab-row-arrow${isExpanded ? " ab-row-arrow-open" : ""}`} aria-hidden="true">
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 4.5L6 7.5L9 4.5" />
+                    </svg>
                   </span>
                 </button>
 

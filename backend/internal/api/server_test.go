@@ -299,3 +299,35 @@ func TestBattleDamageBatchValidationAndLimits(t *testing.T) {
 		t.Fatalf("clampOffset(-10) = %d, want 0", got)
 	}
 }
+
+func TestPokemonListQuerySortAndOrder(t *testing.T) {
+	cases := []struct {
+		name      string
+		query     pokemonListQuery
+		wantSort  string
+		wantOrder string
+	}{
+		{name: "default dex asc", query: pokemonListQuery{}, wantSort: "dex", wantOrder: "asc"},
+		{name: "dex desc", query: pokemonListQuery{Sort: "dex", Order: "desc"}, wantSort: "dex", wantOrder: "desc"},
+		{name: "usage default asc", query: pokemonListQuery{Sort: "usage"}, wantSort: "usage", wantOrder: "asc"},
+		{name: "usage desc", query: pokemonListQuery{Sort: "usage", Order: "desc"}, wantSort: "usage", wantOrder: "desc"},
+		{name: "speed default desc", query: pokemonListQuery{Sort: "speed"}, wantSort: "speed", wantOrder: "desc"},
+		{name: "speed asc", query: pokemonListQuery{Sort: "speed", Order: "asc"}, wantSort: "speed", wantOrder: "asc"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.query.toFilters()
+			if f.Sort != tc.wantSort || f.Order != tc.wantOrder {
+				t.Fatalf("toFilters() = (sort=%q, order=%q), want (%q, %q)", f.Sort, f.Order, tc.wantSort, tc.wantOrder)
+			}
+		})
+	}
+
+	// Removed /api/search endpoint should return CodeNotFound (40400).
+	srv := NewServer(nil, Config{})
+	reqSearch := httptest.NewRequest(http.MethodGet, "/api/search?q=pikachu", nil)
+	recSearch := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recSearch, reqSearch)
+	assertEnvelopeCode(t, recSearch, CodeNotFound)
+}
