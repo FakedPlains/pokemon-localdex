@@ -1,18 +1,26 @@
-import { evToSp } from "../../utils/statCalcModel";
-import { resolveMoveGenerationRecord } from "../../utils/helpers.js";
+import {
+  buildDamagePokemonInput,
+  type BattleStatsTable,
+  type DamageCalcRequest,
+  type DamageCalcResult,
+  type DamagePokemonInput,
+  type DamageSideInput,
+} from "@pokemon-localdex/store-types";
+import { evToSp } from "../../utils/statCalcModel.ts";
+import { resolveMoveGenerationRecord } from "../../utils/helpers.ts";
 
 type AnyRecord = Record<string, any>;
 
-function resolveEvs(member: AnyRecord, isChampions: boolean) {
+function resolveEvs(member: AnyRecord, isChampions: boolean): BattleStatsTable {
   if (!isChampions) return member.evs || {};
   if (member.sps && Object.keys(member.sps).length > 0) return member.sps;
   const evs = member.evs || {};
-  const converted = {};
-  for (const key of Object.keys(evs)) converted[key] = evToSp(evs[key]);
+  const converted: BattleStatsTable = {};
+  for (const key of Object.keys(evs)) converted[key as keyof BattleStatsTable] = evToSp(evs[key]);
   return converted;
 }
 
-function buildSideState(values: AnyRecord, switchingDirection: "in" | "out") {
+function buildSideState(values: AnyRecord, switchingDirection: "in" | "out"): DamageSideInput {
   return {
     isSR: values.stealthRock,
     spikes: values.spikes,
@@ -48,30 +56,30 @@ function buildPokemonPayload({
   isDynamaxed,
   alliesFainted,
   isChampions,
-}: AnyRecord) {
-  return {
-    pokemonId: member.pokemonId || "",
-    formId: member.formId || "",
+}: AnyRecord): DamagePokemonInput {
+  return buildDamagePokemonInput({
+    pokemonId: member.pokemonId,
+    formId: member.formId,
     name: member.nameZh || detail?.nameZh || "",
     level: Number(level || 50),
     nature: member.nature || "认真",
-    abilityId: member.abilityId || "",
+    abilityId: member.abilityId,
     ability: member.abilityName || "",
-    itemId: member.itemId || "",
+    itemId: member.itemId,
     item: member.itemName || "",
     evs: resolveEvs(member, isChampions),
     ivs: member.ivs || {},
-    boosts: Object.values(boosts).some((v) => v !== 0) ? boosts : undefined,
-    curHP: curHP > 0 ? curHP : undefined,
-    status: status !== "none" ? status : "",
-    toxicCounter: status === "tox" ? toxicCounter : undefined,
-    teraType: teraType !== "none" ? teraType : undefined,
-    isDynamaxed: isDynamaxed || undefined,
-    alliesFainted: alliesFainted > 0 ? alliesFainted : undefined,
-  };
+    boosts,
+    curHP,
+    status,
+    toxicCounter,
+    teraType,
+    isDynamaxed,
+    alliesFainted,
+  });
 }
 
-export function buildDamageRequest(state: AnyRecord) {
+export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcRequest; meta: AnyRecord } {
   const isReverse = state.calcDirection === "def";
   const realAttacker = isReverse ? state.defender : state.attacker;
   const realDefender = isReverse ? state.attacker : state.defender;
@@ -156,7 +164,7 @@ export function buildDamageRequest(state: AnyRecord) {
   };
 }
 
-export function buildDamageResult(data: AnyRecord, meta: AnyRecord) {
+export function buildDamageResult(data: Partial<DamageCalcResult>, meta: AnyRecord) {
   const record = resolveMoveGenerationRecord(meta.selectedMove, meta.generation);
   const moveType = record?.type || meta.selectedMove.type || "";
   const category = record?.category || meta.selectedMove.category || "physical";

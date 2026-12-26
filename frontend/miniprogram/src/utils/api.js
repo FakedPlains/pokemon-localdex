@@ -1,7 +1,8 @@
 /**
  * 数据 API 层 —— 小程序端
  *
- * 通过后端 Hono API 获取数据，返回格式与页面组件期望的一致。
+ * 通过 Go 后端统一 JSON 响应信封（`{ code, msg, data }`）获取数据，
+ * 请求/响应契约对齐 `@pokemon-localdex/store-types`。
  */
 
 import Taro from '@tarojs/taro'
@@ -208,6 +209,10 @@ export async function fetchPokemonByAbility(abilityId, { limit, offset } = {}) {
 
 // ── 伤害计算 ──
 
+/**
+ * 调用后端伤害计算接口（字段契约见 `@pokemon-localdex/store-types/battle` 的 `DamageCalcRequest`）
+ * @param {import('@pokemon-localdex/store-types').DamageCalcRequest} payload
+ */
 export async function calculateDamage(payload) {
   const res = await request('/battle/damage', { method: 'POST', body: payload })
   return res

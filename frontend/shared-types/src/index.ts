@@ -1,8 +1,7 @@
 /**
  * @pokemon-localdex/store-types
  *
- * sqlite-store 和 d1-store 共享的数据模型类型定义。
- * 两个 store 包均从此处导入并重新导出，保证类型一致。
+ * Web 与小程序共享的后端 API DTO 类型、常量与纯工具定义。
  */
 
 import { TYPE_OPTIONS, typeIdToName, typeNameToId } from "./constants.ts";
@@ -384,13 +383,11 @@ fieldEffects: GlobalSearchResultItem[];
 };
 
 // ══════════════════════════════════════════════════════════════════════════════
-// 分页
+// 排序参数
 // ══════════════════════════════════════════════════════════════════════════════
 
 export type SortOrder = "asc" | "desc";
 export type PokemonListSortKey = "speed" | "usage";
-export type PaginationParams = { offset?: number; limit?: number };
-export type PaginatedResult<T> = { items: T[]; total?: number; hasMore: boolean };
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 战斗效果记录类型（对应数据库行）
@@ -555,118 +552,7 @@ export type PokemonUsageData = {
   teammates: PokemonUsageTeammate[];
 };
 
-// ══════════════════════════════════════════════════════════════════════════════
-// Store 统一接口（sqlite-store 和 d1-store 共同实现）
-// ══════════════════════════════════════════════════════════════════════════════
-
-/**
- * 两个 store 实现的公共接口。
- * 所有方法统一返回 Promise，sqlite-store 通过适配器包装同步调用。
- * app.ts 和 worker.ts 的共享路由层只依赖此接口。
- */
-export interface IStore {
-  // Pokemon
-  listPokemon(filters?: {
-    query?: string;
-    type?: string | string[];
-    generation?: number;
-    championsSeasonId?: number;
-    battleFormat?: string;
-    sort?: PokemonListSortKey;
-    order?: SortOrder;
-  } & PaginationParams): Promise<PokemonSummary[] | PaginatedResult<PokemonSummary>>;
-  listPokemonCards(filters?: {
-    query?: string;
-    type?: string | string[];
-    generation?: number;
-    championsSeasonId?: number;
-    battleFormat?: string;
-    sort?: PokemonListSortKey;
-    order?: SortOrder;
-  } & PaginationParams): Promise<PokemonCardSummary[] | PaginatedResult<PokemonCardSummary>>;
-  listPokemonTable(filters?: {
-    query?: string;
-    type?: string | string[];
-    generation?: number;
-    championsSeasonId?: number;
-    battleFormat?: string;
-    sort?: PokemonListSortKey;
-    order?: SortOrder;
-  } & PaginationParams): Promise<PokemonTableSummary[] | PaginatedResult<PokemonTableSummary>>;
-  getPokemon(idOrName: string, filters?: { championsSeasonId?: number }): Promise<PokemonEntry | undefined>;
-  getPokemonSummary(idOrName: string, filters?: { championsSeasonId?: number }): Promise<Omit<PokemonEntry, "evolutionChain"> | undefined>;
-  getPokemonEvolution(pokemonId: number): Promise<EvolutionStep[]>;
-  getPokemonIdentity(idOrName: string): Promise<PokemonIdentity | undefined>;
-  getLearnsetMeta(pokemonId: number): Promise<LearnsetMeta>;
-  getPokemonLearnset(
-    pokemonId: number,
-    generation: number,
-    options?: LearnsetQueryOptions,
-    pagination?: PaginationParams,
-    learnMethod?: string,
-    search?: string,
-  ): Promise<LearnsetResult>;
-
-  // Champions
-  listChampionsSeasons(): Promise<ChampionsSeasonSummary[]>;
-  getPokemonUsage(pokemonId: number, seasonId: number, format: string, formId?: number): Promise<PokemonUsageData | undefined>;
-
-  // Moves
-  listMoves(filters?: { query?: string; type?: string; category?: string; generation?: number } & PaginationParams): Promise<MoveEntry[] | PaginatedResult<MoveEntry>>;
-  getMove(idOrName: string): Promise<MoveEntry | undefined>;
-  getPokemonByMove(moveId: number, pagination?: PaginationParams): Promise<PokemonByMoveSummary[] | PaginatedResult<PokemonByMoveSummary>>;
-
-  // Abilities
-  listAbilities(filters?: { query?: string; generation?: number } & PaginationParams): Promise<AbilityEntry[] | PaginatedResult<AbilityEntry>>;
-  getAbility(idOrName: string): Promise<AbilityEntry | undefined>;
-  getPokemonByAbility(abilityId: number, pagination?: PaginationParams): Promise<PokemonByAbilitySummary[] | PaginatedResult<PokemonByAbilitySummary>>;
-
-  // Items
-  listItems(filters?: { query?: string; category?: string } & PaginationParams): Promise<ItemEntry[] | PaginatedResult<ItemEntry>>;
-  getItem(idOrName: string): Promise<ItemEntry | undefined>;
-
-  // Position Queries — 计算目标 ID 在已排序列表中的 0-based offset（用于从任意位置开始加载）
-  getMovePosition(id: number, filters?: { query?: string; type?: string; category?: string; generation?: number }): Promise<number | undefined>;
-  getAbilityPosition(id: number, filters?: { query?: string; generation?: number }): Promise<number | undefined>;
-  getItemPosition(id: number, filters?: { query?: string; category?: string }): Promise<number | undefined>;
-  getPokemonCardPosition(pokemonId: number, filters?: { query?: string; type?: string | string[]; generation?: number; championsSeasonId?: number; battleFormat?: string }, formId?: number): Promise<number | undefined>;
-
-  // Global Search
-  globalSearch(query: string, limit?: number): Promise<GlobalSearchResults>;
-
-  // Field Effects
-  listFieldEffects(filters?: { kind?: number }): Promise<FieldEffectEntry[]>;
-  getFieldEffect(id: number): Promise<FieldEffectFullDetail | undefined>;
-
-  // Battle: 结构化效果查询
-  getAbilityBattleEffects(abilityId: number, generation?: number): Promise<AbilityBattleEffect[]>;
-  getItemBattleEffects(itemId: number, generation?: number): Promise<ItemBattleEffect[]>;
-  getMoveBattleEffects(moveId: number, generation?: number): Promise<MoveBattleEffect[]>;
-  getMoveFlags(moveId: number): Promise<MoveFlag[]>;
-  getMoveFlagsBatch(moveIds: number[]): Promise<Map<number, MoveFlag[]>>;
-
-  // Battle: 原子名称查询（供 battle-core 的 resolveNames 编排使用）
-  pokemonNameEn(opts: {
-    pokemonId?: string | number;
-    formId?: string | number;
-    name?: string;
-  }): Promise<string | undefined>;
-
-  entityNameEn(
-    kind: "move" | "ability" | "item",
-    id?: string | number,
-    nameZh?: string,
-  ): Promise<string | undefined>;
-
-  // Battle: 伤害倍率查询（供 battle-core breakdown 展示使用）
-  getDamageModifier?(
-    kind: "ability" | "item",
-    id?: string | number,
-    nameZh?: string,
-    generation?: number,
-  ): Promise<{ value: number; effectType: number; affectedStat?: number } | undefined>;
-}
-
+export * from "./battle.ts";
 export * from "./constants.ts";
 export * from "./battle-effects.ts";
 
@@ -677,11 +563,6 @@ export * from "./battle-effects.ts";
 export function normalizeTypeName(type: string | undefined): string {
   const id = typeNameToId(type);
   return id ? typeIdToName(id) : type ? type.trim() : "";
-}
-
-export function typeLegacyId(type: string | undefined): string | undefined {
-  const normalized = normalizeTypeName(type);
-  return normalized ? `type-${normalized}` : undefined;
 }
 
 export function splitTypeNames(type: string | undefined): string[] {
@@ -699,18 +580,4 @@ export function splitTypeNames(type: string | undefined): string[] {
     rest = rest.slice(match.length);
   }
   return rest ? [normalized] : [...new Set(result)];
-}
-
-export function statBlockFromRow(row: Record<string, unknown>): StatBlock | undefined {
-  if (row.hp === null || row.hp === undefined) return undefined;
-  return {
-    hp: Number(row.hp), atk: Number(row.atk), def: Number(row.def),
-    spa: Number(row.spa), spd: Number(row.spd), spe: Number(row.spe),
-  };
-}
-
-export function sourceFromRow(row: Record<string, unknown>): SourceMeta | undefined {
-  return row.source_url || row.source_title || row.source_fetched_at
-    ? { url: String(row.source_url ?? ""), title: String(row.source_title ?? ""), fetchedAt: String(row.source_fetched_at ?? "") }
-    : undefined;
 }

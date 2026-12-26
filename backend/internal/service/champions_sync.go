@@ -236,107 +236,75 @@ func hasScope(scopes []string, target string) bool {
 	return slices.Contains(scopes, target)
 }
 
-// Sync runs one Champions regulation and battle-item synchronization cycle.
-// Season rows are owned by ChampionsSeasonSyncService.
-func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncRequest) (*ChampionsSyncSummary, error) {
-	if s.repo == nil {
-		return nil, fmt.Errorf("champions sync repository is not configured")
-	}
-	if s.source == nil {
-		return nil, fmt.Errorf("champions source is not configured")
-	}
+type preparedChampionsReg struct {
+	model   store.ChampionsRegulationModel
+	pokemon []store.ChampionsRegulationPokemonModel
+	isNew   bool
+	changed bool
+}
 
-	scopes, err := validateRegulationScopes(req.Scopes)
-	if err != nil {
-		return nil, err
-	}
-	leadDays := req.LeadDays
-	if leadDays <= 0 {
-		leadDays = DefaultChampionsSyncLeadDays
-	}
+type championsExistingPools struct {
+	pokeByRegID  map[int][]store.ChampionsRegulationPokemonModel
+	itemByRegID  map[int][]store.ChampionsRegulationItemModel
+	itemRegIDs   []int
+	resolver     *championsSyncResolver
+}
 
-	now := s.nowFn().In(utils.ShanghaiLocation)
-	wantRegulations := hasScope(scopes, "regulations")
-	wantItems := hasScope(scopes, "items")
-
-	latestRegEnd, err := s.repo.FindLatestChampionsRegulationEndAt(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("query latest champions regulation end_at: %w", err)
-	}
-	regWindowStart, regsDue := evaluateSyncWindow(now, latestRegEnd, leadDays, req.IgnoreWindow)
-
-	window := ChampionsWindowDecision{
-		LeadDays:              leadDays,
-		IgnoreWindow:          req.IgnoreWindow,
-		LatestRegulationEndAt: utils.FormatShanghaiRFC3339Ptr(latestRegEnd),
-		RegulationWindowStart: utils.FormatShanghaiRFC3339Ptr(regWindowStart),
-		RegulationsDue:        regsDue,
-	}
-
-	summary := &ChampionsSyncSummary{
-		DryRun:          req.DryRun,
-		RequestedScopes: scopes,
-		Window:          window,
-	}
-
-	if !window.RegulationsDue {
-		summary.SkippedOutsideWindow = true
-		s.logf("[CHAMPIONS-REGULATION-SYNC] Outside sync window (now=%s, regWindow=%s); skipping remote fetch.",
-			now.Format(time.RFC3339), window.RegulationWindowStart)
-		return summary, nil
-	}
-
-	// 2. Load lightweight metadata tables (seasons/regulations only; pokemon & items are fetched
-	// lazily and scoped strictly to the target regulation_ids below).
-	existingRegs, err := s.repo.ListAllChampionsRegulations(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list existing champions_regulations: %w", err)
-	}
-	existingRegByCode := make(map[string]store.ChampionsRegulationModel, len(existingRegs))
-	existingRegIDByCode := make(map[string]int, len(existingRegs))
-	for _, row := range existingRegs {
-		existingRegByCode[row.RegulationCode] = row
-		existingRegIDByCode[row.RegulationCode] = row.ID
-	}
-
+func (s *ChampionsSyncService) fetchChampionsSnapshots(
+	ctx context.Context,
+	wantRegulations bool,
+	wantItems bool,
+	summary *ChampionsSyncSummary,
+) (*ChampionsRegulationsSnapshot, *ChampionsItemsSnapshot, error) {
 	var (
 		regsSnap  *ChampionsRegulationsSnapshot
 		itemsSnap *ChampionsItemsSnapshot
+		err       error
 	)
-
-	fetchRegulations := wantRegulations
-	fetchItems := wantItems
-
-	if fetchRegulations {
+	if wantRegulations {
 		if err := ctx.Err(); err != nil {
-			return summary, err
+			return nil, nil, err
 		}
 		regsSnap, err = s.source.FetchRegulations(ctx)
 		if err != nil {
-			return summary, fmt.Errorf("fetch champions regulations: %w", err)
+			return nil, nil, fmt.Errorf("fetch champions regulations: %w", err)
 		}
 		if len(regsSnap.Regulations) == 0 {
-			return summary, fmt.Errorf("champions regulations safety guard: parsed 0 regulations from upstream")
+			return nil, nil, fmt.Errorf("champions regulations safety guard: parsed 0 regulations from upstream")
 		}
 		summary.ExecutedScopes = append(summary.ExecutedScopes, "regulations")
 	}
 
-	if fetchItems {
+	if wantItems {
 		if err := ctx.Err(); err != nil {
-			return summary, err
+			return nil, nil, err
 		}
 		itemsSnap, err = s.source.FetchItems(ctx)
 		if err != nil {
-			return summary, fmt.Errorf("fetch champions items: %w", err)
+			return nil, nil, fmt.Errorf("fetch champions items: %w", err)
 		}
 		if len(itemsSnap.Items) == 0 {
-			return summary, fmt.Errorf("champions items safety guard: parsed 0 items from upstream")
+			return nil, nil, fmt.Errorf("champions items safety guard: parsed 0 items from upstream")
 		}
 		summary.ExecutedScopes = append(summary.ExecutedScopes, "items")
 	}
 
-	// 4. Scoped DB reads & in-memory resolver (only for target regulations actually being synced)
-	existingPokeByRegID := make(map[int][]store.ChampionsRegulationPokemonModel)
+	return regsSnap, itemsSnap, nil
+}
+
+func (s *ChampionsSyncService) loadScopedExistingData(
+	ctx context.Context,
+	existingRegs []store.ChampionsRegulationModel,
+	existingRegIDByCode map[string]int,
+	regsSnap *ChampionsRegulationsSnapshot,
+	itemsSnap *ChampionsItemsSnapshot,
+	now time.Time,
+) (*championsExistingPools, error) {
+	pools := &championsExistingPools{
+		pokeByRegID: make(map[int][]store.ChampionsRegulationPokemonModel),
+		itemByRegID: make(map[int][]store.ChampionsRegulationItemModel),
+	}
+
 	if regsSnap != nil {
 		pokeTargetRegIDs := make([]int, 0, len(regsSnap.Regulations))
 		for _, reg := range regsSnap.Regulations {
@@ -347,238 +315,232 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 		if len(pokeTargetRegIDs) > 0 {
 			rows, err := s.repo.ListChampionsRegulationPokemonByRegIDs(ctx, pokeTargetRegIDs)
 			if err != nil {
-				return summary, fmt.Errorf("list existing champions_regulation_pokemon: %w", err)
+				return nil, fmt.Errorf("list existing champions_regulation_pokemon: %w", err)
 			}
 			for _, row := range rows {
-				existingPokeByRegID[row.RegulationID] = append(existingPokeByRegID[row.RegulationID], row)
+				pools.pokeByRegID[row.RegulationID] = append(pools.pokeByRegID[row.RegulationID], row)
 			}
 		}
 	}
 
-	var itemExistingTargetRegIDs []int
-	existingItemsByRegID := make(map[int][]store.ChampionsRegulationItemModel)
 	if itemsSnap != nil {
 		if regsSnap != nil {
 			for _, reg := range regsSnap.Regulations {
 				if id, ok := existingRegIDByCode[reg.RegulationCode]; ok {
-					itemExistingTargetRegIDs = append(itemExistingTargetRegIDs, id)
+					pools.itemRegIDs = append(pools.itemRegIDs, id)
 				}
 			}
 		} else {
-			itemExistingTargetRegIDs = activeRegulationIDs(existingRegs, now)
+			pools.itemRegIDs = activeRegulationIDs(existingRegs, now)
 		}
-		if len(itemExistingTargetRegIDs) > 0 {
-			rows, err := s.repo.ListChampionsRegulationItemsByRegIDs(ctx, itemExistingTargetRegIDs)
+		if len(pools.itemRegIDs) > 0 {
+			rows, err := s.repo.ListChampionsRegulationItemsByRegIDs(ctx, pools.itemRegIDs)
 			if err != nil {
-				return summary, fmt.Errorf("list existing champions_regulation_items: %w", err)
+				return nil, fmt.Errorf("list existing champions_regulation_items: %w", err)
 			}
 			for _, row := range rows {
-				existingItemsByRegID[row.RegulationID] = append(existingItemsByRegID[row.RegulationID], row)
+				pools.itemByRegID[row.RegulationID] = append(pools.itemByRegID[row.RegulationID], row)
 			}
 		}
 	}
 
-	var resolver *championsSyncResolver
 	if regsSnap != nil || itemsSnap != nil {
-		resolver, err = loadChampionsSyncResolver(ctx, s.repo)
+		resolver, err := loadChampionsSyncResolver(ctx, s.repo)
 		if err != nil {
-			return summary, fmt.Errorf("load champions sync resolver: %w", err)
+			return nil, fmt.Errorf("load champions sync resolver: %w", err)
 		}
+		pools.resolver = resolver
 	}
 
-	// 5. Resolve models, run safety shrink guards, and compute change diffs
-	type preparedReg struct {
-		model   store.ChampionsRegulationModel
-		pokemon []store.ChampionsRegulationPokemonModel
-		isNew   bool
-		changed bool
+	return pools, nil
+}
+
+func prepareRegulationChanges(
+	regsSnap *ChampionsRegulationsSnapshot,
+	existingRegByCode map[string]store.ChampionsRegulationModel,
+	existingPokeByRegID map[int][]store.ChampionsRegulationPokemonModel,
+	resolver *championsSyncResolver,
+	allowShrink bool,
+) ([]preparedChampionsReg, *ChampionsRegulationsSyncStat, []string, bool, error) {
+	regStat := &ChampionsRegulationsSyncStat{
+		Fetched:     len(regsSnap.Regulations),
+		PokemonDiff: make(map[string]ChampionsCountDiff),
 	}
+	regURL := nullableStringPtr(regsSnap.Meta.URL)
+	regTitle := nullableStringPtr(regsSnap.Meta.Title)
+	regFetched := utils.NormalizeTimePtrShanghai(regsSnap.Meta.FetchedAt)
 
 	var (
-		preparedRegs   []preparedReg
-		linkedItems    []store.ChampionsRegulationItemModel
+		preparedRegs   []preparedChampionsReg
 		unmatchedPokes []string
 		unmatchedSeen  = make(map[string]bool)
 		anyChanged     bool
 	)
 
-	if regsSnap != nil {
-		regStat := &ChampionsRegulationsSyncStat{
-			Fetched:     len(regsSnap.Regulations),
-			PokemonDiff: make(map[string]ChampionsCountDiff),
+	for _, reg := range regsSnap.Regulations {
+		existing, exists := existingRegByCode[reg.RegulationCode]
+		beforeCount := 0
+		if exists {
+			beforeCount = len(existingPokeByRegID[existing.ID])
 		}
-		regURL := nullableStringPtr(regsSnap.Meta.URL)
-		regTitle := nullableStringPtr(regsSnap.Meta.Title)
-		regFetched := utils.NormalizeTimePtrShanghai(regsSnap.Meta.FetchedAt)
+		if !allowShrink && beforeCount >= shrinkGuardMinExisting && len(reg.Pokemon)*2 < beforeCount {
+			return nil, nil, nil, false, fmt.Errorf(
+				"champions regulation %s shrink guard triggered: pokemon count dropped from %d to %d (pass allowShrink=true to override)",
+				reg.RegulationCode, beforeCount, len(reg.Pokemon),
+			)
+		}
 
-		for _, reg := range regsSnap.Regulations {
-			existing, exists := existingRegByCode[reg.RegulationCode]
-			beforeCount := 0
-			if exists {
-				beforeCount = len(existingPokeByRegID[existing.ID])
-			}
-			if !req.AllowShrink && beforeCount >= shrinkGuardMinExisting && len(reg.Pokemon)*2 < beforeCount {
-				return summary, fmt.Errorf(
-					"champions regulation %s shrink guard triggered: pokemon count dropped from %d to %d (pass allowShrink=true to override)",
-					reg.RegulationCode, beforeCount, len(reg.Pokemon),
-				)
-			}
-
-			pokeModels := make([]store.ChampionsRegulationPokemonModel, 0, len(reg.Pokemon))
-			seenFormID := make(map[int]bool, len(reg.Pokemon))
-			for _, p := range reg.Pokemon {
-				pid := resolver.LookupPokemonID(p.DexNumber, p.NameZh)
-				fid := resolver.LookupFormID(pid, p.NameZh, p.FormCode, p.InferredFormType)
-				if pid == nil || fid == nil {
-					label := p.NameZh
-					if pid != nil && fid == nil && p.FormCode != "" {
-						label = fmt.Sprintf("%s (form=%s)", p.NameZh, p.FormCode)
-					}
-					if !unmatchedSeen[label] {
-						unmatchedSeen[label] = true
-						unmatchedPokes = append(unmatchedPokes, label)
-					}
-					continue
+		pokeModels := make([]store.ChampionsRegulationPokemonModel, 0, len(reg.Pokemon))
+		seenFormID := make(map[int]bool, len(reg.Pokemon))
+		for _, p := range reg.Pokemon {
+			pid := resolver.LookupPokemonID(p.DexNumber, p.NameZh)
+			fid := resolver.LookupFormID(pid, p.NameZh, p.FormCode, p.InferredFormType)
+			if pid == nil || fid == nil {
+				label := p.NameZh
+				if pid != nil && fid == nil && p.FormCode != "" {
+					label = fmt.Sprintf("%s (form=%s)", p.NameZh, p.FormCode)
 				}
-				if seenFormID[*fid] {
-					continue
+				if !unmatchedSeen[label] {
+					unmatchedSeen[label] = true
+					unmatchedPokes = append(unmatchedPokes, label)
 				}
-				seenFormID[*fid] = true
-				pokeModels = append(pokeModels, store.ChampionsRegulationPokemonModel{
-					PokemonID: *pid,
-					FormID:    *fid,
-					SortOrder: p.SortOrder,
-				})
+				continue
 			}
-			if !req.AllowShrink && beforeCount >= shrinkGuardMinExisting && len(pokeModels)*2 < beforeCount {
-				return summary, fmt.Errorf(
-					"champions regulation %s resolved pokemon shrink guard triggered: linked pokemon dropped from %d to %d (pass allowShrink=true to override)",
-					reg.RegulationCode, beforeCount, len(pokeModels),
-				)
+			if seenFormID[*fid] {
+				continue
 			}
-
-			name := reg.Name
-			model := store.ChampionsRegulationModel{
-				RegulationCode:  reg.RegulationCode,
-				Name:            &name,
-				StartAt:         utils.NormalizeTimePtrShanghai(reg.StartAt),
-				EndAt:           utils.NormalizeTimePtrShanghai(reg.EndAt),
-				SpecialFeature:  nullableStringPtr(reg.SpecialFeature),
-				HeldItemRule:    nullableStringPtr(reg.HeldItemRule),
-				BattleTime:      nullableStringPtr(reg.BattleTime),
-				SourceURL:       regURL,
-				SourceTitle:     regTitle,
-				SourceFetchedAt: regFetched,
-			}
-
-			regChanged := !exists ||
-				!sameRegulationMeta(existing, model) ||
-				!sameRegulationPokemon(existingPokeByRegID[existing.ID], pokeModels)
-
-			if !exists {
-				regStat.Added = append(regStat.Added, reg.RegulationCode)
-			} else if regChanged {
-				regStat.Updated = append(regStat.Updated, reg.RegulationCode)
-			}
-			if !exists || beforeCount != len(pokeModels) {
-				regStat.PokemonDiff[reg.RegulationCode] = ChampionsCountDiff{
-					Before: beforeCount,
-					After:  len(pokeModels),
-				}
-			}
-			if regChanged {
-				anyChanged = true
-			}
-			preparedRegs = append(preparedRegs, preparedReg{
-				model:   model,
-				pokemon: pokeModels,
-				isNew:   !exists,
-				changed: regChanged,
+			seenFormID[*fid] = true
+			pokeModels = append(pokeModels, store.ChampionsRegulationPokemonModel{
+				PokemonID: *pid,
+				FormID:    *fid,
+				SortOrder: p.SortOrder,
 			})
 		}
-		if len(regStat.PokemonDiff) == 0 {
-			regStat.PokemonDiff = nil
-		}
-		summary.Regulations = regStat
-	}
-
-	if itemsSnap != nil {
-		itemStat := &ChampionsItemsSyncStat{
-			Fetched: len(itemsSnap.Items),
-		}
-		seenItemID := make(map[int]bool, len(itemsSnap.Items))
-		unmatchedItemSeen := make(map[string]bool)
-		for _, it := range itemsSnap.Items {
-			if !it.IsBattleItem {
-				continue
-			}
-			iid := resolver.LookupItemID(it.NameZh)
-			if iid == nil {
-				if !unmatchedItemSeen[it.NameZh] {
-					unmatchedItemSeen[it.NameZh] = true
-					itemStat.Unmatched = append(itemStat.Unmatched, it.NameZh)
-				}
-				continue
-			}
-			if seenItemID[*iid] {
-				continue
-			}
-			seenItemID[*iid] = true
-			linkedItems = append(linkedItems, store.ChampionsRegulationItemModel{
-				ItemID:    *iid,
-				SortOrder: it.SortOrder,
-			})
-		}
-		itemStat.Linked = len(linkedItems)
-		sort.Strings(itemStat.Unmatched)
-		summary.Items = itemStat
-
-		// Check item shrink guard & diff against scoped target regulations
-		if len(preparedRegs) > 0 {
-			for _, pr := range preparedRegs {
-				if pr.isNew {
-					anyChanged = true
-				}
-			}
+		if !allowShrink && beforeCount >= shrinkGuardMinExisting && len(pokeModels)*2 < beforeCount {
+			return nil, nil, nil, false, fmt.Errorf(
+				"champions regulation %s resolved pokemon shrink guard triggered: linked pokemon dropped from %d to %d (pass allowShrink=true to override)",
+				reg.RegulationCode, beforeCount, len(pokeModels),
+			)
 		}
 
-		for _, regID := range itemExistingTargetRegIDs {
-			beforeItems := existingItemsByRegID[regID]
-			if !req.AllowShrink && len(beforeItems) >= shrinkGuardMinExisting && len(linkedItems)*2 < len(beforeItems) {
-				return summary, fmt.Errorf(
-					"champions items shrink guard triggered for regulation_id=%d: linked items dropped from %d to %d (pass allowShrink=true to override)",
-					regID, len(beforeItems), len(linkedItems),
-				)
+		name := reg.Name
+		model := store.ChampionsRegulationModel{
+			RegulationCode:  reg.RegulationCode,
+			Name:            &name,
+			StartAt:         utils.NormalizeTimePtrShanghai(reg.StartAt),
+			EndAt:           utils.NormalizeTimePtrShanghai(reg.EndAt),
+			SpecialFeature:  nullableStringPtr(reg.SpecialFeature),
+			HeldItemRule:    nullableStringPtr(reg.HeldItemRule),
+			BattleTime:      nullableStringPtr(reg.BattleTime),
+			SourceURL:       regURL,
+			SourceTitle:     regTitle,
+			SourceFetchedAt: regFetched,
+		}
+
+		// Persist intentionally skips UpsertAndPrune when resolved pokemon is empty to protect
+		// existing pools from partial/failed scrapes, so empty pools do not count as a DB change.
+		pokemonWillChange := len(pokeModels) > 0 && !sameRegulationPokemon(existingPokeByRegID[existing.ID], pokeModels)
+		regChanged := !exists || !sameRegulationMeta(existing, model) || pokemonWillChange
+
+		if !exists {
+			regStat.Added = append(regStat.Added, reg.RegulationCode)
+		} else if regChanged {
+			regStat.Updated = append(regStat.Updated, reg.RegulationCode)
+		}
+		if !exists || (len(pokeModels) > 0 && beforeCount != len(pokeModels)) {
+			regStat.PokemonDiff[reg.RegulationCode] = ChampionsCountDiff{
+				Before: beforeCount,
+				After:  len(pokeModels),
 			}
-			if !sameRegulationItems(beforeItems, linkedItems) {
-				anyChanged = true
+		}
+		if regChanged {
+			anyChanged = true
+		}
+		preparedRegs = append(preparedRegs, preparedChampionsReg{
+			model:   model,
+			pokemon: pokeModels,
+			isNew:   !exists,
+			changed: regChanged,
+		})
+	}
+
+	if len(regStat.PokemonDiff) == 0 {
+		regStat.PokemonDiff = nil
+	}
+	return preparedRegs, regStat, unmatchedPokes, anyChanged, nil
+}
+
+func prepareItemChanges(
+	itemsSnap *ChampionsItemsSnapshot,
+	preparedRegs []preparedChampionsReg,
+	itemExistingTargetRegIDs []int,
+	existingItemsByRegID map[int][]store.ChampionsRegulationItemModel,
+	resolver *championsSyncResolver,
+	allowShrink bool,
+) ([]store.ChampionsRegulationItemModel, *ChampionsItemsSyncStat, bool, error) {
+	itemStat := &ChampionsItemsSyncStat{
+		Fetched: len(itemsSnap.Items),
+	}
+	var linkedItems []store.ChampionsRegulationItemModel
+	seenItemID := make(map[int]bool, len(itemsSnap.Items))
+	unmatchedItemSeen := make(map[string]bool)
+
+	for _, it := range itemsSnap.Items {
+		if !it.IsBattleItem {
+			continue
+		}
+		iid := resolver.LookupItemID(it.NameZh)
+		if iid == nil {
+			if !unmatchedItemSeen[it.NameZh] {
+				unmatchedItemSeen[it.NameZh] = true
+				itemStat.Unmatched = append(itemStat.Unmatched, it.NameZh)
 			}
+			continue
+		}
+		if seenItemID[*iid] {
+			continue
+		}
+		seenItemID[*iid] = true
+		linkedItems = append(linkedItems, store.ChampionsRegulationItemModel{
+			ItemID:    *iid,
+			SortOrder: it.SortOrder,
+		})
+	}
+	itemStat.Linked = len(linkedItems)
+	sort.Strings(itemStat.Unmatched)
+
+	anyChanged := false
+	for _, pr := range preparedRegs {
+		if pr.isNew {
+			anyChanged = true
 		}
 	}
 
-	sort.Strings(unmatchedPokes)
-	summary.UnmatchedPokemon = unmatchedPokes
-	if len(unmatchedPokes) > 0 {
-		s.logf("[CHAMPIONS-REGULATION-SYNC] Unmatched regulation pokemon skipped (%d): %v", len(unmatchedPokes), unmatchedPokes)
-	}
-	if summary.Items != nil && len(summary.Items.Unmatched) > 0 {
-		s.logf("[CHAMPIONS-REGULATION-SYNC] Unmatched regulation items skipped (%d): %v", len(summary.Items.Unmatched), summary.Items.Unmatched)
-	}
-	summary.Changed = anyChanged
-
-	if !anyChanged && !req.Force {
-		summary.SkippedUnchanged = true
-		s.logf("[CHAMPIONS-REGULATION-SYNC] Upstream data matches database (scopes=%v); skipping DB write.", summary.ExecutedScopes)
-		return summary, nil
+	for _, regID := range itemExistingTargetRegIDs {
+		beforeItems := existingItemsByRegID[regID]
+		if !allowShrink && len(beforeItems) >= shrinkGuardMinExisting && len(linkedItems)*2 < len(beforeItems) {
+			return nil, nil, false, fmt.Errorf(
+				"champions items shrink guard triggered for regulation_id=%d: linked items dropped from %d to %d (pass allowShrink=true to override)",
+				regID, len(beforeItems), len(linkedItems),
+			)
+		}
+		// Match persistChampionsSyncTx non-empty guard: empty linkedItems will not overwrite DB.
+		if len(linkedItems) > 0 && !sameRegulationItems(beforeItems, linkedItems) {
+			anyChanged = true
+		}
 	}
 
-	if req.DryRun {
-		s.logf("[CHAMPIONS-REGULATION-SYNC] [dry-run] scopes=%v changed=%v", summary.ExecutedScopes, anyChanged)
-		return summary, nil
-	}
+	return linkedItems, itemStat, anyChanged, nil
+}
 
-	// 6. Persist atomically in a single transaction
-	err = s.repo.WithTx(ctx, func(tx ChampionsSyncRepo) error {
+func (s *ChampionsSyncService) persistChampionsSyncTx(
+	ctx context.Context,
+	existingRegIDByCode map[string]int,
+	preparedRegs []preparedChampionsReg,
+	linkedItems []store.ChampionsRegulationItemModel,
+	itemExistingTargetRegIDs []int,
+) error {
+	return s.repo.WithTx(ctx, func(tx ChampionsSyncRepo) error {
 		regIDByCode := make(map[string]int, len(existingRegIDByCode)+len(preparedRegs))
 		for code, id := range existingRegIDByCode {
 			regIDByCode[code] = id
@@ -618,7 +580,131 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 
 		return nil
 	})
+}
+
+// Sync runs one Champions regulation and battle-item synchronization cycle.
+// Season rows are owned by ChampionsSeasonSyncService.
+func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncRequest) (*ChampionsSyncSummary, error) {
+	if s.repo == nil {
+		return nil, fmt.Errorf("champions sync repository is not configured")
+	}
+	if s.source == nil {
+		return nil, fmt.Errorf("champions source is not configured")
+	}
+
+	scopes, err := validateRegulationScopes(req.Scopes)
 	if err != nil {
+		return nil, err
+	}
+	leadDays := req.LeadDays
+	if leadDays <= 0 {
+		leadDays = DefaultChampionsSyncLeadDays
+	}
+
+	now := s.nowFn().In(utils.ShanghaiLocation)
+	latestRegEnd, err := s.repo.FindLatestChampionsRegulationEndAt(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query latest champions regulation end_at: %w", err)
+	}
+	regWindowStart, regsDue := evaluateSyncWindow(now, latestRegEnd, leadDays, req.IgnoreWindow)
+
+	window := ChampionsWindowDecision{
+		LeadDays:              leadDays,
+		IgnoreWindow:          req.IgnoreWindow,
+		LatestRegulationEndAt: utils.FormatShanghaiRFC3339Ptr(latestRegEnd),
+		RegulationWindowStart: utils.FormatShanghaiRFC3339Ptr(regWindowStart),
+		RegulationsDue:        regsDue,
+	}
+
+	summary := &ChampionsSyncSummary{
+		DryRun:          req.DryRun,
+		RequestedScopes: scopes,
+		Window:          window,
+	}
+
+	if !window.RegulationsDue {
+		summary.SkippedOutsideWindow = true
+		s.logf("[CHAMPIONS-REGULATION-SYNC] Outside sync window (now=%s, regWindow=%s); skipping remote fetch.",
+			now.Format(time.RFC3339), window.RegulationWindowStart)
+		return summary, nil
+	}
+
+	existingRegs, err := s.repo.ListAllChampionsRegulations(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list existing champions_regulations: %w", err)
+	}
+	existingRegByCode := make(map[string]store.ChampionsRegulationModel, len(existingRegs))
+	existingRegIDByCode := make(map[string]int, len(existingRegs))
+	for _, row := range existingRegs {
+		existingRegByCode[row.RegulationCode] = row
+		existingRegIDByCode[row.RegulationCode] = row.ID
+	}
+
+	regsSnap, itemsSnap, err := s.fetchChampionsSnapshots(ctx, hasScope(scopes, "regulations"), hasScope(scopes, "items"), summary)
+	if err != nil {
+		return summary, err
+	}
+
+	pools, err := s.loadScopedExistingData(ctx, existingRegs, existingRegIDByCode, regsSnap, itemsSnap, now)
+	if err != nil {
+		return summary, err
+	}
+
+	var (
+		preparedRegs   []preparedChampionsReg
+		linkedItems    []store.ChampionsRegulationItemModel
+		unmatchedPokes []string
+		anyChanged     bool
+	)
+
+	if regsSnap != nil {
+		var regStat *ChampionsRegulationsSyncStat
+		var regsChanged bool
+		preparedRegs, regStat, unmatchedPokes, regsChanged, err = prepareRegulationChanges(
+			regsSnap, existingRegByCode, pools.pokeByRegID, pools.resolver, req.AllowShrink,
+		)
+		if err != nil {
+			return summary, err
+		}
+		summary.Regulations = regStat
+		anyChanged = anyChanged || regsChanged
+	}
+
+	if itemsSnap != nil {
+		var itemStat *ChampionsItemsSyncStat
+		var itemsChanged bool
+		linkedItems, itemStat, itemsChanged, err = prepareItemChanges(
+			itemsSnap, preparedRegs, pools.itemRegIDs, pools.itemByRegID, pools.resolver, req.AllowShrink,
+		)
+		if err != nil {
+			return summary, err
+		}
+		summary.Items = itemStat
+		anyChanged = anyChanged || itemsChanged
+	}
+
+	sort.Strings(unmatchedPokes)
+	summary.UnmatchedPokemon = unmatchedPokes
+	if len(unmatchedPokes) > 0 {
+		s.logf("[CHAMPIONS-REGULATION-SYNC] Unmatched regulation pokemon skipped (%d): %v", len(unmatchedPokes), unmatchedPokes)
+	}
+	if summary.Items != nil && len(summary.Items.Unmatched) > 0 {
+		s.logf("[CHAMPIONS-REGULATION-SYNC] Unmatched regulation items skipped (%d): %v", len(summary.Items.Unmatched), summary.Items.Unmatched)
+	}
+	summary.Changed = anyChanged
+
+	if !anyChanged && !req.Force {
+		summary.SkippedUnchanged = true
+		s.logf("[CHAMPIONS-REGULATION-SYNC] Upstream data matches database (scopes=%v); skipping DB write.", summary.ExecutedScopes)
+		return summary, nil
+	}
+
+	if req.DryRun {
+		s.logf("[CHAMPIONS-REGULATION-SYNC] [dry-run] scopes=%v changed=%v", summary.ExecutedScopes, anyChanged)
+		return summary, nil
+	}
+
+	if err := s.persistChampionsSyncTx(ctx, existingRegIDByCode, preparedRegs, linkedItems, pools.itemRegIDs); err != nil {
 		return summary, err
 	}
 

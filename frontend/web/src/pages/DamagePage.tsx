@@ -310,10 +310,10 @@ export default function DamagePage() {
       }
     }
   }, [toast, selectedMove, calcDirection, attacker, attackerDetail, defender, defenderDetail, generation, isChampions, level,
-    attackerMoveExtras.recalcKey, defenderMoveExtras.recalcKey,
+    attackerMoveExtras.values, defenderMoveExtras.values,
     battleMode, field,
     atkTeraType, defTeraType,
-    attackerSide.recalcKey, defenderSide.recalcKey]);
+    attackerSide.values, defenderSide.values]);
 
   const calcRef = useRef(handleCalculate);
   calcRef.current = handleCalculate;

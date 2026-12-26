@@ -163,11 +163,9 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
+| `buildDamagePokemonInput` | `battle.ts` | 将前端宝可梦配置归一化为 `/battle/damage` 与 `/battle/damage/batch` 共享的 `DamagePokemonInput` 结构（同文件导出 `DamageCalcRequest` / `DamageCalcResult` 等全套算伤契约类型） |
 | `normalizeTypeName` | `index.ts` | 属性字符串收成标准中文名 |
-| `typeLegacyId` | `index.ts` | 中文属性名 → 旧字符串 ID |
 | `splitTypeNames` | `index.ts` | 「火/飞行」或连续属性名拆成数组 |
-| `statBlockFromRow` | `index.ts` | 数据库行 → `StatBlock`；六维都空则 `undefined` |
-| `sourceFromRow` | `index.ts` | 数据库行 → `SourceMeta` |
 | `typeNameToId` / `typeIdToName` | `constants.ts` | 属性中文名与数字 ID 互转 |
 | `makeTypeBgColors` / `makeTypeBgColorsById` | `constants.ts` | 按透明度生成属性底色；`TYPE_BG_COLORS`（0.10）和 `TYPE_BG_COLORS_CARD`（0.18）是预置结果 |
 | `natureNameToId` / `natureIdToName` | `constants.ts` | 性格中文、英文、key 或数字 ↔ ID |
@@ -207,6 +205,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
 | `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 用当前配置通过 `POST /battle/damage/batch` 对使用率前列主流对手做页内简要算伤（含 `AbortController` 取消保护） |
 | `usePokemonTheme` | `hooks/usePokemonTheme.ts` | 宝可梦详情页动态主题（属性色首屏 + 立绘 Canvas 取色渐进增强与缓存） |
+| `useDialogA11y` | `hooks/useDialogA11y.ts` | 弹窗与遮罩抽屉共用可访问性 Hook：锁定 body 滚动、Tab 焦点陷阱、Esc 关闭与关闭后焦点恢复 |
 | `getApiBaseUrl` | `utils/runtimeConfig.ts` | 运行时 `runtime-config.js`，否则构建期 `VITE_API_BASE_URL`，默认同源 |
 | `proxyImageUrl` | `utils/imageProxy.ts` | 外链图片改写到 `/image-proxy` |
 | `buildTypeThemePalette` / `extractColorsFromPixels` / `extractThemeFromImageElement` / `pokemonThemeToCssVars` / `isCorsSafeImageUrl` | `utils/pokemonTheme.ts` | 宝可梦主题色提取、WCAG AA 可读性归一化与详情 CSS 变量派生 |

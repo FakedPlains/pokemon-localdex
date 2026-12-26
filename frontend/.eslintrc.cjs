@@ -17,8 +17,11 @@ module.exports = {
     "node_modules/",
     "**/node_modules/",
   ],
+  plugins: ["react-hooks"],
   rules: {
     "no-undef": "error",
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "error",
   },
   overrides: [
     {

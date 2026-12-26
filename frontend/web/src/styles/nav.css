@@ -123,7 +123,9 @@
   opacity: 0.6;
 }
 
-.top-nav-dropdown-wrap:hover .top-nav-dropdown-arrow {
+.top-nav-dropdown-wrap:hover .top-nav-dropdown-arrow,
+.top-nav-dropdown-wrap:focus-within .top-nav-dropdown-arrow,
+.top-nav-dropdown-wrap.is-open .top-nav-dropdown-arrow {
   transform: rotate(180deg);
   opacity: 1;
 }
@@ -148,7 +150,9 @@
   z-index: 200;
 }
 
-.top-nav-dropdown-wrap:hover .top-nav-dropdown-menu {
+.top-nav-dropdown-wrap:hover .top-nav-dropdown-menu,
+.top-nav-dropdown-wrap:focus-within .top-nav-dropdown-menu,
+.top-nav-dropdown-wrap.is-open .top-nav-dropdown-menu {
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);

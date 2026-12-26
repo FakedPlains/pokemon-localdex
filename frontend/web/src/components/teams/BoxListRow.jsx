@@ -59,7 +59,7 @@ export default function BoxListRow({ config, onEdit, onDelete, onDuplicate }) {
       });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [config.pokemonId, config.imageUrl]);
+  }, [config._hydrated, config.pokemonId, config.imageUrl]);
 
   useEffect(() => {
     if (config._hydrated || config.itemImageUrl || !config.itemId) return;
@@ -70,7 +70,7 @@ export default function BoxListRow({ config, onEdit, onDelete, onDuplicate }) {
       if (item?.imageUrl) setFetchedItemImageUrl(item.imageUrl);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [config.itemId, config.itemImageUrl]);
+  }, [config._hydrated, config.itemId, config.itemImageUrl]);
 
   const resolveShinyUrl = (v) => (typeof v === "string" ? v : v?.url || "");
   const normalImageUrl = config.imageUrl || fetchedInfo?.imageUrl || "";

@@ -103,6 +103,9 @@ export default function App() {
   const initialPokemonFormIdRef = useRef(initialTarget.formId);
 
   const [navMenuOpen, setNavMenuOpen] = useState(false);
+  const [dbMenuOpen, setDbMenuOpen] = useState(false);
+  const dbDropdownRef = useRef(null);
+  const dbTriggerRef = useRef(null);
 
   // ── Type Chart hover preview + click-to-pin drawer state ──
   const [typeChartHovered, setTypeChartHovered] = useState(false);
@@ -190,7 +193,29 @@ export default function App() {
 
   useEffect(() => {
     setNavMenuOpen(false);
+    setDbMenuOpen(false);
   }, [route]);
+
+  useEffect(() => {
+    if (!dbMenuOpen) return;
+    const handlePointerDown = (e) => {
+      if (dbDropdownRef.current && !dbDropdownRef.current.contains(e.target)) {
+        setDbMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setDbMenuOpen(false);
+        dbTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [dbMenuOpen]);
 
   const consumeInitialPokemonId = useCallback(() => {
     setInitialPokemonId(null);
@@ -262,10 +287,19 @@ export default function App() {
             if (item.children) {
               const isActive = DATABASE_KEYS.has(route);
               return (
-                <div key={item.key} className="top-nav-dropdown-wrap">
+                <div
+                  key={item.key}
+                  ref={dbDropdownRef}
+                  className={`top-nav-dropdown-wrap${dbMenuOpen ? " is-open" : ""}`}
+                >
                   <button
+                    ref={dbTriggerRef}
                     type="button"
                     className={`top-nav-link top-nav-dropdown-trigger${isActive ? " top-nav-link-active" : ""}`}
+                    aria-haspopup="menu"
+                    aria-expanded={dbMenuOpen}
+                    aria-controls="top-nav-database-menu"
+                    onClick={() => setDbMenuOpen((prev) => !prev)}
                   >
                     {item.icon && NAV_ICONS[item.icon]}
                     {item.label}
@@ -273,12 +307,14 @@ export default function App() {
                       <path d="M2.5 4 L5 6.5 L7.5 4" />
                     </svg>
                   </button>
-                  <div className="top-nav-dropdown-menu">
+                  <div id="top-nav-database-menu" className="top-nav-dropdown-menu" role="menu">
                     {item.children.map((child) => (
                       <a
                         key={child.key}
                         href={child.hash}
+                        role="menuitem"
                         className={`top-nav-dropdown-item${route === child.key ? " top-nav-dropdown-item-active" : ""}`}
+                        onClick={() => setDbMenuOpen(false)}
                       >
                         <span className="top-nav-dropdown-item-icon">{child.icon}</span>
                         {child.label}

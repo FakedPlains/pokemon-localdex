@@ -104,7 +104,7 @@ export default function InlineStatCalculator({ baseStats, diff, mode, onChange, 
     if (applyPreset.sps && Object.keys(applyPreset.sps).length > 0) {
       setSps(applyPreset.sps);
     }
-  }, [applyPreset]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [applyPreset]);
 
   /* ── onChange callback ── */
   const onChangeRef = useRef(onChange);

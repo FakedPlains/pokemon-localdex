@@ -69,7 +69,7 @@ export default function PokedexPage({
 
   const { data: championsSeasonsData, loading: seasonsLoading } =
     useApi<ListData<ChampionsSeasonSummary>>("/champions/seasons");
-  const championsSeasons = championsSeasonsData?.list || [];
+  const championsSeasons = useMemo(() => championsSeasonsData?.list || [], [championsSeasonsData?.list]);
   const selectedSeason = useMemo(
     () => championsSeasons.find((season) => String(season.id) === championsSeasonId),
     [championsSeasons, championsSeasonId],
@@ -220,7 +220,7 @@ export default function PokedexPage({
       setSelectedSlug(null);
       setDetail(null);
     }
-  }, [list, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [list, loading]);
 
   // 通用导航函数：查询 position API 后重置列表 offset，让目标宝可梦出现在可见区域
   // useFilters: 是否携带当前过滤条件查询 position。
@@ -268,7 +268,7 @@ export default function PokedexPage({
         setInitialOffset(0);
         setSelectedSlug(pokemonId);
       });
-  }, [query, types, generation, championsSeasonId, battleFormat, effectiveSortBy, sortOrder]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, types, generation, championsSeasonId, battleFormat, effectiveSortBy, sortOrder]);
 
   // 从 URL 参数 (#/pokemon?id=X&formId=Y) 自动选中宝可梦（跨页导航）
   useEffect(() => {
