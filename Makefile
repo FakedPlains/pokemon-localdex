@@ -1,4 +1,4 @@
-.PHONY: dev-api dev-worker crawl-usage-latest dev-web build build-api build-worker build-crawler build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down docker-build docker-build-api docker-build-worker docker-build-web docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker ghcr-push-web setup-gitnexus
+.PHONY: dev-api dev-worker crawl-usage-latest dev-web build build-api build-worker build-crawler build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down docker-build docker-build-api docker-build-worker docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker setup-gitnexus
 
 -include backend/.env
 ifdef DATABASE_URL
@@ -80,7 +80,7 @@ test-go:
 test-web:
 	cd frontend && npm run check:web:type && npm run check:web:unit
 
-# 本地 Docker 全套联调（docker-compose.yml）
+# 本地 Docker 后端服务栈联调（docker-compose.yml: db + api + worker）
 docker-build:
 	docker compose build
 
@@ -90,23 +90,17 @@ docker-build-api:
 docker-build-worker:
 	docker build -f backend/Dockerfile.worker -t pokemon-localdex-worker:latest ./backend
 
-docker-build-web:
-	docker build -f frontend/Dockerfile -t pokemon-localdex-web:latest ./frontend
-
 docker-up:
 	docker compose up -d
 
 docker-down:
 	docker compose down
 
-# 手动交叉编译并推送 linux/amd64 生产镜像至 GHCR（需先 docker login ghcr.io）
-ghcr-push: ghcr-push-api ghcr-push-worker ghcr-push-web
+# 手动交叉编译并推送 linux/amd64 后端生产镜像至 GHCR（需先 docker login ghcr.io）
+ghcr-push: ghcr-push-api ghcr-push-worker
 
 ghcr-push-api:
 	docker buildx build --platform $(DOCKER_PLAT) -f backend/Dockerfile -t ghcr.io/$(GHCR_OWNER)/pokemon-localdex-api:$(IMAGE_TAG) --push ./backend
 
 ghcr-push-worker:
 	docker buildx build --platform $(DOCKER_PLAT) -f backend/Dockerfile.worker -t ghcr.io/$(GHCR_OWNER)/pokemon-localdex-worker:$(IMAGE_TAG) --push ./backend
-
-ghcr-push-web:
-	docker buildx build --platform $(DOCKER_PLAT) -f frontend/Dockerfile -t ghcr.io/$(GHCR_OWNER)/pokemon-localdex-web:$(IMAGE_TAG) --push ./frontend

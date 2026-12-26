@@ -11,10 +11,9 @@ on:
         options:
           - api
           - worker
-          - web
           - all
       image_tag:
-        description: "Target GHCR image tag (e.g. sha-3963288, api-v1.0.0, worker-v1.0.0, frontend-v1.0.0, latest)"
+        description: "Target GHCR image tag (e.g. sha-3963288, api-v1.0.0, worker-v1.0.0, latest)"
         required: true
         type: string
 
@@ -74,8 +73,4 @@ jobs:
             if [ -n "${{ secrets.GHCR_PULL_TOKEN }}" ]; then
               echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
             fi
-            PROXY_FLAG=""
-            if [ "${{ vars.ENABLE_CADDY_PROXY }}" = "true" ] && { [ "${{ inputs.service }}" = "web" ] || [ "${{ inputs.service }}" = "all" ]; }; then
-              PROXY_FLAG="--with-proxy"
-            fi
-            ./deploy/deploy.sh "${{ inputs.service }}" --tag "${{ inputs.image_tag }}" ${PROXY_FLAG}
+            ./deploy/deploy.sh "${{ inputs.service }}" --tag "${{ inputs.image_tag }}"
