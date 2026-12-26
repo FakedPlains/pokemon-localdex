@@ -5,12 +5,16 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# HTML 入口与部署期注入的运行时配置 — 必须每次重新验证以获取最新资源引用与后端地址
-/index.html
-  Cache-Control: no-cache
+# HTML 入口 — 根路径与 /index.html 均走 ETag 协商缓存（未更新返回 304，避免引用旧 chunk 或旧配置）
+/
+  Cache-Control: no-cache, must-revalidate
 
+/index.html
+  Cache-Control: no-cache, must-revalidate
+
+# 部署期同步生成的独立配置副本（主入口已内联注入，本文件仅作排查/兼容用，禁止磁盘缓存）
 /runtime-config.js
-  Cache-Control: no-cache
+  Cache-Control: no-store
 
 # 全站安全响应头
 /*
