@@ -31,7 +31,7 @@ func DefaultConfig() Config {
 		DatabaseURL:    strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		RawDir:         envFirst("data/raw", "WORKER_RAW_DIR", "RAW_DIR"),
 		Timezone:       envFirst("Asia/Shanghai", "WORKER_TZ", "CRAWLER_TZ", "TZ"),
-		HTTPAddr:       envFirst(":3031", "WORKER_HTTP_ADDR", "CRAWLER_HTTP_ADDR"),
+		HTTPAddr:       envFirst("127.0.0.1:3031", "WORKER_HTTP_ADDR", "CRAWLER_HTTP_ADDR"),
 		TriggerToken:   envFirst("", "WORKER_TRIGGER_TOKEN", "CRAWLER_TRIGGER_TOKEN"),
 		JobsConfigPath: envFirst("", "WORKER_JOBS_CONFIG"),
 		JobsConfigJSON: envFirst("", "WORKER_JOBS_JSON"),

@@ -92,7 +92,7 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
       });
     }).then(async (r) => {
       if (cancelled || !r) return;
-      const entries = r.data || [];
+      const entries = r.data?.list || [];
       const moveMap = {};
       for (const entry of entries) {
         const name = entry.moveNameZh || entry.moveId;
@@ -107,7 +107,7 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
         );
         for (let i = 0; i < missing.length; i++) {
           if (cancelled) return;
-          const d = results[i]?.data;
+          const d = results[i]?.data?.list;
           if (d && d.length > 0) {
             const match = d.find((m) => m.nameZh === missing[i]) || d[0];
             moveMap[missing[i]] = { type: match.type || "", power: match.power || "" };

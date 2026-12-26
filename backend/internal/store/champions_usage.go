@@ -319,6 +319,7 @@ func (s *Store) UpsertAndPruneUsageMoves(ctx context.Context, parentID int, rows
 	}
 	seen := make(map[int]bool, len(rows))
 	keep := make([]int, 0, len(rows))
+	batch := make([]ChampionsUsageMoveModel, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
 		if r.MoveID <= 0 || seen[r.MoveID] {
@@ -327,19 +328,22 @@ func (s *Store) UpsertAndPruneUsageMoves(ctx context.Context, parentID int, rows
 		seen[r.MoveID] = true
 		r.ID = 0
 		r.UsagePokemonID = parentID
+		batch = append(batch, r)
+		keep = append(keep, r.MoveID)
+	}
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	for _, chunk := range chunkSlice(batch, inChunkSize) {
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "move_id"}},
 				DoUpdates: clause.AssignmentColumns([]string{"rank", "percentage"}),
 			}).
-			Create(&r).Error
+			Create(&chunk).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.MoveID)
-	}
-	if len(keep) == 0 {
-		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
 		Where("usage_pokemon_id = ? AND move_id NOT IN ?", parentID, keep).
@@ -355,6 +359,7 @@ func (s *Store) UpsertAndPruneUsageItems(ctx context.Context, parentID int, rows
 	}
 	seen := make(map[int]bool, len(rows))
 	keep := make([]int, 0, len(rows))
+	batch := make([]ChampionsUsageItemModel, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
 		if r.ItemID <= 0 || seen[r.ItemID] {
@@ -363,19 +368,22 @@ func (s *Store) UpsertAndPruneUsageItems(ctx context.Context, parentID int, rows
 		seen[r.ItemID] = true
 		r.ID = 0
 		r.UsagePokemonID = parentID
+		batch = append(batch, r)
+		keep = append(keep, r.ItemID)
+	}
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	for _, chunk := range chunkSlice(batch, inChunkSize) {
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "item_id"}},
 				DoUpdates: clause.AssignmentColumns([]string{"rank", "percentage"}),
 			}).
-			Create(&r).Error
+			Create(&chunk).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.ItemID)
-	}
-	if len(keep) == 0 {
-		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
 		Where("usage_pokemon_id = ? AND item_id NOT IN ?", parentID, keep).
@@ -391,6 +399,7 @@ func (s *Store) UpsertAndPruneUsageAbilities(ctx context.Context, parentID int, 
 	}
 	seen := make(map[int]bool, len(rows))
 	keep := make([]int, 0, len(rows))
+	batch := make([]ChampionsUsageAbilityModel, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
 		if r.AbilityID <= 0 || seen[r.AbilityID] {
@@ -399,19 +408,22 @@ func (s *Store) UpsertAndPruneUsageAbilities(ctx context.Context, parentID int, 
 		seen[r.AbilityID] = true
 		r.ID = 0
 		r.UsagePokemonID = parentID
+		batch = append(batch, r)
+		keep = append(keep, r.AbilityID)
+	}
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	for _, chunk := range chunkSlice(batch, inChunkSize) {
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "ability_id"}},
 				DoUpdates: clause.AssignmentColumns([]string{"rank", "percentage"}),
 			}).
-			Create(&r).Error
+			Create(&chunk).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.AbilityID)
-	}
-	if len(keep) == 0 {
-		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
 		Where("usage_pokemon_id = ? AND ability_id NOT IN ?", parentID, keep).
@@ -427,6 +439,7 @@ func (s *Store) UpsertAndPruneUsageNatures(ctx context.Context, parentID int, ro
 	}
 	seen := make(map[int]bool, len(rows))
 	keep := make([]int, 0, len(rows))
+	batch := make([]ChampionsUsageNatureModel, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
 		if r.NatureID <= 0 || seen[r.NatureID] {
@@ -435,19 +448,22 @@ func (s *Store) UpsertAndPruneUsageNatures(ctx context.Context, parentID int, ro
 		seen[r.NatureID] = true
 		r.ID = 0
 		r.UsagePokemonID = parentID
+		batch = append(batch, r)
+		keep = append(keep, r.NatureID)
+	}
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	for _, chunk := range chunkSlice(batch, inChunkSize) {
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "nature_id"}},
 				DoUpdates: clause.AssignmentColumns([]string{"rank", "percentage"}),
 			}).
-			Create(&r).Error
+			Create(&chunk).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.NatureID)
-	}
-	if len(keep) == 0 {
-		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
 		Where("usage_pokemon_id = ? AND nature_id NOT IN ?", parentID, keep).
@@ -463,6 +479,7 @@ func (s *Store) UpsertAndPruneUsagePartners(ctx context.Context, parentID int, r
 	}
 	seen := make(map[int]bool, len(rows))
 	keep := make([]int, 0, len(rows))
+	batch := make([]ChampionsUsagePartnerModel, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
 		if r.PartnerPokemonID <= 0 || r.PartnerFormID <= 0 || seen[r.PartnerFormID] {
@@ -471,19 +488,22 @@ func (s *Store) UpsertAndPruneUsagePartners(ctx context.Context, parentID int, r
 		seen[r.PartnerFormID] = true
 		r.ID = 0
 		r.UsagePokemonID = parentID
+		batch = append(batch, r)
+		keep = append(keep, r.PartnerFormID)
+	}
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	for _, chunk := range chunkSlice(batch, inChunkSize) {
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "usage_pokemon_id"}, {Name: "partner_form_id"}},
 				DoUpdates: clause.AssignmentColumns([]string{"partner_pokemon_id", "rank"}),
 			}).
-			Create(&r).Error
+			Create(&chunk).Error
 		if err != nil {
 			return 0, err
 		}
-		keep = append(keep, r.PartnerFormID)
-	}
-	if len(keep) == 0 {
-		return 0, nil
 	}
 	if err := s.gdb.WithContext(ctx).
 		Where("usage_pokemon_id = ? AND partner_form_id NOT IN ?", parentID, keep).
@@ -498,10 +518,22 @@ func (s *Store) UpsertAndPruneUsageEvSpreads(ctx context.Context, parentID int, 
 		return 0, nil
 	}
 	keep := make(map[string]bool, len(rows))
+	batch := make([]ChampionsUsageEvSpreadModel, 0, len(rows))
 	for i := range rows {
 		r := rows[i]
+		k := fmt.Sprintf("%d|%d|%d|%d|%d|%d", r.HP, r.Atk, r.Def, r.SpA, r.SpD, r.Spe)
+		if keep[k] {
+			continue
+		}
+		keep[k] = true
 		r.ID = 0
 		r.UsagePokemonID = parentID
+		batch = append(batch, r)
+	}
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	for _, chunk := range chunkSlice(batch, inChunkSize) {
 		err := s.gdb.WithContext(ctx).
 			Clauses(clause.OnConflict{
 				Columns: []clause.Column{
@@ -511,11 +543,10 @@ func (s *Store) UpsertAndPruneUsageEvSpreads(ctx context.Context, parentID int, 
 				},
 				DoUpdates: clause.AssignmentColumns([]string{"rank", "percentage"}),
 			}).
-			Create(&r).Error
+			Create(&chunk).Error
 		if err != nil {
 			return 0, err
 		}
-		keep[fmt.Sprintf("%d|%d|%d|%d|%d|%d", r.HP, r.Atk, r.Def, r.SpA, r.SpD, r.Spe)] = true
 	}
 
 	var existing []ChampionsUsageEvSpreadModel
@@ -537,5 +568,5 @@ func (s *Store) UpsertAndPruneUsageEvSpreads(ctx context.Context, parentID int, 
 			return 0, err
 		}
 	}
-	return len(rows), nil
+	return len(batch), nil
 }

@@ -25,6 +25,9 @@ var ErrJobNotFound = errors.New("scheduler: job not found")
 // ErrInvalidParams is returned when trigger parameters fail a job's ValidateParams check.
 var ErrInvalidParams = errors.New("scheduler: invalid job params")
 
+// ErrSchedulerClosing is returned when a trigger arrives after graceful shutdown has begun.
+var ErrSchedulerClosing = errors.New("scheduler: closing")
+
 type triggerContextKey struct{}
 
 // TriggerFromContext returns the trigger source ("cron", "manual", "startup", or "")
@@ -125,6 +128,7 @@ type Scheduler struct {
 
 	mu       sync.RWMutex
 	runCtx   context.Context
+	closing  bool
 	jobs     map[string]*registeredJob
 	jobOrder []string
 
@@ -297,14 +301,20 @@ func (s *Scheduler) validateJobParams(name, rawParams string) error {
 }
 
 func (s *Scheduler) acquireJob(name string) (*registeredJob, context.Context, bool, error) {
+	// Hold s.mu.RLock across the closing check and s.wg.Add(1) so Serve's shutdown path
+	// (which acquires s.mu.Lock to set closing=true before calling s.wg.Wait) can never
+	// race an incoming trigger against WaitGroup.Wait.
 	s.mu.RLock()
-	rj, exists := s.jobs[name]
-	ctx := s.runCtx
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
 
+	if s.closing {
+		return nil, nil, false, ErrSchedulerClosing
+	}
+	rj, exists := s.jobs[name]
 	if !exists {
 		return nil, nil, false, fmt.Errorf("%w: %s", ErrJobNotFound, name)
 	}
+	ctx := s.runCtx
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -447,10 +457,11 @@ func (s *Scheduler) Handler() http.Handler {
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
 			if err := s.pinger.Ping(ctx); err != nil {
+				log.Printf("[WORKER] Healthz database ping failed: %v", err)
 				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 					"ok":      false,
 					"service": s.cfg.ServiceName,
-					"error":   err.Error(),
+					"error":   "database unavailable",
 				})
 				return
 			}
@@ -499,11 +510,7 @@ func (s *Scheduler) Handler() http.Handler {
 			return
 		}
 		if s.cfg.TriggerToken != "" {
-			auth := strings.TrimSpace(r.Header.Get("Authorization"))
-			token := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-			if token == "" {
-				token = strings.TrimSpace(r.Header.Get("X-Trigger-Token"))
-			}
+			token := extractTriggerToken(r)
 			if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.TriggerToken)) != 1 {
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 				return
@@ -555,8 +562,13 @@ func (s *Scheduler) Handler() http.Handler {
 			})
 			return
 		}
+		if errors.Is(err, ErrSchedulerClosing) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "scheduler is shutting down"})
+			return
+		}
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			log.Printf("[WORKER] Trigger job %q failed: %v", targetJob, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal server error"})
 			return
 		}
 		if !started {
@@ -590,6 +602,7 @@ func (s *Scheduler) Serve(ctx context.Context) error {
 	runCtx, cancelRun := context.WithCancel(ctx)
 	s.mu.Lock()
 	s.runCtx = runCtx
+	s.closing = false
 	startupJobs := make([]string, 0, len(s.jobOrder))
 	for _, name := range s.jobOrder {
 		if rj, ok := s.jobs[name]; ok && rj.spec.runOnStart {
@@ -597,19 +610,13 @@ func (s *Scheduler) Serve(ctx context.Context) error {
 		}
 	}
 	s.mu.Unlock()
-	defer cancelRun()
-
-	s.cron.Start()
-	defer func() {
-		stopCtx := s.cron.Stop()
-		<-stopCtx.Done()
-		cancelRun()
-		s.wg.Wait()
-	}()
 
 	var httpServer *http.Server
 	httpErrCh := make(chan error, 1)
 	if s.cfg.HTTPAddr != "" {
+		if s.cfg.TriggerToken == "" && !isLoopbackAddr(s.cfg.HTTPAddr) {
+			log.Printf("[WORKER] WARNING: HTTP server listening on non-loopback address %q without WORKER_TRIGGER_TOKEN", s.cfg.HTTPAddr)
+		}
 		httpServer = &http.Server{
 			Addr:              s.cfg.HTTPAddr,
 			Handler:           s.Handler(),
@@ -624,6 +631,24 @@ func (s *Scheduler) Serve(ctx context.Context) error {
 			}
 		}()
 	}
+
+	s.cron.Start()
+	defer func() {
+		// Deterministic shutdown sequence: stop accepting new jobs -> shut down HTTP -> stop cron -> cancel running -> wait.
+		s.mu.Lock()
+		s.closing = true
+		s.mu.Unlock()
+
+		if httpServer != nil {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = httpServer.Shutdown(shutCtx)
+			cancel()
+		}
+		stopCtx := s.cron.Stop()
+		<-stopCtx.Done()
+		cancelRun()
+		s.wg.Wait()
+	}()
 
 	for _, st := range s.Statuses() {
 		nextStr := "none"
@@ -651,13 +676,28 @@ func (s *Scheduler) Serve(ctx context.Context) error {
 		log.Printf("[WORKER] Received %s, shutting down gracefully...", sig)
 	}
 
-	cancelRun()
-	if httpServer != nil {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = httpServer.Shutdown(shutCtx)
-	}
 	return nil
+}
+
+// extractTriggerToken parses case-insensitive "Authorization: Bearer <token>",
+// falling back to X-Trigger-Token when Authorization is absent or uses another scheme.
+func extractTriggerToken(r *http.Request) string {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "bearer ") {
+		if tok := strings.TrimSpace(auth[7:]); tok != "" {
+			return tok
+		}
+	}
+	return strings.TrimSpace(r.Header.Get("X-Trigger-Token"))
+}
+
+func isLoopbackAddr(addr string) bool {
+	host := addr
+	if idx := strings.LastIndex(addr, ":"); idx >= 0 {
+		host = addr[:idx]
+	}
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

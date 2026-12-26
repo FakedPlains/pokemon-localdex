@@ -35,8 +35,8 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
     })
       .then((r) => {
         if (!token.isCurrent()) return;
-        setPokemon(r.data || []);
-        setHasMore(r.hasMore ?? false);
+        setPokemon(r.data?.list || []);
+        setHasMore(r.data?.hasMore ?? false);
         setOffset(newOffset);
       })
       .catch((err) => {

@@ -107,11 +107,11 @@ func (s *Store) ListFieldEffectSources(ctx context.Context, fieldEffectID int) (
 }
 
 func (s *Store) SearchFieldEffects(ctx context.Context, query string, limit int) ([]FieldEffectModel, error) {
-	v := "%" + query + "%"
+	v := likeContains(query)
 	var rows []FieldEffectModel
 	err := s.gdb.WithContext(ctx).
 		Select("id", "kind", "name_zh", "name_en", "description").
-		Where("name_zh LIKE ? OR LOWER(name_en) LIKE LOWER(?) OR name_ja LIKE ? OR description LIKE ?", v, v, v, v).
+		Where(`name_zh LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR name_ja LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\'`, v, v, v, v).
 		Order("kind ASC, id ASC").
 		Limit(limit).
 		Find(&rows).Error

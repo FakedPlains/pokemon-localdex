@@ -75,20 +75,24 @@ func TestAPIRoutesParity(t *testing.T) {
 		}
 	}
 
-	// Verify pokemon usage route (200 if ranked, 404 JSON if unranked)
+	// Verify pokemon usage route (ARCH-08: HTTP 200, code=0, data=object|null)
 	reqUsage := httptest.NewRequest(http.MethodGet, "/api/pokemon/25/usage?seasonId=1", nil)
 	recUsage := httptest.NewRecorder()
 	h.ServeHTTP(recUsage, reqUsage)
-	if recUsage.Code != http.StatusOK && recUsage.Code != http.StatusNotFound {
+	if recUsage.Code != http.StatusOK {
 		t.Fatalf("GET /api/pokemon/25/usage?seasonId=1 => %d: %s", recUsage.Code, recUsage.Body.String())
 	}
 
-	// Verify 404 JSON response for unknown /api/* route
+	// Verify unknown /api/* route returns HTTP 200 with code=40400 (ARCH-08)
 	req404 := httptest.NewRequest(http.MethodGet, "/api/does-not-exist", nil)
 	rec404 := httptest.NewRecorder()
 	h.ServeHTTP(rec404, req404)
-	if rec404.Code != http.StatusNotFound {
-		t.Fatalf("GET /api/does-not-exist => %d, want 404", rec404.Code)
+	if rec404.Code != http.StatusOK {
+		t.Fatalf("GET /api/does-not-exist => %d, want 200", rec404.Code)
+	}
+	var env404 Envelope
+	if err := json.Unmarshal(rec404.Body.Bytes(), &env404); err != nil || env404.Code != CodeNotFound {
+		t.Fatalf("GET /api/does-not-exist want code=%d, got: %s", CodeNotFound, rec404.Body.String())
 	}
 
 	// Verify CORS preflight
@@ -143,24 +147,24 @@ func TestAPIRoutesParity(t *testing.T) {
 		t.Fatalf("POST /api/resolve-names => %d: %s", recRes.Code, recRes.Body.String())
 	}
 
-	// GET /api/champions/seasons/1/rules
+	// GET /api/champions/seasons/1/rules (ARCH-08: HTTP 200 with code=0)
 	reqRules := httptest.NewRequest(http.MethodGet, "/api/champions/seasons/1/rules", nil)
 	recRules := httptest.NewRecorder()
 	h.ServeHTTP(recRules, reqRules)
-	if recRules.Code != http.StatusOK && recRules.Code != http.StatusNotFound {
+	if recRules.Code != http.StatusOK {
 		t.Fatalf("GET /api/champions/seasons/1/rules => %d: %s", recRules.Code, recRules.Body.String())
 	}
 
-	// Verify pure API mode: root / unknown non-API route returns JSON 404 (no SPA fallback)
+	// Verify pure API mode: root / unknown non-API route returns HTTP 200 with code=40400 (ARCH-08)
 	reqRoot := httptest.NewRequest(http.MethodGet, "/", nil)
 	recRoot := httptest.NewRecorder()
 	h.ServeHTTP(recRoot, reqRoot)
-	if recRoot.Code != http.StatusNotFound {
-		t.Fatalf("GET / => %d, want 404", recRoot.Code)
+	if recRoot.Code != http.StatusOK {
+		t.Fatalf("GET / => %d, want 200", recRoot.Code)
 	}
-	var errObj map[string]string
-	if err := json.Unmarshal(recRoot.Body.Bytes(), &errObj); err != nil || errObj["error"] == "" {
-		t.Fatalf("GET / expected JSON error payload, got: %s", recRoot.Body.String())
+	var rootEnv Envelope
+	if err := json.Unmarshal(recRoot.Body.Bytes(), &rootEnv); err != nil || rootEnv.Code != CodeNotFound || rootEnv.Msg == "" {
+		t.Fatalf("GET / expected ARCH-08 40400 envelope, got: %s", recRoot.Body.String())
 	}
 }
 
@@ -191,6 +195,21 @@ func TestCORSAllowedOrigins(t *testing.T) {
 	}
 }
 
+func assertEnvelopeCode(t *testing.T, rec *httptest.ResponseRecorder, wantCode int) Envelope {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HTTP status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var env Envelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("invalid envelope JSON: %v (body=%s)", err, rec.Body.String())
+	}
+	if env.Code != wantCode {
+		t.Fatalf("envelope code = %d, want %d (body=%s)", env.Code, wantCode, rec.Body.String())
+	}
+	return env
+}
+
 func TestBattleDamageValidationRejectsMissingMove(t *testing.T) {
 	srv := NewServer(nil, Config{})
 	h := srv.Handler()
@@ -205,7 +224,78 @@ func TestBattleDamageValidationRejectsMissingMove(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("POST /api/battle/damage empty move => %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	assertEnvelopeCode(t, rec, CodeInvalidParam)
+}
+
+func TestBattleDamageBatchValidationAndLimits(t *testing.T) {
+	srv := NewServer(nil, Config{})
+	h := srv.Handler()
+
+	// Unknown route -> HTTP 200 + CodeNotFound
+	req404 := httptest.NewRequest(http.MethodGet, "/api/unknown-route", nil)
+	rec404 := httptest.NewRecorder()
+	h.ServeHTTP(rec404, req404)
+	assertEnvelopeCode(t, rec404, CodeNotFound)
+
+	// Empty items -> HTTP 200 + CodeInvalidParam
+	reqEmpty := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader([]byte(`{"items":[]}`)))
+	reqEmpty.Header.Set("Content-Type", "application/json")
+	recEmpty := httptest.NewRecorder()
+	h.ServeHTTP(recEmpty, reqEmpty)
+	assertEnvelopeCode(t, recEmpty, CodeInvalidParam)
+
+	// Exceeding MaxBattleBatchSize -> HTTP 200 + CodeInvalidParam
+	items := make([]map[string]any, service.MaxBattleBatchSize+1)
+	for i := range items {
+		items[i] = map[string]any{"generation": 9}
+	}
+	raw, _ := json.Marshal(map[string]any{"items": items})
+	reqTooMany := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader(raw))
+	reqTooMany.Header.Set("Content-Type", "application/json")
+	recTooMany := httptest.NewRecorder()
+	h.ServeHTTP(recTooMany, reqTooMany)
+	assertEnvelopeCode(t, recTooMany, CodeInvalidParam)
+
+	// ResolveNames array exceeding maxResolveArrayItems -> HTTP 200 + CodeInvalidParam
+	tooManyMoves := make([]map[string]any, maxResolveArrayItems+1)
+	for i := range tooManyMoves {
+		tooManyMoves[i] = map[string]any{"query": "Thunderbolt"}
+	}
+	resolveRaw, _ := json.Marshal(map[string]any{"moves": tooManyMoves})
+	reqResolve := httptest.NewRequest(http.MethodPost, "/api/resolve-names", bytes.NewReader(resolveRaw))
+	reqResolve.Header.Set("Content-Type", "application/json")
+	recResolve := httptest.NewRecorder()
+	h.ServeHTTP(recResolve, reqResolve)
+	assertEnvelopeCode(t, recResolve, CodeInvalidParam)
+
+	// Oversized body (>2 MiB) -> HTTP 200 + CodePayloadTooLarge
+	huge := append(append([]byte(`{"items":[{"name":"`), bytes.Repeat([]byte("a"), maxJSONRequestBodyBytes+1024)...), []byte(`"}]}`)...)
+	reqHuge := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader(huge))
+	reqHuge.Header.Set("Content-Type", "application/json")
+	recHuge := httptest.NewRecorder()
+	h.ServeHTTP(recHuge, reqHuge)
+	assertEnvelopeCode(t, recHuge, CodePayloadTooLarge)
+
+	reqHugeChunked := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader(huge))
+	reqHugeChunked.ContentLength = -1
+	reqHugeChunked.Header.Set("Content-Type", "application/json")
+	recHugeChunked := httptest.NewRecorder()
+	h.ServeHTTP(recHugeChunked, reqHugeChunked)
+	assertEnvelopeCode(t, recHugeChunked, CodePayloadTooLarge)
+
+	// clampListLimit & clampOffset behavior
+	if got := clampListLimit(nil); got != nil {
+		t.Fatalf("clampListLimit(nil) = %v, want nil", got)
+	}
+	high := 9999
+	if got := clampListLimit(&high); got == nil || *got != maxListLimit {
+		t.Fatalf("clampListLimit(9999) = %v, want %d", got, maxListLimit)
+	}
+	neg := -5
+	if got := clampListLimit(&neg); got == nil || *got != 1 {
+		t.Fatalf("clampListLimit(-5) = %v, want 1", got)
+	}
+	if got := clampOffset(-10); got != 0 {
+		t.Fatalf("clampOffset(-10) = %d, want 0", got)
 	}
 }

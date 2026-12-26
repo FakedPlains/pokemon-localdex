@@ -3,10 +3,15 @@ package battle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 )
+
+// ErrInternal marks infrastructure/lookup/runtime failures so API handlers can
+// redact internal details as CodeInternalError instead of exposing them as business errors.
+var ErrInternal = errors.New("battle internal error")
 
 // FlexID unmarshals JSON string or numeric IDs (e.g. "25" or 25) into a string.
 type FlexID string
@@ -202,6 +207,15 @@ type DamageCalcResult struct {
 	DescriptionZh string          `json:"descriptionZh"`
 	DamageRolls   []int           `json:"damageRolls"`
 	Breakdown     DamageBreakdown `json:"breakdown"`
+}
+
+// MaxBatchSize caps the number of calculations accepted by CalculateDamageBatch
+// to bound per-request CPU time and memory on low-spec hosts.
+const MaxBatchSize = 64
+
+type DamageCalcBatchItemResult struct {
+	Data  *DamageCalcResult `json:"data,omitempty"`
+	Error string            `json:"error,omitempty"`
 }
 
 type DamageModifierInfo struct {

@@ -207,7 +207,7 @@ export default function PokemonConfigPanel({ title, member, detail, isChampions,
       unifiedApi(`/items?q=${encodeURIComponent(itemQuery.trim())}&limit=20`, {
         signal: controller.signal,
       }).then((r) => {
-        if (!cancelled) setItemResults(r.data || []);
+        if (!cancelled) setItemResults(r.data?.list || []);
       }).catch((err) => {
         if (!cancelled && !isAbortError(err)) setItemResults([]);
       });

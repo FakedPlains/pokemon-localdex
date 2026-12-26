@@ -22,19 +22,13 @@ interface UsePokemonUsageResult {
   isFallback: boolean;
 }
 
-/** 按 (pokemonId, formId, seasonId, format) 缓存已获取的使用率，切形态回退默认形态时免重复请求 */
-const usageCache = new Map<string, PokemonUsageData>();
+/** 按 (pokemonId, formId, seasonId, format) 缓存已获取的使用率（含 null 空结果），切形态回退默认形态时免重复请求 */
+const usageCache = new Map<string, PokemonUsageData | null>();
 
-function isNotFoundError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : "";
-  return !msg || /no usage data found|not found|404/i.test(msg);
-}
+const NO_USAGE_MSG = "当前形态在此赛季暂无对战数据";
 
 function formatUsageError(err: unknown): string {
-  if (isNotFoundError(err)) {
-    return "当前形态在此赛季暂无对战数据";
-  }
-  return err instanceof Error ? err.message : "加载对战数据失败";
+  return err instanceof Error && err.message ? err.message : "加载对战数据失败";
 }
 
 async function fetchUsage(
@@ -42,15 +36,15 @@ async function fetchUsage(
   formId: number | null | undefined,
   seasonId: string,
   format: "double" | "single",
-): Promise<PokemonUsageData> {
+): Promise<PokemonUsageData | null> {
   const key = buildUsageKey(pokemonId, formId, seasonId, format);
-  const cached = usageCache.get(key);
-  if (cached) return cached;
+  if (usageCache.has(key)) return usageCache.get(key) ?? null;
   const params = new URLSearchParams({ seasonId, format });
   if (formId) params.set("formId", String(formId));
-  const resp = await unifiedApi<PokemonUsageData>(`/pokemon/${pokemonId}/usage?${params.toString()}`);
-  usageCache.set(key, resp.data);
-  return resp.data;
+  const resp = await unifiedApi<PokemonUsageData | null>(`/pokemon/${pokemonId}/usage?${params.toString()}`);
+  const data = resp.data ?? null;
+  usageCache.set(key, data);
+  return data;
 }
 
 /**
@@ -82,14 +76,16 @@ export function usePokemonUsage(
     }
 
     let cancelled = false;
-    const cached = usageCache.get(key);
-    if (cached) {
-      setUsage(cached);
-      setError(null);
-      setLoading(false);
-      setSettledKey(key);
-      setIsFallback(false);
-      return;
+    if (usageCache.has(key)) {
+      const cached = usageCache.get(key) ?? null;
+      if (cached) {
+        setUsage(cached);
+        setError(null);
+        setLoading(false);
+        setSettledKey(key);
+        setIsFallback(false);
+        return;
+      }
     }
 
     setUsage(null);
@@ -100,22 +96,24 @@ export function usePokemonUsage(
     (async () => {
       try {
         const data = await fetchUsage(pokemonId, formId, seasonId, format);
-        if (!cancelled) {
-          setUsage(data);
-          setError(null);
-          setLoading(false);
-          setSettledKey(key);
-          setIsFallback(false);
+        if (data) {
+          if (!cancelled) {
+            setUsage(data);
+            setError(null);
+            setLoading(false);
+            setSettledKey(key);
+            setIsFallback(false);
+          }
+          return;
         }
-      } catch (err: unknown) {
+
         const canFallback =
-          isNotFoundError(err) &&
           fallbackFormId != null &&
           Number(fallbackFormId) !== Number(formId);
 
         if (canFallback) {
-          try {
-            const fallbackData = await fetchUsage(pokemonId, fallbackFormId, seasonId, format);
+          const fallbackData = await fetchUsage(pokemonId, fallbackFormId, seasonId, format);
+          if (fallbackData) {
             if (!cancelled) {
               setUsage(fallbackData);
               setError(null);
@@ -124,11 +122,17 @@ export function usePokemonUsage(
               setIsFallback(true);
             }
             return;
-          } catch {
-            // 默认形态也无使用率数据，落回无数据提示
           }
         }
 
+        if (!cancelled) {
+          setUsage(null);
+          setError(NO_USAGE_MSG);
+          setLoading(false);
+          setSettledKey(key);
+          setIsFallback(false);
+        }
+      } catch (err: unknown) {
         if (!cancelled) {
           setUsage(null);
           setError(formatUsageError(err));

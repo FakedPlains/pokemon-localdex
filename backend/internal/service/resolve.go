@@ -75,23 +75,24 @@ type ResolveNamesResponse struct {
 	Moves     []*ResolvedMove    `json:"moves"`
 }
 
+var nameKeyReplacer = strings.NewReplacer(
+	"-", "",
+	"_", "",
+	" ", "",
+	"'", "",
+	"’", "",
+	".", "",
+	":", "",
+	"（", "(",
+	"）", ")",
+)
+
 func normalizeNameKey(s string) string {
 	s = strings.TrimSpace(strings.ToLower(s))
 	if s == "" {
 		return ""
 	}
-	replacer := strings.NewReplacer(
-		"-", "",
-		"_", "",
-		" ", "",
-		"'", "",
-		"’", "",
-		".", "",
-		":", "",
-		"（", "(",
-		"）", ")",
-	)
-	return replacer.Replace(s)
+	return nameKeyReplacer.Replace(s)
 }
 
 func (s *Service) ResolveNames(ctx context.Context, req ResolveNamesRequest) (*ResolveNamesResponse, error) {
@@ -126,6 +127,91 @@ func (s *Service) ResolveNames(ctx context.Context, req ResolveNamesRequest) (*R
 	return resp, nil
 }
 
+type pokemonResolveIndex struct {
+	pokeByID          map[int]store.PokemonModel
+	pokeByExact       map[string]store.PokemonModel
+	pokeByNorm        map[string]store.PokemonModel
+	formByID          map[int]store.PokemonFormModel
+	defaultFormByPoke map[int]store.PokemonFormModel
+	formByExact       map[string]store.PokemonFormModel
+	formByNorm        map[string]store.PokemonFormModel
+}
+
+func buildPokemonResolveIndex(allPokemon []store.PokemonModel, allForms []store.PokemonFormModel) *pokemonResolveIndex {
+	idx := &pokemonResolveIndex{
+		pokeByID:          make(map[int]store.PokemonModel, len(allPokemon)),
+		pokeByExact:       make(map[string]store.PokemonModel, len(allPokemon)*2),
+		pokeByNorm:        make(map[string]store.PokemonModel, len(allPokemon)*2),
+		formByID:          make(map[int]store.PokemonFormModel, len(allForms)),
+		defaultFormByPoke: make(map[int]store.PokemonFormModel, len(allPokemon)),
+		formByExact:       make(map[string]store.PokemonFormModel, len(allForms)*3),
+		formByNorm:        make(map[string]store.PokemonFormModel, len(allForms)*3),
+	}
+	for _, p := range allPokemon {
+		idx.pokeByID[p.ID] = p
+		if p.NameZh != "" {
+			idx.pokeByExact[strings.ToLower(p.NameZh)] = p
+			idx.pokeByNorm[normalizeNameKey(p.NameZh)] = p
+		}
+		if en := derefStr(p.NameEn); en != "" {
+			idx.pokeByExact[strings.ToLower(en)] = p
+			idx.pokeByNorm[normalizeNameKey(en)] = p
+		}
+	}
+	for _, f := range allForms {
+		idx.formByID[f.ID] = f
+		if f.IsDefault != 0 {
+			if _, exists := idx.defaultFormByPoke[f.PokemonID]; !exists {
+				idx.defaultFormByPoke[f.PokemonID] = f
+			}
+		}
+		addFormKey := func(raw string) {
+			if raw == "" {
+				return
+			}
+			low := strings.ToLower(strings.TrimSpace(raw))
+			if _, exists := idx.formByExact[low]; !exists {
+				idx.formByExact[low] = f
+			}
+			nk := normalizeNameKey(raw)
+			if nk != "" {
+				if _, exists := idx.formByNorm[nk]; !exists {
+					idx.formByNorm[nk] = f
+				}
+			}
+		}
+		addFormKey(derefStr(f.NameEn))
+		addFormKey(derefStr(f.DisplayNameZh))
+		addFormKey(f.NameZh)
+	}
+	return idx
+}
+
+func (s *Service) getFullPokemonResolveIndex(ctx context.Context) (*pokemonResolveIndex, error) {
+	if cached, ok := s.resolveIndexCache.Get("pokemon"); ok {
+		if idx, valid := cached.(*pokemonResolveIndex); valid {
+			return idx, nil
+		}
+	}
+	allPokemon, err := s.store.ListAllPokemonForResolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allForms, err := s.store.ListAllFormsForResolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	idx := buildPokemonResolveIndex(allPokemon, allForms)
+	s.resolveIndexCache.Set("pokemon", idx)
+	return idx, nil
+}
+
+type entityResolveIndex[T any] struct {
+	byID    map[int]T
+	byExact map[string]T
+	byNorm  map[string]T
+}
+
 func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePokemonQuery, out []*ResolvedPokemon) error {
 	idOnly := true
 	for _, q := range queries {
@@ -135,11 +221,10 @@ func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePoke
 		}
 	}
 
-	var allPokemon []store.PokemonModel
-	var allForms []store.PokemonFormModel
-	var err error
-
+	var idx *pokemonResolveIndex
 	if idOnly {
+		var allPokemon []store.PokemonModel
+		var allForms []store.PokemonFormModel
 		formIDs := make([]int, 0, len(queries))
 		pokeIDs := make([]int, 0, len(queries))
 		for _, q := range queries {
@@ -171,62 +256,22 @@ func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePoke
 				return err
 			}
 		}
+		idx = buildPokemonResolveIndex(allPokemon, allForms)
 	} else {
-		allPokemon, err = s.store.ListAllPokemonForResolve(ctx)
-		if err != nil {
-			return err
-		}
-		allForms, err = s.store.ListAllFormsForResolve(ctx)
+		var err error
+		idx, err = s.getFullPokemonResolveIndex(ctx)
 		if err != nil {
 			return err
 		}
 	}
 
-	pokeByID := make(map[int]store.PokemonModel, len(allPokemon))
-	pokeByExact := make(map[string]store.PokemonModel, len(allPokemon)*2)
-	pokeByNorm := make(map[string]store.PokemonModel, len(allPokemon)*2)
-	for _, p := range allPokemon {
-		pokeByID[p.ID] = p
-		if p.NameZh != "" {
-			pokeByExact[strings.ToLower(p.NameZh)] = p
-			pokeByNorm[normalizeNameKey(p.NameZh)] = p
-		}
-		if en := derefStr(p.NameEn); en != "" {
-			pokeByExact[strings.ToLower(en)] = p
-			pokeByNorm[normalizeNameKey(en)] = p
-		}
-	}
-
-	formByID := make(map[int]store.PokemonFormModel, len(allForms))
-	defaultFormByPoke := make(map[int]store.PokemonFormModel, len(allPokemon))
-	formByExact := make(map[string]store.PokemonFormModel, len(allForms)*3)
-	formByNorm := make(map[string]store.PokemonFormModel, len(allForms)*3)
-	for _, f := range allForms {
-		formByID[f.ID] = f
-		if f.IsDefault != 0 {
-			if _, exists := defaultFormByPoke[f.PokemonID]; !exists {
-				defaultFormByPoke[f.PokemonID] = f
-			}
-		}
-		addFormKey := func(raw string) {
-			if raw == "" {
-				return
-			}
-			low := strings.ToLower(strings.TrimSpace(raw))
-			if _, exists := formByExact[low]; !exists {
-				formByExact[low] = f
-			}
-			nk := normalizeNameKey(raw)
-			if nk != "" {
-				if _, exists := formByNorm[nk]; !exists {
-					formByNorm[nk] = f
-				}
-			}
-		}
-		addFormKey(derefStr(f.NameEn))
-		addFormKey(derefStr(f.DisplayNameZh))
-		addFormKey(f.NameZh)
-	}
+	pokeByID := idx.pokeByID
+	pokeByExact := idx.pokeByExact
+	pokeByNorm := idx.pokeByNorm
+	formByID := idx.formByID
+	defaultFormByPoke := idx.defaultFormByPoke
+	formByExact := idx.formByExact
+	formByNorm := idx.formByNorm
 
 	matchedFormIDs := make([]int, 0, len(queries))
 	type matchPair struct {
@@ -380,6 +425,26 @@ func (s *Service) resolvePokemonBatch(ctx context.Context, queries []ResolvePoke
 	return nil
 }
 
+func buildItemResolveIndex(rows []store.ItemModel) *entityResolveIndex[store.ItemModel] {
+	idx := &entityResolveIndex[store.ItemModel]{
+		byID:    make(map[int]store.ItemModel, len(rows)),
+		byExact: make(map[string]store.ItemModel, len(rows)*2),
+		byNorm:  make(map[string]store.ItemModel, len(rows)*2),
+	}
+	for _, r := range rows {
+		idx.byID[r.ID] = r
+		if r.NameZh != "" {
+			idx.byExact[strings.ToLower(r.NameZh)] = r
+			idx.byNorm[normalizeNameKey(r.NameZh)] = r
+		}
+		if en := derefStr(r.NameEn); en != "" {
+			idx.byExact[strings.ToLower(en)] = r
+			idx.byNorm[normalizeNameKey(en)] = r
+		}
+	}
+	return idx
+}
+
 func (s *Service) resolveItemsBatch(ctx context.Context, queries []ResolveEntityQuery, out []*ResolvedItem) error {
 	idOnly := true
 	ids := make([]int, 0, len(queries))
@@ -393,33 +458,32 @@ func (s *Service) resolveItemsBatch(ctx context.Context, queries []ResolveEntity
 		}
 	}
 
-	var rows []store.ItemModel
-	var err error
+	var idx *entityResolveIndex[store.ItemModel]
 	if idOnly {
 		if len(ids) == 0 {
 			return nil
 		}
-		rows, err = s.store.FindItemsByIDs(ctx, ids)
+		rows, err := s.store.FindItemsByIDs(ctx, ids)
+		if err != nil {
+			return err
+		}
+		idx = buildItemResolveIndex(rows)
 	} else {
-		rows, err = s.store.ListAllItemsForResolve(ctx)
-	}
-	if err != nil {
-		return err
-	}
-	byID := make(map[int]store.ItemModel, len(rows))
-	byExact := make(map[string]store.ItemModel, len(rows)*2)
-	byNorm := make(map[string]store.ItemModel, len(rows)*2)
-	for _, r := range rows {
-		byID[r.ID] = r
-		if r.NameZh != "" {
-			byExact[strings.ToLower(r.NameZh)] = r
-			byNorm[normalizeNameKey(r.NameZh)] = r
+		if cached, ok := s.resolveIndexCache.Get("items"); ok {
+			if hit, valid := cached.(*entityResolveIndex[store.ItemModel]); valid {
+				idx = hit
+			}
 		}
-		if en := derefStr(r.NameEn); en != "" {
-			byExact[strings.ToLower(en)] = r
-			byNorm[normalizeNameKey(en)] = r
+		if idx == nil {
+			rows, err := s.store.ListAllItemsForResolve(ctx)
+			if err != nil {
+				return err
+			}
+			idx = buildItemResolveIndex(rows)
+			s.resolveIndexCache.Set("items", idx)
 		}
 	}
+	byID, byExact, byNorm := idx.byID, idx.byExact, idx.byNorm
 	for i, q := range queries {
 		var matched store.ItemModel
 		ok := false
@@ -447,6 +511,26 @@ func (s *Service) resolveItemsBatch(ctx context.Context, queries []ResolveEntity
 	return nil
 }
 
+func buildAbilityResolveIndex(rows []store.AbilityModel) *entityResolveIndex[store.AbilityModel] {
+	idx := &entityResolveIndex[store.AbilityModel]{
+		byID:    make(map[int]store.AbilityModel, len(rows)),
+		byExact: make(map[string]store.AbilityModel, len(rows)*2),
+		byNorm:  make(map[string]store.AbilityModel, len(rows)*2),
+	}
+	for _, r := range rows {
+		idx.byID[r.ID] = r
+		if r.NameZh != "" {
+			idx.byExact[strings.ToLower(r.NameZh)] = r
+			idx.byNorm[normalizeNameKey(r.NameZh)] = r
+		}
+		if en := derefStr(r.NameEn); en != "" {
+			idx.byExact[strings.ToLower(en)] = r
+			idx.byNorm[normalizeNameKey(en)] = r
+		}
+	}
+	return idx
+}
+
 func (s *Service) resolveAbilitiesBatch(ctx context.Context, queries []ResolveEntityQuery, out []*ResolvedAbility) error {
 	idOnly := true
 	ids := make([]int, 0, len(queries))
@@ -460,33 +544,32 @@ func (s *Service) resolveAbilitiesBatch(ctx context.Context, queries []ResolveEn
 		}
 	}
 
-	var rows []store.AbilityModel
-	var err error
+	var idx *entityResolveIndex[store.AbilityModel]
 	if idOnly {
 		if len(ids) == 0 {
 			return nil
 		}
-		rows, err = s.store.FindAbilitiesByIDs(ctx, ids)
+		rows, err := s.store.FindAbilitiesByIDs(ctx, ids)
+		if err != nil {
+			return err
+		}
+		idx = buildAbilityResolveIndex(rows)
 	} else {
-		rows, err = s.store.ListAllAbilitiesForResolve(ctx)
-	}
-	if err != nil {
-		return err
-	}
-	byID := make(map[int]store.AbilityModel, len(rows))
-	byExact := make(map[string]store.AbilityModel, len(rows)*2)
-	byNorm := make(map[string]store.AbilityModel, len(rows)*2)
-	for _, r := range rows {
-		byID[r.ID] = r
-		if r.NameZh != "" {
-			byExact[strings.ToLower(r.NameZh)] = r
-			byNorm[normalizeNameKey(r.NameZh)] = r
+		if cached, ok := s.resolveIndexCache.Get("abilities"); ok {
+			if hit, valid := cached.(*entityResolveIndex[store.AbilityModel]); valid {
+				idx = hit
+			}
 		}
-		if en := derefStr(r.NameEn); en != "" {
-			byExact[strings.ToLower(en)] = r
-			byNorm[normalizeNameKey(en)] = r
+		if idx == nil {
+			rows, err := s.store.ListAllAbilitiesForResolve(ctx)
+			if err != nil {
+				return err
+			}
+			idx = buildAbilityResolveIndex(rows)
+			s.resolveIndexCache.Set("abilities", idx)
 		}
 	}
+	byID, byExact, byNorm := idx.byID, idx.byExact, idx.byNorm
 	for i, q := range queries {
 		var matched store.AbilityModel
 		ok := false
@@ -513,6 +596,26 @@ func (s *Service) resolveAbilitiesBatch(ctx context.Context, queries []ResolveEn
 	return nil
 }
 
+func buildMoveResolveIndex(rows []store.MoveModel) *entityResolveIndex[store.MoveModel] {
+	idx := &entityResolveIndex[store.MoveModel]{
+		byID:    make(map[int]store.MoveModel, len(rows)),
+		byExact: make(map[string]store.MoveModel, len(rows)*2),
+		byNorm:  make(map[string]store.MoveModel, len(rows)*2),
+	}
+	for _, r := range rows {
+		idx.byID[r.ID] = r
+		if r.NameZh != "" {
+			idx.byExact[strings.ToLower(r.NameZh)] = r
+			idx.byNorm[normalizeNameKey(r.NameZh)] = r
+		}
+		if en := derefStr(r.NameEn); en != "" {
+			idx.byExact[strings.ToLower(en)] = r
+			idx.byNorm[normalizeNameKey(en)] = r
+		}
+	}
+	return idx
+}
+
 func (s *Service) resolveMovesBatch(ctx context.Context, queries []ResolveEntityQuery, out []*ResolvedMove) error {
 	idOnly := true
 	ids := make([]int, 0, len(queries))
@@ -526,33 +629,32 @@ func (s *Service) resolveMovesBatch(ctx context.Context, queries []ResolveEntity
 		}
 	}
 
-	var rows []store.MoveModel
-	var err error
+	var idx *entityResolveIndex[store.MoveModel]
 	if idOnly {
 		if len(ids) == 0 {
 			return nil
 		}
-		rows, err = s.store.FindMovesByIDs(ctx, ids)
+		rows, err := s.store.FindMovesByIDs(ctx, ids)
+		if err != nil {
+			return err
+		}
+		idx = buildMoveResolveIndex(rows)
 	} else {
-		rows, err = s.store.ListAllMovesForResolve(ctx)
-	}
-	if err != nil {
-		return err
-	}
-	byID := make(map[int]store.MoveModel, len(rows))
-	byExact := make(map[string]store.MoveModel, len(rows)*2)
-	byNorm := make(map[string]store.MoveModel, len(rows)*2)
-	for _, r := range rows {
-		byID[r.ID] = r
-		if r.NameZh != "" {
-			byExact[strings.ToLower(r.NameZh)] = r
-			byNorm[normalizeNameKey(r.NameZh)] = r
+		if cached, ok := s.resolveIndexCache.Get("moves"); ok {
+			if hit, valid := cached.(*entityResolveIndex[store.MoveModel]); valid {
+				idx = hit
+			}
 		}
-		if en := derefStr(r.NameEn); en != "" {
-			byExact[strings.ToLower(en)] = r
-			byNorm[normalizeNameKey(en)] = r
+		if idx == nil {
+			rows, err := s.store.ListAllMovesForResolve(ctx)
+			if err != nil {
+				return err
+			}
+			idx = buildMoveResolveIndex(rows)
+			s.resolveIndexCache.Set("moves", idx)
 		}
 	}
+	byID, byExact, byNorm := idx.byID, idx.byExact, idx.byNorm
 	for i, q := range queries {
 		var matched store.MoveModel
 		ok := false

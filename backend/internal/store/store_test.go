@@ -46,6 +46,15 @@ func TestIsPostgresDSN(t *testing.T) {
 	}
 }
 
+func TestEscapeLike(t *testing.T) {
+	if got := escapeLike(`100%_test\mon`); got != `100\%\_test\\mon` {
+		t.Fatalf("escapeLike = %q, want %q", got, `100\%\_test\\mon`)
+	}
+	if got := likeContains(`%`); got != `%\%`+"%" {
+		t.Fatalf("likeContains(%%) = %q", got)
+	}
+}
+
 func TestStoreSingleTableQueries(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

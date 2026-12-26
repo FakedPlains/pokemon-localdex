@@ -140,6 +140,8 @@ test("hydrateConfigs coalesces all uncached entity IDs into a single POST /api/r
       ok: true,
       status: 200,
       json: async () => ({
+        code: 0,
+        msg: "success",
         data: {
           pokemon: [
             {

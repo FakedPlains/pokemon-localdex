@@ -39,8 +39,8 @@ type MoveQueryFilter struct {
 
 func applyMoveFilter(tx *gorm.DB, f MoveQueryFilter) *gorm.DB {
 	if f.Query != "" {
-		v := "%" + f.Query + "%"
-		tx = tx.Where("(name_zh LIKE ? OR name_ja LIKE ? OR LOWER(name_en) LIKE LOWER(?) OR CAST(id AS TEXT) LIKE ?)", v, v, v, v)
+		v := likeContains(f.Query)
+		tx = tx.Where(`(name_zh LIKE ? ESCAPE '\' OR name_ja LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR CAST(id AS TEXT) LIKE ? ESCAPE '\')`, v, v, v, v)
 	}
 	if f.Type != "" {
 		tx = tx.Where("type_name = ?", f.Type)
@@ -107,11 +107,11 @@ func (s *Store) ListAllMovesForResolve(ctx context.Context) ([]MoveModel, error)
 }
 
 func (s *Store) SearchMoves(ctx context.Context, query string, limit int) ([]MoveModel, error) {
-	v := "%" + query + "%"
+	v := likeContains(query)
 	var rows []MoveModel
 	err := s.gdb.WithContext(ctx).
 		Select("id", "name_zh", "name_en", "type_name", "category", "power").
-		Where("name_zh LIKE ? OR LOWER(name_en) LIKE LOWER(?) OR name_ja LIKE ?", v, v, v).
+		Where(`name_zh LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR name_ja LIKE ? ESCAPE '\'`, v, v, v).
 		Order("id ASC").
 		Limit(limit).
 		Find(&rows).Error

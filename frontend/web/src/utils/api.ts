@@ -1,56 +1,94 @@
 /**
- * 统一 API 层 —— 通过 Hono API 中间层请求数据。
+ * 统一 API 层 —— 对接 Go API 统一响应信封（ARCH-08）。
  *
- * 约定：业务代码（页面、组件、hooks）一律使用 unifiedApi 作为统一入口，
- * 不要直接调用底层 rawApi。所有跨请求的统一逻辑（默认请求头、鉴权、
- * 错误处理、上报、重试等）都集中收敛到 unifiedApi，便于后续扩展。
+ * 约定：
+ * - 业务代码（页面、组件、hooks）一律使用 unifiedApi 作为统一入口，不要直接调用底层 fetch/rawApi。
+ * - 除二进制流（/image-proxy）和健康探针（/health）外，后端统一返回 HTTP 200 与三字段信封：
+ *   `{ code: number, msg: string, data: T }`
+ * - `code === 0` 表示成功；非 `0` 表示失败，由本层统一拦截并抛出 ApiError，业务页面无需重复解包判断。
+ * - 所有列表接口 `data` 均为对象包装 `{ list: Item[], offset?, limit?, hasMore?, total? }`（严禁裸数组）。
  */
 
-/**
- * 标准 API 响应结构。
- * 成功响应始终包含 data；列表接口在传入 limit 时会附带分页字段。
- * @template T data 的载荷类型，默认 unknown，由调用方通过泛型显式指定。
- */
-export interface ApiResponse<T = unknown> {
-  data: T;
-  /** 列表接口（带 limit 时）返回的总条数 */
+import { API_CODE } from "@pokemon-localdex/store-types/constants";
+import { getApiBaseUrl } from "./runtimeConfig.ts";
+
+export { API_CODE };
+
+/** 列表接口标准 data 结构（无分页时仅含 list） */
+export interface ListData<T = unknown> {
+  list: T[];
+}
+
+/** 分页列表接口标准 data 结构（传入 limit 时返回分页元数据） */
+export interface PaginatedListData<T = unknown> extends ListData<T> {
   total?: number;
-  /** 列表接口（带 limit 时）返回的当前偏移量 */
   offset?: number;
-  /** 列表接口（带 limit 时）返回的每页条数 */
   limit?: number;
-  /** 列表接口（带 limit 时）是否还有下一页 */
   hasMore?: boolean;
 }
 
-import { getApiBaseUrl } from "./runtimeConfig.ts";
+/**
+ * 标准 API 响应信封（ARCH-08）。
+ * @template T data 的载荷类型，默认 unknown，由调用方通过泛型显式指定。
+ */
+export interface ApiResponse<T = unknown> {
+  code: number;
+  msg: string;
+  data: T;
+}
+
+/** 统一业务错误对象：携带后端自定义业务码与面向用户的中文提示 */
+export class ApiError extends Error {
+  code: number;
+  status: number;
+
+  constructor(message: string, code: number = API_CODE.INTERNAL_ERROR, status = 200) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
 
 /**
- * 底层 fetch 实现：拼接 /api 前缀、设置默认请求头、对非 2xx 抛错并解析 JSON。
- * 仅供 unifiedApi 内部使用，业务代码请勿直接调用。
+ * 底层 fetch 实现：拼接 /api 前缀、仅在带 body 时设置 JSON 请求头、
+ * 统一解析并拦截非 0 业务码。仅供 unifiedApi 内部使用。
  */
 async function rawApi<T>(path: string, options?: RequestInit): Promise<ApiResponse<T>> {
   const apiBase = getApiBaseUrl();
+  const headers = new Headers(options?.headers);
+  // Only attach Content-Type when sending a request body; setting application/json
+  // on GET requests breaks CORS simple-request rules and doubles requests via OPTIONS preflight.
+  if (options?.body != null && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const response = await fetch(`${apiBase}/api${path}`, {
-    headers: { "Content-Type": "application/json" },
     ...options,
+    headers,
   });
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `Request failed: ${response.status}`);
+    throw new ApiError(text || `请求失败 (${response.status})`, API_CODE.INTERNAL_ERROR, response.status);
   }
 
-  return response.json();
+  const envelope = (await response.json()) as Partial<ApiResponse<T>>;
+  if (typeof envelope?.code === "number" && envelope.code !== API_CODE.OK) {
+    throw new ApiError(envelope.msg || "请求失败", envelope.code, response.status);
+  }
+
+  return {
+    code: typeof envelope?.code === "number" ? envelope.code : API_CODE.OK,
+    msg: typeof envelope?.msg === "string" ? envelope.msg : "success",
+    data: envelope?.data as T,
+  };
 }
 
 /**
  * 统一入口：所有业务请求都应经过这里。
- * 当前是对底层请求的薄封装，后续可在此集中追加鉴权头、
- * 错误上报、重试、缓存等跨请求逻辑，而无需改动各调用点。
  *
  * @template T 期望的 data 载荷类型。调用方应显式传入泛型以获得类型安全，
- *             例如 unifiedApi<Pokemon[]>("/pokemon")，避免使用 as 断言。
+ *             例如 unifiedApi<PaginatedListData<PokemonCardSummary>>("/pokemon?limit=40")。
  */
 export async function unifiedApi<T = unknown>(
   path: string,

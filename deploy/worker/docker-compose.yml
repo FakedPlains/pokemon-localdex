@@ -19,6 +19,8 @@ services:
     image: "ghcr.io/${GHCR_OWNER:-fakedplains}/pokemon-localdex-worker:${IMAGE_TAG:-latest}"
     container_name: pokemon-localdex-worker
     restart: unless-stopped
+    mem_limit: "${WORKER_MEM_LIMIT:-200m}"
+    cpus: ${WORKER_CPUS:-0.5}
     ports:
       - "${WORKER_BIND:-127.0.0.1}:${WORKER_PORT:-3031}:3031"
     environment:
@@ -28,6 +30,9 @@ services:
       WORKER_TRIGGER_TOKEN: "${WORKER_TRIGGER_TOKEN:-}"
       WORKER_JOBS_CONFIG: "${WORKER_JOBS_CONFIG:-/app/jobs.json}"
       WORKER_JOBS_JSON: "${WORKER_JOBS_JSON:-}"
+      GOMEMLIMIT: "${WORKER_GOMEMLIMIT:-140MiB}"
+      DB_MAX_OPEN_CONNS: "${WORKER_DB_MAX_OPEN_CONNS:-4}"
+      DB_MAX_IDLE_CONNS: "${WORKER_DB_MAX_IDLE_CONNS:-2}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - worker_raw:/app/data/raw

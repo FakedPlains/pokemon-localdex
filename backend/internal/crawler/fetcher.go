@@ -129,6 +129,9 @@ var reHTMLTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
 // LoadOrFetch returns a cached page from RawDir/<cacheKey>.json or fetches it via Colly.
 func (f *PageFetcher) LoadOrFetch(cacheKey, rawURL string) (*RawPage, error) {
+	if err := validateCacheKey(cacheKey); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(f.RawDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -225,6 +228,9 @@ func (f *PageFetcher) collyGet(targetURL string) (string, string, int, error) {
 }
 
 func fetchViaCurl(targetURL, userAgent string, timeout time.Duration) (string, error) {
+	if err := validateHTTPURL(targetURL); err != nil {
+		return "", err
+	}
 	secs := int(timeout.Seconds())
 	if secs <= 0 {
 		secs = 30
@@ -234,6 +240,7 @@ func fetchViaCurl(targetURL, userAgent string, timeout time.Duration) (string, e
 		"--max-time", fmt.Sprintf("%d", secs),
 		"-A", userAgent,
 		"-H", "Accept-Language: zh-CN,zh;q=0.9",
+		"--",
 		targetURL,
 	)
 	var out, errBuf bytes.Buffer

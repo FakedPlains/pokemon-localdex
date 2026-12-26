@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolvePokemonDisplayVariant } from "../../utils/helpers.js";
-import { unifiedApi } from "../../utils/api.js";
+import { unifiedApi, type ListData } from "../../utils/api.js";
 import { proxyImageUrl } from "../../utils/imageProxy.ts";
 import { formatUsagePercent, pickDamagingUsageMoves } from "../../utils/usageLearnset.ts";
 import { buildUsageKey } from "../../hooks/usePokemonUsage.ts";
@@ -89,9 +89,9 @@ export default function DrawerContent({
   useEffect(() => {
     let cancelled = false;
     setEvolutionLoading(true);
-    unifiedApi(`/pokemon/${pokemonId}/evolution`).then((r: { data: unknown[] }) => {
+    unifiedApi<ListData<unknown> | null>(`/pokemon/${pokemonId}/evolution`).then((r) => {
       if (!cancelled) {
-        setEvolutionChain(r.data || []);
+        setEvolutionChain(r.data?.list || []);
         setEvolutionLoading(false);
       }
     }).catch(() => {

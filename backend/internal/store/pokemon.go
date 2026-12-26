@@ -99,8 +99,8 @@ type PokemonQueryFilter struct {
 
 func applyPokemonFilter(tx *gorm.DB, f PokemonQueryFilter) *gorm.DB {
 	if f.Query != "" {
-		v := "%" + f.Query + "%"
-		tx = tx.Where("(name_zh LIKE ? OR name_ja LIKE ? OR LOWER(name_en) LIKE LOWER(?) OR CAST(id AS TEXT) LIKE ?)", v, v, v, v)
+		v := likeContains(f.Query)
+		tx = tx.Where(`(name_zh LIKE ? ESCAPE '\' OR name_ja LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR CAST(id AS TEXT) LIKE ? ESCAPE '\')`, v, v, v, v)
 	}
 	if f.Generation != nil && *f.Generation > 0 {
 		tx = tx.Where("introduced_generation = ?", *f.Generation)
@@ -111,12 +111,20 @@ func applyPokemonFilter(tx *gorm.DB, f PokemonQueryFilter) *gorm.DB {
 // ── Single-Table Queries: pokemon ──
 
 func (s *Store) FindPokemonIdentity(ctx context.Context, idOrName string) (*PokemonModel, error) {
-	numID, _ := strconv.Atoi(idOrName)
+	db := s.gdb.WithContext(ctx)
+	if numID, err := strconv.Atoi(idOrName); err == nil && numID > 0 {
+		var p PokemonModel
+		err := db.Select("id", "name_zh").Where("id = ?", numID).First(&p).Error
+		if err == nil {
+			return &p, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+	}
+
 	var p PokemonModel
-	err := s.gdb.WithContext(ctx).
-		Select("id", "name_zh").
-		Where("id = ? OR name_zh = ?", numID, idOrName).
-		First(&p).Error
+	err := db.Select("id", "name_zh").Where("name_zh = ?", idOrName).First(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -177,11 +185,11 @@ func (s *Store) PositionPokemonByID(ctx context.Context, id int, filter PokemonQ
 }
 
 func (s *Store) SearchPokemon(ctx context.Context, query string, limit int) ([]PokemonModel, error) {
-	v := "%" + query + "%"
+	v := likeContains(query)
 	var rows []PokemonModel
 	err := s.gdb.WithContext(ctx).
 		Select("id", "name_zh", "name_en").
-		Where("name_zh LIKE ? OR LOWER(name_en) LIKE LOWER(?) OR name_ja LIKE ? OR CAST(id AS TEXT) LIKE ?", v, v, v, v).
+		Where(`name_zh LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR name_ja LIKE ? ESCAPE '\' OR CAST(id AS TEXT) LIKE ? ESCAPE '\'`, v, v, v, v).
 		Order("id ASC").
 		Limit(limit).
 		Find(&rows).Error

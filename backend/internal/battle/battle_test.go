@@ -554,3 +554,160 @@ func TestInvalidPokemonAndMoveRejected(t *testing.T) {
 		})
 	}
 }
+
+func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
+	origSize := PoolSize()
+	t.Cleanup(func() { ConfigurePool(origSize) })
+
+	if got := ConfigurePool(1); got != 1 {
+		t.Fatalf("ConfigurePool(1) = %d, want 1", got)
+	}
+	if err := Warmup(context.Background()); err != nil {
+		t.Fatalf("Warmup failed: %v", err)
+	}
+
+	// Cancelled context should fail fast without consuming or leaking a slot.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	gen9 := 9
+	_, err := CalculateDamage(canceledCtx, DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Move:       &MoveCalcInput{Name: "十万伏特"},
+	}, mockLookup{})
+	if err == nil {
+		t.Fatalf("expected error on cancelled context")
+	}
+
+	// JS error poisons and discards the VM, returning an empty slot that lazily recovers.
+	_, err = CalculateDamage(context.Background(), DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{Name: "NotARealPokemonNameXYZ", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Move:       &MoveCalcInput{Name: "十万伏特"},
+	}, mockLookup{})
+	if err == nil {
+		t.Fatalf("expected JS error for unknown species")
+	}
+
+	// Subsequent valid calculation must still succeed (slot not leaked).
+	res, err := CalculateDamage(context.Background(), DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Move:       &MoveCalcInput{Name: "十万伏特"},
+	}, mockLookup{})
+	if err != nil || res == nil || res.Min <= 0 {
+		t.Fatalf("expected recovery after poisoned VM, got res=%+v err=%v", res, err)
+	}
+
+	// Concurrent callers against a 1-slot pool must all succeed without races.
+	var wg sync.WaitGroup
+	errCh := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, calcErr := CalculateDamage(context.Background(), DamageCalcInput{
+				Generation: &gen9,
+				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+				Move:       &MoveCalcInput{Name: "十万伏特"},
+			}, mockLookup{})
+			if calcErr != nil || r == nil || r.Min <= 0 {
+				errCh <- calcErr
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for e := range errCh {
+		t.Fatalf("concurrent calc failed: %v", e)
+	}
+}
+
+func TestCalculateDamageBatchAndDoublesCaseInsensitive(t *testing.T) {
+	ctx := context.Background()
+	gen9 := 9
+
+	// Surf is a spread move: Doubles (capitalized) must apply 0.75 spread multiplier just like lowercase "doubles".
+	surfDoublesLower, err := CalculateDamage(ctx, DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Move:       &MoveCalcInput{Name: "冲浪"},
+		Field:      &FieldCalcInput{GameType: "doubles"},
+	}, mockLookup{})
+	if err != nil {
+		t.Fatalf("doubles lower calc failed: %v", err)
+	}
+	surfDoublesUpper, err := CalculateDamage(ctx, DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Move:       &MoveCalcInput{Name: "冲浪"},
+		Field:      &FieldCalcInput{GameType: "Doubles"},
+	}, mockLookup{})
+	if err != nil {
+		t.Fatalf("Doubles upper calc failed: %v", err)
+	}
+	surfSingles, err := CalculateDamage(ctx, DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Move:       &MoveCalcInput{Name: "冲浪"},
+		Field:      &FieldCalcInput{GameType: "Singles"},
+	}, mockLookup{})
+	if err != nil {
+		t.Fatalf("Singles calc failed: %v", err)
+	}
+	if surfDoublesUpper.Max != surfDoublesLower.Max || surfDoublesUpper.Max >= surfSingles.Max {
+		t.Fatalf("expected Doubles(%d) == doubles(%d) < Singles(%d)", surfDoublesUpper.Max, surfDoublesLower.Max, surfSingles.Max)
+	}
+
+	// Batch calculation isolates invalid entries without aborting valid ones.
+	batchInputs := []DamageCalcInput{
+		{
+			Generation: &gen9,
+			Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+			Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+			Move:       &MoveCalcInput{Name: "十万伏特"},
+		},
+		{
+			Generation: &gen9,
+			Attacker:   &PokemonCalcInput{Name: "UnknownMonXYZ", Level: 50},
+			Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+			Move:       &MoveCalcInput{Name: "十万伏特"},
+		},
+		{
+			Generation: &gen9,
+			Attacker:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
+			Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+			Move:       &MoveCalcInput{Name: "冲浪"},
+			Field:      &FieldCalcInput{GameType: "Doubles"},
+		},
+	}
+	batchRes, err := CalculateDamageBatch(ctx, batchInputs, mockLookup{})
+	if err != nil {
+		t.Fatalf("CalculateDamageBatch failed: %v", err)
+	}
+	if len(batchRes) != 3 {
+		t.Fatalf("batch len = %d, want 3", len(batchRes))
+	}
+	if batchRes[0].Error != "" || batchRes[0].Data == nil || batchRes[0].Data.Min <= 0 {
+		t.Fatalf("item 0 unexpected: %+v", batchRes[0])
+	}
+	if batchRes[1].Error == "" || batchRes[1].Data != nil {
+		t.Fatalf("item 1 expected error, got: %+v", batchRes[1])
+	}
+	if batchRes[2].Error != "" || batchRes[2].Data == nil || batchRes[2].Data.Max != surfDoublesUpper.Max {
+		t.Fatalf("item 2 unexpected: %+v", batchRes[2])
+	}
+
+	// Batch exceeding MaxBatchSize must fail cleanly.
+	tooMany := make([]DamageCalcInput, MaxBatchSize+1)
+	if _, err := CalculateDamageBatch(ctx, tooMany, mockLookup{}); err == nil {
+		t.Fatalf("expected error when batch exceeds MaxBatchSize")
+	}
+}

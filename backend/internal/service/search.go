@@ -37,6 +37,10 @@ func (s *Service) GlobalSearch(ctx context.Context, query string, limit int) (Gl
 	if limit <= 0 {
 		limit = 5
 	}
+	cacheKey := fmt.Sprintf("search:%d:%s", limit, strings.ToLower(strings.TrimSpace(query)))
+	if cached, ok := s.searchCache.Get(cacheKey); ok {
+		return cached, nil
+	}
 	res := GlobalSearchResults{
 		Pokemon:      make([]GlobalSearchResultItem, 0),
 		Moves:        make([]GlobalSearchResultItem, 0),
@@ -175,5 +179,6 @@ func (s *Service) GlobalSearch(ctx context.Context, query string, limit int) (Gl
 		})
 	}
 
+	s.searchCache.Set(cacheKey, res)
 	return res, nil
 }

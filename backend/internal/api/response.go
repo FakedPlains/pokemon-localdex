@@ -1,0 +1,84 @@
+package api
+
+import (
+	"log"
+	"net/http"
+
+	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/gin-gonic/gin"
+)
+
+// Unified business status codes returned inside HTTP 200 JSON envelopes (ARCH-08).
+const (
+	CodeOK                 = 0
+	CodeInvalidParam       = 40000
+	CodeNotFound           = 40400
+	CodePayloadTooLarge    = 41300
+	CodeBusinessError      = 42200
+	CodeInternalError      = 50000
+	CodeServiceUnavailable = 50300
+)
+
+const (
+	msgSuccess       = "success"
+	msgInternalError = "服务内部异常，请稍后重试"
+)
+
+// Envelope is the canonical three-field JSON response wrapper for all JSON API endpoints.
+type Envelope struct {
+	Code int    `json:"code"`
+	Msg  string `json:"msg"`
+	Data any    `json:"data"`
+}
+
+func respondOK(c *gin.Context, data any) {
+	c.JSON(http.StatusOK, Envelope{
+		Code: CodeOK,
+		Msg:  msgSuccess,
+		Data: data,
+	})
+}
+
+func respondReadOK(c *gin.Context, data any) {
+	c.Header("Cache-Control", "public, max-age=300")
+	respondOK(c, data)
+}
+
+func respondListOK[T any](c *gin.Context, items []T) {
+	if items == nil {
+		items = make([]T, 0)
+	}
+	respondReadOK(c, gin.H{"list": items})
+}
+
+func respondPaginated[T any](c *gin.Context, res service.Paginated[T], offset int, limit *int) {
+	items := res.Items
+	if items == nil {
+		items = make([]T, 0)
+	}
+	payload := gin.H{"list": items}
+	if limit != nil {
+		payload["offset"] = offset
+		payload["limit"] = *limit
+		payload["hasMore"] = res.HasMore
+		if res.Total != nil {
+			payload["total"] = *res.Total
+		}
+	}
+	respondReadOK(c, payload)
+}
+
+func respondFail(c *gin.Context, code int, msg string) {
+	c.JSON(http.StatusOK, Envelope{
+		Code: code,
+		Msg:  msg,
+		Data: nil,
+	})
+}
+
+// respondInternalError logs detailed internal/DB errors server-side and returns
+// a sanitized generic message to clients so schema or SQL details never leak.
+func respondInternalError(c *gin.Context, op string, err error) {
+	log.Printf("[API] %s failed (%s %s): %v", op, c.Request.Method, c.Request.URL.RequestURI(), err)
+	respondFail(c, CodeInternalError, msgInternalError)
+}

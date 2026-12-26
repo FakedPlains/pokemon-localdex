@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net/http"
 	"strconv"
 
 	"github.com/fakedplains/pokemon-localdex/internal/service"
@@ -14,12 +13,12 @@ func (s *Server) handleListMoves(c *gin.Context) {
 		Type:       c.Query("type"),
 		Category:   c.Query("category"),
 		Generation: queryInt(c, "generation"),
-		Limit:      queryInt(c, "limit"),
-		Offset:     queryIntDefault(c, "offset", 0),
+		Limit:      clampListLimit(queryInt(c, "limit")),
+		Offset:     clampOffset(queryIntDefault(c, "offset", 0)),
 	}
 	res, err := s.svc.ListMoves(c.Request.Context(), filters)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "ListMoves", err)
 		return
 	}
 	respondPaginated(c, res, filters.Offset, filters.Limit)
@@ -27,8 +26,8 @@ func (s *Server) handleListMoves(c *gin.Context) {
 
 func (s *Server) handleMovePosition(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		respondError(c, http.StatusBadRequest, "Invalid move ID")
+	if err != nil || id <= 0 {
+		respondFail(c, CodeInvalidParam, "无效的招式 ID")
 		return
 	}
 	pos, err := s.svc.GetMovePosition(c.Request.Context(), id, service.MoveListFilters{
@@ -38,40 +37,36 @@ func (s *Server) handleMovePosition(c *gin.Context) {
 		Generation: queryInt(c, "generation"),
 	})
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetMovePosition", err)
 		return
 	}
 	if pos == nil {
-		respondError(c, http.StatusNotFound, "Move not found in current list")
+		respondReadOK(c, nil)
 		return
 	}
-	respondReadJSON(c, gin.H{"data": gin.H{"position": *pos}})
+	respondReadOK(c, gin.H{"position": *pos})
 }
 
 func (s *Server) handleGetMove(c *gin.Context) {
 	entry, err := s.svc.GetMove(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetMove", err)
 		return
 	}
-	if entry == nil {
-		respondError(c, http.StatusNotFound, "Move not found")
-		return
-	}
-	respondReadJSON(c, gin.H{"data": entry})
+	respondReadOK(c, entry)
 }
 
 func (s *Server) handlePokemonByMove(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		respondReadJSON(c, gin.H{"data": []any{}})
+	if err != nil || id <= 0 {
+		respondFail(c, CodeInvalidParam, "无效的招式 ID")
 		return
 	}
-	limit := queryInt(c, "limit")
-	offset := queryIntDefault(c, "offset", 0)
+	limit := clampListLimit(queryInt(c, "limit"))
+	offset := clampOffset(queryIntDefault(c, "offset", 0))
 	res, err := s.svc.GetPokemonByMove(c.Request.Context(), id, service.PaginationParams{Limit: limit, Offset: offset})
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonByMove", err)
 		return
 	}
 	respondPaginated(c, res, offset, limit)

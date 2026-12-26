@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +16,23 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-const inChunkSize = 500
+const (
+	inChunkSize          = 500
+	defaultMaxOpenConns  = 10
+	defaultMaxIdleConns  = 5
+)
+
+func envPositiveInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
 
 // Store provides pure single-table GORM database access across all models.
 // No cross-model calls, DTO formatting, or business rules live in this layer.
@@ -55,8 +72,13 @@ func Open(target string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unwrap postgres sql.DB: %w", err)
 	}
-	sqlDB.SetMaxOpenConns(25)
-	sqlDB.SetMaxIdleConns(10)
+	maxOpen := envPositiveInt("DB_MAX_OPEN_CONNS", defaultMaxOpenConns)
+	maxIdle := envPositiveInt("DB_MAX_IDLE_CONNS", defaultMaxIdleConns)
+	if maxIdle > maxOpen {
+		maxIdle = maxOpen
+	}
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(maxIdle)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	if err := sqlDB.Ping(); err != nil {
 		_ = sqlDB.Close()
@@ -180,6 +202,18 @@ func (s *Store) positionByID(ctx context.Context, model any, id int, applyFilter
 	}
 	pos := int(res.Pos)
 	return &pos, nil
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// escapeLike escapes SQL LIKE wildcards (\, %, _) for use with ESCAPE '\'.
+func escapeLike(q string) string {
+	return likeEscaper.Replace(q)
+}
+
+// likeContains wraps an escaped search string with leading and trailing '%' wildcards.
+func likeContains(q string) string {
+	return "%" + escapeLike(q) + "%"
 }
 
 func uniqueInts(ids []int) []int {

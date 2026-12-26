@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { PokemonCardSummary, PokemonTableSummary, ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
 import type { PokemonDetail } from "../components/pokedex/types";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi, type ListData } from "../utils/api.js";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { useApi } from "../hooks/useApi.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
@@ -71,8 +71,8 @@ export default function PokedexPage({
   const isNarrow = useIsNarrow();
 
   const { data: championsSeasonsData, loading: seasonsLoading } =
-    useApi<ChampionsSeasonSummary[]>("/champions/seasons");
-  const championsSeasons = championsSeasonsData || [];
+    useApi<ListData<ChampionsSeasonSummary>>("/champions/seasons");
+  const championsSeasons = championsSeasonsData?.list || [];
   const selectedSeason = useMemo(
     () => championsSeasons.find((season) => String(season.id) === championsSeasonId),
     [championsSeasons, championsSeasonId],

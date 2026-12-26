@@ -2,50 +2,6 @@
    Damage Calculator v2 (dc- prefix)
    ═══════════════════════════════════════════════════════════════ */
 
-/* ── 页面级 Tab 切换（伤害计算 / KO 分析） ── */
-.dc-page-tabs {
-  display: flex;
-  gap: 0;
-  border-bottom: 2px solid var(--border-l2);
-  margin-bottom: 0;
-  padding: 0 20px;
-  background: var(--glass-l2);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  backdrop-filter: blur(var(--blur-sm));
-  -webkit-backdrop-filter: blur(var(--blur-sm));
-}
-
-.dc-page-tab {
-  position: relative;
-  padding: 12px 24px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--muted);
-  background: none;
-  border: none;
-  cursor: pointer;
-  transition: color 0.2s;
-}
-
-.dc-page-tab:hover {
-  color: var(--text);
-}
-
-.dc-page-tab-active {
-  color: var(--accent, #E63946);
-}
-
-.dc-page-tab-active::after {
-  content: "";
-  position: absolute;
-  bottom: -2px;
-  left: 12px;
-  right: 12px;
-  height: 2px;
-  background: var(--accent, #E63946);
-  border-radius: 1px;
-}
-
 .dc-page {
   max-width: none;
 }

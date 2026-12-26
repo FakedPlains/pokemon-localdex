@@ -67,13 +67,13 @@ export default function PokemonEditor({
     const offset = reset ? 0 : itemsOffsetRef.current;
     setItemsLoading(true);
     unifiedApi(`/items?limit=50&offset=${offset}`).then((r) => {
-      const newItems = r.data || [];
+      const newItems = r.data?.list || [];
       if (reset) {
         setItems(newItems);
       } else {
         setItems((prev) => [...prev, ...newItems]);
       }
-      setItemsHasMore(r.hasMore ?? false);
+      setItemsHasMore(r.data?.hasMore ?? false);
       itemsOffsetRef.current = offset + newItems.length;
       setItemsLoading(false);
     }).catch(() => { setItemsLoading(false); });
@@ -102,7 +102,7 @@ export default function PokemonEditor({
         signal: controller.signal,
       }).then((r) => {
         if (cancelled) return;
-        setItemSearchResults(r.data || []);
+        setItemSearchResults(r.data?.list || []);
         setItemsLoading(false);
       }).catch((err) => {
         if (cancelled || isAbortError(err)) return;
@@ -133,7 +133,7 @@ export default function PokemonEditor({
         signal: controller.signal,
       }).then((r) => {
         if (cancelled) return;
-        setMoveSearchResults(r.data || []);
+        setMoveSearchResults(r.data?.list || []);
         setMovesLoading(false);
       }).catch((err) => {
         if (cancelled || isAbortError(err)) return;
@@ -361,7 +361,7 @@ export default function PokemonEditor({
       return unifiedApi(`/pokemon/${pokemonDetail.id}/learnset?generation=${latestGen}${formIdParam}`);
     }).then((r) => {
       if (cancelled || !r) return;
-      const entries = r.data || [];
+      const entries = r.data?.list || [];
       const seen = new Set();
       const moves = [];
       for (const entry of entries) {

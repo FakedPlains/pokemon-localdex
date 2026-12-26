@@ -13,6 +13,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	maxJSONRequestBodyBytes = 2 << 20 // 2 MiB
+	maxListLimit            = 200
+	maxResolveArrayItems    = 200
+)
+
 type Server struct {
 	svc      *service.Service
 	imgProxy *imageProxy
@@ -20,9 +26,12 @@ type Server struct {
 }
 
 type Config struct {
-	ImageCacheDir    string
-	ImageProxyClient *http.Client
-	AllowedOrigins   []string
+	ImageCacheDir            string
+	ImageProxyClient         *http.Client
+	ImageProxyMaxConcurrency int
+	ImageCacheMaxBytes       int64
+	ImageProxyRateLimit      int // requests/sec per IP; 0 uses env/default, <0 disables
+	AllowedOrigins           []string
 }
 
 func normalizeAllowedOrigins(raw []string) []string {
@@ -43,8 +52,13 @@ func normalizeAllowedOrigins(raw []string) []string {
 func NewServer(svc *service.Service, cfg Config) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.New()
-	engine.Use(gin.Recovery())
+	engine.Use(gin.CustomRecovery(func(c *gin.Context, recovered any) {
+		log.Printf("[API] panic recovered (%s %s): %v", c.Request.Method, c.Request.URL.RequestURI(), recovered)
+		respondFail(c, CodeInternalError, msgInternalError)
+		c.Abort()
+	}))
 	engine.Use(requestLoggerMiddleware())
+	engine.Use(maxBodyBytesMiddleware(maxJSONRequestBodyBytes))
 
 	corsCfg := cors.Config{
 		AllowMethods: []string{"GET", "HEAD", "POST", "DELETE", "OPTIONS"},
@@ -71,7 +85,7 @@ func NewServer(svc *service.Service, cfg Config) *Server {
 
 	s := &Server{
 		svc:      svc,
-		imgProxy: newImageProxy(cfg.ImageCacheDir, cfg.ImageProxyClient),
+		imgProxy: newImageProxy(cfg.ImageCacheDir, cfg.ImageProxyClient, cfg.ImageProxyMaxConcurrency, cfg.ImageCacheMaxBytes, cfg.ImageProxyRateLimit),
 		engine:   engine,
 	}
 	s.registerRoutes()
@@ -130,6 +144,7 @@ func (s *Server) registerRoutes() {
 
 		// Battle
 		g.POST("/battle/damage", s.handleBattleDamage)
+		g.POST("/battle/damage/batch", s.handleBattleDamageBatch)
 
 		// Search & Name Resolution
 		g.GET("/search", s.handleGlobalSearch)
@@ -143,9 +158,9 @@ func (s *Server) registerRoutes() {
 	mount(s.engine.Group(""))
 	mount(s.engine.Group("/api"))
 
-	// Pure API server: return JSON 404 for unknown routes (frontend SPA is deployed separately)
+	// Pure API server: return unified JSON envelope for unknown routes (ARCH-08).
 	s.engine.NoRoute(func(c *gin.Context) {
-		respondError(c, http.StatusNotFound, "Not Found")
+		respondFail(c, CodeNotFound, "接口不存在")
 	})
 }
 
@@ -155,6 +170,40 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) Engine() *gin.Engine {
 	return s.engine
+}
+
+func maxBodyBytesMiddleware(limit int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.Body != nil && (c.Request.Method == http.MethodPost || c.Request.Method == http.MethodPut || c.Request.Method == http.MethodPatch) {
+			if c.Request.ContentLength > limit {
+				respondFail(c, CodePayloadTooLarge, "请求体过大")
+				c.Abort()
+				return
+			}
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		}
+		c.Next()
+	}
+}
+
+func clampListLimit(limit *int) *int {
+	if limit == nil {
+		return nil
+	}
+	v := *limit
+	if v <= 0 {
+		v = 1
+	} else if v > maxListLimit {
+		v = maxListLimit
+	}
+	return &v
+}
+
+func clampOffset(offset int) int {
+	if offset < 0 {
+		return 0
+	}
+	return offset
 }
 
 func requestLoggerMiddleware() gin.HandlerFunc {
@@ -171,32 +220,6 @@ func requestLoggerMiddleware() gin.HandlerFunc {
 			)
 		}
 	}
-}
-
-func respondReadJSON(c *gin.Context, payload any) {
-	c.Header("Cache-Control", "public, max-age=300")
-	c.JSON(http.StatusOK, payload)
-}
-
-func respondError(c *gin.Context, status int, msg string) {
-	c.JSON(status, gin.H{"error": msg})
-}
-
-func respondPaginated[T any](c *gin.Context, res service.Paginated[T], offset int, limit *int) {
-	if limit == nil {
-		respondReadJSON(c, gin.H{"data": res.Items})
-		return
-	}
-	body := gin.H{
-		"data":    res.Items,
-		"offset":  offset,
-		"limit":   *limit,
-		"hasMore": res.HasMore,
-	}
-	if res.Total != nil {
-		body["total"] = *res.Total
-	}
-	respondReadJSON(c, body)
 }
 
 func queryInt(c *gin.Context, key string) *int {

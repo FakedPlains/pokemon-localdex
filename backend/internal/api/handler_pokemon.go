@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net/http"
 	"strconv"
 	"strings"
 
@@ -68,8 +67,8 @@ func (q pokemonListQuery) toFilters() service.PokemonListFilters {
 		Sort:              sortKey,
 		Order:             sortOrder,
 		View:              view,
-		Limit:             q.Limit,
-		Offset:            q.Offset,
+		Limit:             clampListLimit(q.Limit),
+		Offset:            clampOffset(q.Offset),
 	}
 }
 
@@ -83,7 +82,7 @@ func (s *Server) handleListPokemon(c *gin.Context) {
 	filters := parsePokemonListQuery(c)
 	res, err := s.svc.ListPokemon(c.Request.Context(), filters)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "ListPokemon", err)
 		return
 	}
 	respondPaginated(c, res, filters.Offset, filters.Limit)
@@ -111,7 +110,7 @@ func (s *Server) handlePokemonActionDispatch(c *gin.Context) {
 	case "usage":
 		s.handleGetPokemonUsage(c)
 	default:
-		respondError(c, http.StatusNotFound, "Not Found")
+		respondFail(c, CodeNotFound, "接口不存在")
 	}
 }
 
@@ -132,7 +131,7 @@ func (s *Server) handlePokemonTailDispatch(c *gin.Context) {
 		s.handleGetPokemonUsageHistory(c)
 		return
 	}
-	respondError(c, http.StatusNotFound, "Not Found")
+	respondFail(c, CodeNotFound, "接口不存在")
 }
 
 func (s *Server) handleListPokemonCards(c *gin.Context) {
@@ -140,7 +139,7 @@ func (s *Server) handleListPokemonCards(c *gin.Context) {
 	filters.View = "card"
 	res, err := s.svc.ListPokemon(c.Request.Context(), filters)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "ListPokemonCards", err)
 		return
 	}
 	respondPaginated(c, res, filters.Offset, filters.Limit)
@@ -151,7 +150,7 @@ func (s *Server) handleListPokemonTable(c *gin.Context) {
 	filters.View = "table"
 	res, err := s.svc.ListPokemon(c.Request.Context(), filters)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "ListPokemonTable", err)
 		return
 	}
 	respondPaginated(c, res, filters.Offset, filters.Limit)
@@ -159,78 +158,73 @@ func (s *Server) handleListPokemonTable(c *gin.Context) {
 
 func (s *Server) handlePokemonCardPosition(c *gin.Context, idStr string) {
 	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		respondError(c, http.StatusBadRequest, "Invalid pokemon ID")
+	if err != nil || id <= 0 {
+		respondFail(c, CodeInvalidParam, "无效的宝可梦 ID")
 		return
 	}
 	filters := parsePokemonListQuery(c)
 	formID := queryInt(c, "formId")
 	pos, err := s.svc.GetPokemonCardPosition(c.Request.Context(), id, filters, formID)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonCardPosition", err)
 		return
 	}
 	if pos == nil {
-		respondError(c, http.StatusNotFound, "Pokemon not found in current list")
+		respondReadOK(c, nil)
 		return
 	}
-	respondReadJSON(c, gin.H{"data": gin.H{"position": *pos}})
+	respondReadOK(c, gin.H{"position": *pos})
 }
 
 func (s *Server) handleGetPokemon(c *gin.Context) {
 	seasonID := queryInt(c, "seasonId")
 	entry, err := s.svc.GetPokemon(c.Request.Context(), c.Param("id"), seasonID)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemon", err)
 		return
 	}
-	if entry == nil {
-		respondError(c, http.StatusNotFound, "Pokemon not found")
-		return
-	}
-	respondReadJSON(c, gin.H{"data": entry})
+	respondReadOK(c, entry)
 }
 
 func (s *Server) handleGetPokemonSummary(c *gin.Context) {
 	seasonID := queryInt(c, "seasonId")
 	entry, err := s.svc.GetPokemonSummary(c.Request.Context(), c.Param("id"), seasonID)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonSummary", err)
 		return
 	}
-	if entry == nil {
-		respondError(c, http.StatusNotFound, "Pokemon not found")
-		return
-	}
-	respondReadJSON(c, gin.H{"data": entry})
+	respondReadOK(c, entry)
 }
 
 func (s *Server) handleGetPokemonEvolution(c *gin.Context) {
 	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonIdentity", err)
 		return
 	}
 	if ident == nil {
-		respondError(c, http.StatusNotFound, "Pokemon not found")
+		respondReadOK(c, nil)
 		return
 	}
 	evo, err := s.svc.GetPokemonEvolution(c.Request.Context(), ident.ID)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonEvolution", err)
 		return
 	}
-	respondReadJSON(c, gin.H{"data": evo, "pokemonId": ident.ID})
+	if evo == nil {
+		evo = make([]service.EvolutionStep, 0)
+	}
+	respondReadOK(c, gin.H{"list": evo, "pokemonId": ident.ID})
 }
 
 func (s *Server) handleGetPokemonLearnset(c *gin.Context) {
 	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonIdentity", err)
 		return
 	}
 	if ident == nil {
-		respondError(c, http.StatusNotFound, "Pokemon not found")
+		respondReadOK(c, nil)
 		return
 	}
 
@@ -242,8 +236,8 @@ func (s *Server) handleGetPokemonLearnset(c *gin.Context) {
 	}
 	learnMethod := c.Query("method")
 	search := c.Query("search")
-	limit := queryInt(c, "limit")
-	offset := queryIntDefault(c, "offset", 0)
+	limit := clampListLimit(queryInt(c, "limit"))
+	offset := clampOffset(queryIntDefault(c, "offset", 0))
 
 	res, err := s.svc.GetPokemonLearnset(
 		c.Request.Context(),
@@ -255,12 +249,16 @@ func (s *Server) handleGetPokemonLearnset(c *gin.Context) {
 		search,
 	)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonLearnset", err)
 		return
 	}
 
-	body := gin.H{
-		"data":                res.Moves,
+	moves := res.Moves
+	if moves == nil {
+		moves = make([]service.LearnsetRecord, 0)
+	}
+	payload := gin.H{
+		"list":                moves,
 		"pokemonId":           ident.ID,
 		"generation":          gen,
 		"formId":              res.FormID,
@@ -268,83 +266,84 @@ func (s *Server) handleGetPokemonLearnset(c *gin.Context) {
 		"usesDefaultLearnset": res.UsesDefaultLearnset,
 	}
 	if res.GameVersionCode != nil {
-		body["gameVersionCode"] = *res.GameVersionCode
+		payload["gameVersionCode"] = *res.GameVersionCode
 	}
 	if res.MethodCounts != nil {
-		body["methodCounts"] = res.MethodCounts
+		payload["methodCounts"] = res.MethodCounts
 	}
 	if limit != nil {
 		hm := false
 		if res.HasMore != nil {
 			hm = *res.HasMore
 		}
-		body["hasMore"] = hm
-		body["offset"] = offset
-		body["limit"] = *limit
+		payload["hasMore"] = hm
+		payload["offset"] = offset
+		payload["limit"] = *limit
 	}
-	respondReadJSON(c, body)
+	respondReadOK(c, payload)
 }
 
 func (s *Server) handleGetLearnsetMeta(c *gin.Context) {
 	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonIdentity", err)
 		return
 	}
 	if ident == nil {
-		respondError(c, http.StatusNotFound, "Pokemon not found")
+		respondReadOK(c, nil)
 		return
 	}
 	meta, err := s.svc.GetLearnsetMeta(c.Request.Context(), ident.ID)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetLearnsetMeta", err)
 		return
 	}
-	respondReadJSON(c, gin.H{"data": meta, "pokemonId": ident.ID})
+	respondReadOK(c, gin.H{
+		"pokemonId":     ident.ID,
+		"generations":   meta.Generations,
+		"forms":         meta.Forms,
+		"versionsByGen": meta.VersionsByGen,
+	})
 }
 
 func (s *Server) handleGetPokemonUsage(c *gin.Context) {
 	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if ident == nil {
-		respondError(c, http.StatusNotFound, "Pokemon not found")
+		respondInternalError(c, "GetPokemonIdentity", err)
 		return
 	}
 	seasonID := queryInt(c, "seasonId")
-	if seasonID == nil || *seasonID == 0 {
-		respondError(c, http.StatusBadRequest, "seasonId is required")
+	if seasonID == nil || *seasonID <= 0 {
+		respondFail(c, CodeInvalidParam, "seasonId 参数必填且须为正整数")
+		return
+	}
+	if ident == nil {
+		respondReadOK(c, nil)
 		return
 	}
 	formID := queryInt(c, "formId")
 	format := c.DefaultQuery("format", "double")
 	data, err := s.svc.GetPokemonUsage(c.Request.Context(), ident.ID, *seasonID, format, formID)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonUsage", err)
 		return
 	}
-	if data == nil {
-		respondError(c, http.StatusNotFound, "No usage data found")
-		return
-	}
-	respondReadJSON(c, gin.H{"data": data})
+	respondReadOK(c, data)
 }
 
 func (s *Server) handleGetPokemonUsageHistory(c *gin.Context) {
 	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if ident == nil {
-		respondError(c, http.StatusNotFound, "Pokemon not found")
+		respondInternalError(c, "GetPokemonIdentity", err)
 		return
 	}
 	seasonID := queryInt(c, "seasonId")
-	if seasonID == nil || *seasonID == 0 {
-		respondError(c, http.StatusBadRequest, "seasonId is required")
+	if seasonID == nil || *seasonID <= 0 {
+		respondFail(c, CodeInvalidParam, "seasonId 参数必填且须为正整数")
+		return
+	}
+	if ident == nil {
+		respondReadOK(c, nil)
 		return
 	}
 	formID := queryInt(c, "formId")
@@ -352,12 +351,8 @@ func (s *Server) handleGetPokemonUsageHistory(c *gin.Context) {
 	days := queryIntDefault(c, "days", 30)
 	data, err := s.svc.GetPokemonUsageRankHistory(c.Request.Context(), ident.ID, *seasonID, format, formID, days)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonUsageRankHistory", err)
 		return
 	}
-	if data == nil {
-		respondError(c, http.StatusNotFound, "No usage data found")
-		return
-	}
-	respondReadJSON(c, gin.H{"data": data})
+	respondReadOK(c, data)
 }

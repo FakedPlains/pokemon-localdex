@@ -205,9 +205,10 @@ func (s *Service) GetPokemonLearnset(
 		}
 	}
 
+	offset, limit := normalizePagination(pagination.Offset, pagination.Limit)
 	var fetchLimit *int
-	if pagination.Limit != nil {
-		n := *pagination.Limit + 1
+	if limit != nil {
+		n := *limit + 1
 		fetchLimit = &n
 	}
 	pmRows, err := s.store.ListLearnsetMoves(ctx, store.LearnsetFilter{
@@ -218,17 +219,17 @@ func (s *Service) GetPokemonLearnset(
 		LearnMethod:     learnMethod,
 		Search:          search,
 		Limit:           fetchLimit,
-		Offset:          pagination.Offset,
+		Offset:          offset,
 	})
 	if err != nil {
 		return LearnsetResult{}, err
 	}
 
 	var hasMore *bool
-	if pagination.Limit != nil {
-		hm := len(pmRows) > *pagination.Limit
+	if limit != nil {
+		hm := len(pmRows) > *limit
 		if hm {
-			pmRows = pmRows[:*pagination.Limit]
+			pmRows = pmRows[:*limit]
 		}
 		hasMore = &hm
 	}

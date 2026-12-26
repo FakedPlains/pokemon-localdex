@@ -45,6 +45,14 @@ func main() {
 			defer st.Close()
 
 			svc := service.New(st)
+			warmupCtx, warmupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			if err := svc.WarmupBattleEngine(warmupCtx); err != nil {
+				log.Printf("[API] Warning: battle engine warmup failed: %v", err)
+			} else {
+				log.Printf("[API] Battle engine warmed up successfully")
+			}
+			warmupCancel()
+
 			srv := api.NewServer(svc, api.Config{
 				ImageCacheDir:  imageCacheDir,
 				AllowedOrigins: strings.Split(allowedOrigins, ","),

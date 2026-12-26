@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -11,26 +10,22 @@ func (s *Server) handleListFieldEffects(c *gin.Context) {
 	kind := queryInt(c, "kind")
 	data, err := s.svc.ListFieldEffects(c.Request.Context(), kind)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "ListFieldEffects", err)
 		return
 	}
-	respondReadJSON(c, gin.H{"data": data})
+	respondListOK(c, data)
 }
 
 func (s *Server) handleGetFieldEffect(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		respondError(c, http.StatusBadRequest, "Invalid id")
+	if err != nil || id <= 0 {
+		respondFail(c, CodeInvalidParam, "无效的场地效果 ID")
 		return
 	}
 	data, err := s.svc.GetFieldEffect(c.Request.Context(), id)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetFieldEffect", err)
 		return
 	}
-	if data == nil {
-		respondError(c, http.StatusNotFound, "Field effect not found")
-		return
-	}
-	respondReadJSON(c, gin.H{"data": data})
+	respondReadOK(c, data)
 }

@@ -39,7 +39,7 @@ export default function AbilityDetailPage() {
     if (!detail?.id) return
     setPokemonLoading(true)
     fetchPokemonByAbility(detail.id, { limit: 30 }).then(res => {
-      setPokemonList(res.data || [])
+      setPokemonList(res.data?.list || [])
       setPokemonLoading(false)
     }).catch(() => setPokemonLoading(false))
   }, [detail?.id])

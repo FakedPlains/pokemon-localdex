@@ -1,8 +1,7 @@
 import { View, Text, Input, ScrollView, Picker } from '@tarojs/components'
 import { useState, useCallback } from 'react'
 import Taro from '@tarojs/taro'
-import { fetchPokemonCards, fetchMovesList } from '../../utils/api'
-import { apiBaseUrl } from '../../utils/config'
+import { fetchPokemonCards, fetchMovesList, calculateDamage } from '../../utils/api'
 import SafeImage from '../../components/safe-image'
 import TypeChip from '../../components/type-chip'
 import {
@@ -127,9 +126,9 @@ export default function DamagePage() {
       const limit = 40
       const offset = (page - 1) * limit
       const res = await fetchPokemonCards({ q: search || undefined, limit, offset })
-      const data = res.data || []
+      const data = res.data?.list || []
       setPickerList(prev => page === 1 ? data : [...prev, ...data])
-      setPickerHasMore(res.hasMore ?? data.length >= limit)
+      setPickerHasMore(res.data?.hasMore ?? data.length >= limit)
       setPickerPage(page)
     } catch (e) {
       console.error(e)
@@ -145,9 +144,9 @@ export default function DamagePage() {
       const limit = 40
       const offset = (page - 1) * limit
       const res = await fetchMovesList({ q: search || undefined, limit, offset })
-      const data = res.data || []
+      const data = res.data?.list || []
       setPickerList(prev => page === 1 ? data : [...prev, ...data])
-      setPickerHasMore(res.hasMore ?? data.length >= limit)
+      setPickerHasMore(res.data?.hasMore ?? data.length >= limit)
       setPickerPage(page)
     } catch (e) {
       console.error(e)
@@ -307,15 +306,9 @@ export default function DamagePage() {
         }
       }
 
-      const res = await Taro.request({
-        url: `${apiBaseUrl}/api/battle/damage`,
-        method: 'POST',
-        header: { 'Content-Type': 'application/json' },
-        data: body,
-      })
-
-      if (res.statusCode === 200 && res.data) {
-        const data = res.data.data || res.data
+      const res = await calculateDamage(body)
+      const data = res?.data
+      if (data) {
         setResult({
           min: data.min,
           max: data.max,
@@ -334,7 +327,7 @@ export default function DamagePage() {
       }
     } catch (e) {
       console.error('计算伤害出错:', e)
-      Taro.showToast({ title: '计算出错', icon: 'none' })
+      Taro.showToast({ title: e?.message || '计算出错', icon: 'none' })
     } finally {
       setCalculating(false)
     }

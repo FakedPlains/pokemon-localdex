@@ -64,25 +64,26 @@ func toAbilitySummary(a store.AbilityModel) AbilitySummary {
 // ── Service Methods ──
 
 func (s *Service) ListAbilities(ctx context.Context, filters AbilityListFilters) (Paginated[AbilitySummary], error) {
+	offset, limit := normalizePagination(filters.Offset, filters.Limit)
 	var fetchLimit *int
-	if filters.Limit != nil {
-		n := *filters.Limit + 1
+	if limit != nil {
+		n := *limit + 1
 		fetchLimit = &n
 	}
 	rows, err := s.store.ListAbilities(ctx, store.AbilityQueryFilter{
 		Query:      filters.Query,
 		Generation: filters.Generation,
 		Limit:      fetchLimit,
-		Offset:     filters.Offset,
+		Offset:     offset,
 	})
 	if err != nil {
 		return Paginated[AbilitySummary]{}, err
 	}
 
 	hasMore := false
-	if filters.Limit != nil && len(rows) > *filters.Limit {
+	if limit != nil && len(rows) > *limit {
 		hasMore = true
-		rows = rows[:*filters.Limit]
+		rows = rows[:*limit]
 	}
 
 	items := make([]AbilitySummary, 0, len(rows))

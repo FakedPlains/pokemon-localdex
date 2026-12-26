@@ -137,7 +137,7 @@ func (s *Store) ListLearnsetMoves(ctx context.Context, filter LearnsetFilter) ([
 		tx = tx.Where("learn_method = ?", filter.LearnMethod)
 	}
 	if filter.Search != "" {
-		tx = tx.Where("move_name_zh LIKE ?", "%"+filter.Search+"%")
+		tx = tx.Where(`move_name_zh LIKE ? ESCAPE '\'`, likeContains(filter.Search))
 	}
 	tx = tx.Order("learn_method ASC, sort_order ASC")
 	if filter.Limit != nil {

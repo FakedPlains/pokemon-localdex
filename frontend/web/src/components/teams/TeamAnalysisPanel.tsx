@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
-import { unifiedApi } from "../../utils/api.js";
+import { unifiedApi, type ListData } from "../../utils/api.js";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
 import CustomSelect from "../CustomSelect.jsx";
 import TypeChip from "../TypeChip.tsx";
@@ -78,10 +78,10 @@ export default function TeamAnalysisPanel({
   // 拉取 Champions 赛季列表（用于合规校验）
   useEffect(() => {
     let cancelled = false;
-    unifiedApi<ChampionsSeasonSummary[]>("/champions/seasons")
+    unifiedApi<ListData<ChampionsSeasonSummary>>("/champions/seasons")
       .then((r) => {
         if (!cancelled) {
-          const list = r?.data || [];
+          const list = r?.data?.list || [];
           setSeasons(list);
           if (list.length > 0 && externalSeasonId === undefined && !selectedSeasonId) {
             setSelectedSeasonId(String(list[0].id));

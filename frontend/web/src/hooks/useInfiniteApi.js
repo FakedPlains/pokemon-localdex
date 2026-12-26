@@ -58,9 +58,10 @@ export function useInfiniteApi(basePath, options = {}) {
       const result = await unifiedApi(buildUrl(offset), { signal: ticket.signal });
       if (!ticket.isCurrent()) return;
 
-      const newItems = result.data || [];
-      const newTotal = result.total ?? 0;
-      const newHasMore = result.hasMore ?? false;
+      const payload = result.data || {};
+      const newItems = Array.isArray(payload.list) ? payload.list : [];
+      const newTotal = payload.total ?? 0;
+      const newHasMore = payload.hasMore ?? false;
 
       if (isFirstLoad) {
         setData(newItems);
@@ -106,7 +107,7 @@ export function useInfiniteApi(basePath, options = {}) {
       const result = await unifiedApi(url, { signal: ticket.signal });
       if (!ticket.isCurrent()) return;
 
-      const newItems = result.data || [];
+      const newItems = Array.isArray(result.data?.list) ? result.data.list : [];
 
       // 向上 prepend 会把已有内容往下推，导致 window 滚动位置视觉跳动。
       // 记录插入前的 scrollHeight，插入后用高度差补偿 scrollTop，保持视口稳定。

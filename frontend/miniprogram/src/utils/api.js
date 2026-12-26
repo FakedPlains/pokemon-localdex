@@ -26,14 +26,17 @@ async function request(path, options = {}) {
     if (query) url += `?${query}`
   }
 
-  const header = { 'Content-Type': 'application/json' }
+  const header = {}
+  if (body !== undefined) {
+    header['Content-Type'] = 'application/json'
+  }
 
   try {
     const res = await Taro.request({
       url,
       method,
       header,
-      data: body ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined
+      data: body !== undefined ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined
     })
 
     if (res.statusCode >= 400) {
@@ -41,7 +44,14 @@ async function request(path, options = {}) {
       throw new Error(`API error: ${res.statusCode}`)
     }
 
-    return res.data
+    const envelope = res.data || {}
+    if (typeof envelope.code === 'number' && envelope.code !== 0) {
+      const err = new Error(envelope.msg || '请求失败')
+      err.code = envelope.code
+      throw err
+    }
+
+    return envelope
   } catch (err) {
     console.error('[API request failed]', path, err)
     throw err
@@ -193,5 +203,12 @@ export async function fetchPokemonByAbility(abilityId, { limit, offset } = {}) {
   if (limit !== undefined) params.limit = limit
   if (offset !== undefined) params.offset = offset
   const res = await request(`/abilities/${abilityId}/pokemon`, { params })
+  return res
+}
+
+// ── 伤害计算 ──
+
+export async function calculateDamage(payload) {
+  const res = await request('/battle/damage', { method: 'POST', body: payload })
   return res
 }

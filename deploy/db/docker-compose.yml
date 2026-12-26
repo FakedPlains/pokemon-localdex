@@ -20,13 +20,26 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: "${PG_MEM_LIMIT:-256m}"
+    cpus: ${PG_CPUS:-0.6}
     environment:
       POSTGRES_DB: "${PG_DB:-localdex}"
       POSTGRES_USER: "${PG_USER:-localdex}"
       POSTGRES_PASSWORD: "${PG_PASSWORD:?PG_PASSWORD is required in the env file}"
       TZ: "${TZ:-Asia/Shanghai}"
       PGTZ: "${TZ:-Asia/Shanghai}"
-    command: ["postgres", "-c", "timezone=Asia/Shanghai"]
+    command:
+      - "postgres"
+      - "-c"
+      - "timezone=Asia/Shanghai"
+      - "-c"
+      - "shared_buffers=${PG_SHARED_BUFFERS:-64MB}"
+      - "-c"
+      - "max_connections=${PG_MAX_CONNECTIONS:-30}"
+      - "-c"
+      - "work_mem=${PG_WORK_MEM:-4MB}"
+      - "-c"
+      - "effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-128MB}"
     ports:
       - "${PG_BIND:-127.0.0.1}:${PG_PORT:-5432}:5432"
     volumes:

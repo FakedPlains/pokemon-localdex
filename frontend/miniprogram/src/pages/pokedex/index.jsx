@@ -38,14 +38,15 @@ export default function PokedexPage() {
       })
       if (id !== fetchIdRef.current) return
 
-      const newItems = result.data || []
+      const payload = result.data || {}
+      const newItems = payload.list || []
       if (append) {
         setList(prev => [...prev, ...newItems])
       } else {
         setList(newItems)
       }
-      setTotal(result.total ?? 0)
-      setHasMore(result.hasMore ?? false)
+      setTotal(payload.total ?? 0)
+      setHasMore(payload.hasMore ?? false)
       offsetRef.current = offset + newItems.length
     } catch (err) {
       console.error('fetchPokemonCards error:', err)
