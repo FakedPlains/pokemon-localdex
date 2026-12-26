@@ -41,6 +41,7 @@
 | `positionByID` | 当前筛选、`ORDER BY id` 下的 **0 起算** 下标；不在结果集中返回 `nil` |
 | `chunkInts` | 把 ID 切片按块切开，默认块大小 500，供 `IN (...)` |
 | `uniqueInts` | ID 去重并保持首次出现顺序 |
+| `escapeLike` / `likeContains` | 转义 SQL `LIKE` 通配符（`\`、`%`、`_`），配合 `ESCAPE '\'` 使用 |
 | `listGenerationRecords` | 按外键读 `*_generation_records`，招式、特性、道具、场地效果共用 |
 
 ---
@@ -150,7 +151,7 @@ Parser 之间共用文本、URL 和形态名规则。新解析逻辑先调用这
 | `worker.ResolveJobParams` | `internal/worker/module.go` | 合并默认值、JSON、环境变量和 CLI flag |
 | `worker.LoadJobsConfig` | `internal/worker/module.go` | 读取并合并 `jobs.json` 与 `WORKER_JOBS_JSON` |
 
-伤害计算只有一个入口：`battle.CalculateDamage`。不要绕过它直接调 goja。
+伤害计算入口：`battle.CalculateDamage`（单条）、`battle.CalculateDamageBatch`（批量，≤64 条，复用单热 VM 槽位）、`battle.Warmup`（启动预热）与 `battle.ConfigurePool`（有界 VM 池容量配置）。不要绕过它们直接调 goja。
 
 ---
 
@@ -185,6 +186,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `WEATHER_DEFS` / `TERRAIN_DEFS` 及对应 `*_UI_OPTIONS`、`*_PICKER_OPTIONS` | `constants.ts` | 天气、场地的计算用英文名和界面中文 |
 | `EFFECT_TYPE` / `TRIGGER` / `TARGET` / `MODIFIER_TYPE` / `BATTLE_STAT` / `MOVE_FLAG` / `MOVE_CATEGORY` | `battle-effects.ts` | 战斗效果整数枚举和中文标签 |
 | `FIELD_EFFECT_KIND` / `FIELD_EFFECT_SOURCE_TYPE` | `battle-effects.ts` | 场地效果大类与来源类型（特性 / 招式 / 道具） |
+| `API_CODE` | `constants.ts` | 统一 API 业务码（`0`/`40000`/`40400`/`41300`/`42200`/`50000`/`50300`，与后端 `response.go` 1:1 对齐） |
 
 ---
 
@@ -196,14 +198,14 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
-| `unifiedApi` | `utils/api.ts` | 拼 `/api`、解析 `{ data }`、非 2xx 抛错。`api` 是同函数的旧名字 |
+| `unifiedApi` / `ApiError` / `API_CODE` | `utils/api.ts` | 拼 `/api`、仅在带 `body` 时默认加 `Content-Type: application/json`、统一解包 `{ code, msg, data }` 并拦截非 `0` 业务码抛 `ApiError`。`api` 是同函数的旧名字 |
 | `createLatestRequestGuard` / `createBidirectionalCoordinator` / `isAbortError` | `utils/latestRequest.ts` | 异步请求 latest-win 保护（递增序号 + `AbortController`）与双向无限滚动会话/方向独立协调器 |
 | `useApi` | `hooks/useApi.ts` | 路径变化时请求一次（带 `AbortController` 取消旧请求），返回 `data` / `loading` / `error` |
 | `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动（上下方向并发互不阻塞）；`initialOffset == null` 时先不请求 |
 | `useIsNarrow` / `useCanDockBox` | `hooks/useIsNarrow.ts` | 视口断点：`useIsNarrow`（≤ 900px 窄屏折叠）与 `useCanDockBox`（≥ 1180px 允许队伍页三栏停靠盒子） |
 | `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
 | `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
-| `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 用当前配置对使用率前列主流对手做页内简要算伤 |
+| `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 用当前配置通过 `POST /battle/damage/batch` 对使用率前列主流对手做页内简要算伤（含 `AbortController` 取消保护） |
 | `usePokemonTheme` | `hooks/usePokemonTheme.ts` | 宝可梦详情页动态主题（属性色首屏 + 立绘 Canvas 取色渐进增强与缓存） |
 | `getApiBaseUrl` | `utils/runtimeConfig.ts` | 运行时 `runtime-config.js`，否则构建期 `VITE_API_BASE_URL`，默认同源 |
 | `proxyImageUrl` | `utils/imageProxy.ts` | 外链图片改写到 `/image-proxy` |
@@ -262,7 +264,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `ViewToggle` | `components/ViewToggle.jsx` | 卡片 / 表格等视图切换 |
 | `TypeChip` | `components/TypeChip.tsx` | 属性芯片，`iconOnly` 只显示图标 |
 | `CategoryChip` | `components/CategoryChip.tsx` | 物理 / 特殊 / 变化芯片 |
-| `ExternalImage` | `components/ExternalImage.tsx` | 外链图，带 `no-referrer` 和失败占位 |
+| `ExternalImage` | `components/ExternalImage.tsx` | 外链图，自动走 `/image-proxy`、默认 `loading="lazy" decoding="async"` 与失败占位 |
 | `Loading` | `components/Loading.tsx` | 加载占位 |
 | `Toast` | `components/Toast.jsx` | 短提示 |
 | `GlobalSearch` | `components/GlobalSearch.tsx` | 顶栏跨类搜索 |
@@ -293,6 +295,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `fetchMovesList` / `fetchMoveDetail` / `fetchPokemonByMove` | `utils/api.js` | 招式列表、详情、反查 |
 | `fetchAbilitiesList` / `fetchAbilityDetail` / `fetchPokemonByAbility` | `utils/api.js` | 特性列表、详情、反查 |
 | `fetchItemsList` / `fetchItemDetail` | `utils/api.js` | 道具列表与详情 |
+| `calculateDamage` | `utils/api.js` | 伤害计算 `POST /battle/damage`（统一拦截 `{ code, msg, data }` 信封） |
 | `apiBaseUrl` / `PAGE_SIZE` | `utils/config.js` | 编译期 API 基址；列表页大小 40 |
 | `TYPE_BG_COLORS` / `TYPE_GRADIENT_COLORS` | `utils/constants.js` | 小程序属性底色与渐变。与 Web 色值对齐，改色时两边一起改 |
 | `CHAMPIONS_GENERATION` | `utils/constants.js` | 固定 `99` |

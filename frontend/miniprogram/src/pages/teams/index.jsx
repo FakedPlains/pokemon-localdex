@@ -34,13 +34,13 @@ export default function TeamsPage() {
       const limit = 40
       const offset = (pageNum - 1) * limit
       const res = await fetchPokemonCards({ q: search || undefined, limit, offset })
-      const list = res.data || []
+      const list = res.data?.list || []
       if (pageNum === 1) {
         setPokemonList(list)
       } else {
         setPokemonList(prev => [...prev, ...list])
       }
-      setHasMore(res.hasMore ?? list.length >= limit)
+      setHasMore(res.data?.hasMore ?? list.length >= limit)
       setPage(pageNum)
     } catch (e) {
       console.error('加载宝可梦列表失败:', e)

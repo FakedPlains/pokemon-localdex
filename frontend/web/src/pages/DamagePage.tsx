@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { unifiedApi, type ListData } from "../utils/api.js";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { useToast } from "../components/Toast.jsx";
 import { GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
@@ -18,12 +18,9 @@ import useFieldState from "../components/damage/useFieldState.js";
 import useMoveExtraState from "../components/damage/useMoveExtraState.ts";
 import usePokemonDetails from "../components/damage/usePokemonDetails.js";
 import StatusPanel from "../components/damage/StatusPanel.jsx";
-import Loading from "../components/Loading.tsx";
 import { useApi } from "../hooks/useApi.js";
 import { consumeDamageTransfer } from "../utils/usagePreset.ts";
 import type { ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
-
-const KoAnalysisPage = lazy(() => import("./KoAnalysisPage.tsx"));
 
 // ── 类型定义 ──
 // ══════════════════════════════════════════════════════════════
@@ -47,10 +44,6 @@ interface DraftMember {
   [key: string]: unknown;
 }
 
-interface DamagePageProps {
-  initialTab?: "damage" | "ko";
-}
-
 interface DamageResult {
   [key: string]: unknown;
 }
@@ -58,11 +51,7 @@ interface DamageResult {
 //  主页面
 // ══════════════════════════════════════════════════════════════
 
-export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
-  const [activeTab, setActiveTab] = useState<"damage" | "ko">(initialTab);
-
-  // 当 initialTab prop 变化时同步（例如从 #/ko 直接导航）
-  useEffect(() => { setActiveTab(initialTab); }, [initialTab]);
+export default function DamagePage() {
   const toast = useToast();
 
   // ── 世代 ──
@@ -124,8 +113,8 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
 
   // ── 全局数据 ──
   const { attackerDetail, defenderDetail } = usePokemonDetails(attacker.pokemonId, defender.pokemonId);
-  const { data: championsSeasonsData } = useApi<ChampionsSeasonSummary[]>("/champions/seasons");
-  const championsSeasons = championsSeasonsData || [];
+  const { data: championsSeasonsData } = useApi<ListData<ChampionsSeasonSummary>>("/champions/seasons");
+  const championsSeasons = championsSeasonsData?.list || [];
 
   // 消费来自图鉴详情页的一键跳转预设
   useEffect(() => {
@@ -352,27 +341,6 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
 
   return (
     <section className="view-grid">
-      {/* ── 页面级 Tab 切换：伤害计算 / KO 分析 ── */}
-      <div className="dc-page-tabs">
-        <button
-          className={`dc-page-tab${activeTab === "damage" ? " dc-page-tab-active" : ""}`}
-          onClick={() => { setActiveTab("damage"); window.location.hash = "#/damage"; }}
-        >
-          伤害计算
-        </button>
-        <button
-          className={`dc-page-tab${activeTab === "ko" ? " dc-page-tab-active" : ""}`}
-          onClick={() => { setActiveTab("ko"); window.location.hash = "#/ko"; }}
-        >
-          KO 分析
-        </button>
-      </div>
-
-      {activeTab === "ko" ? (
-        <Suspense fallback={<Loading text="加载中…" />}>
-          <KoAnalysisPage />
-        </Suspense>
-      ) : (
       <div className="panel dc-page">
         {/* ── 页面标题栏 ── */}
         <div className="dc-header">
@@ -539,7 +507,6 @@ export default function DamagePage({ initialTab = "damage" }: DamagePageProps) {
         </div>
 
       </div>
-      )}
     </section>
   );
 }

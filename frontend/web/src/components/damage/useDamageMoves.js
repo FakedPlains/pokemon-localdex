@@ -22,7 +22,7 @@ function fetchMoveDetail(name, moveId, signal) {
     : unifiedApi(`/moves?q=${encodeURIComponent(name)}&limit=5`, options);
 
   return request.then((r) => (
-    moveId ? r.data : (r.data || []).find((m) => m.nameZh === name)
+    moveId ? r.data : (r.data?.list || []).find((m) => m.nameZh === name)
   ));
 }
 

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net/http"
 	"strconv"
 
 	"github.com/fakedplains/pokemon-localdex/internal/service"
@@ -12,12 +11,12 @@ func (s *Server) handleListItems(c *gin.Context) {
 	filters := service.ItemListFilters{
 		Query:    c.Query("q"),
 		Category: c.Query("category"),
-		Limit:    queryInt(c, "limit"),
-		Offset:   queryIntDefault(c, "offset", 0),
+		Limit:    clampListLimit(queryInt(c, "limit")),
+		Offset:   clampOffset(queryIntDefault(c, "offset", 0)),
 	}
 	res, err := s.svc.ListItems(c.Request.Context(), filters)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "ListItems", err)
 		return
 	}
 	respondPaginated(c, res, filters.Offset, filters.Limit)
@@ -25,8 +24,8 @@ func (s *Server) handleListItems(c *gin.Context) {
 
 func (s *Server) handleItemPosition(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		respondError(c, http.StatusBadRequest, "Invalid item ID")
+	if err != nil || id <= 0 {
+		respondFail(c, CodeInvalidParam, "无效的道具 ID")
 		return
 	}
 	pos, err := s.svc.GetItemPosition(c.Request.Context(), id, service.ItemListFilters{
@@ -34,25 +33,21 @@ func (s *Server) handleItemPosition(c *gin.Context) {
 		Category: c.Query("category"),
 	})
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetItemPosition", err)
 		return
 	}
 	if pos == nil {
-		respondError(c, http.StatusNotFound, "Item not found in current list")
+		respondReadOK(c, nil)
 		return
 	}
-	respondReadJSON(c, gin.H{"data": gin.H{"position": *pos}})
+	respondReadOK(c, gin.H{"position": *pos})
 }
 
 func (s *Server) handleGetItem(c *gin.Context) {
 	entry, err := s.svc.GetItem(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetItem", err)
 		return
 	}
-	if entry == nil {
-		respondError(c, http.StatusNotFound, "Item not found")
-		return
-	}
-	respondReadJSON(c, gin.H{"data": entry})
+	respondReadOK(c, entry)
 }

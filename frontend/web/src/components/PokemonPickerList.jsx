@@ -111,13 +111,13 @@ export default function PokemonPickerList({
       }
       const r = await unifiedApi(`/pokemon?${params.toString()}`, { signal: token.signal });
       if (!token.isCurrent()) return;
-      const list = r.data || [];
+      const list = r.data?.list || [];
       if (reset) {
         setAllData(list);
       } else {
         setAllData((prev) => [...prev, ...list]);
       }
-      setHasMore(list.length >= PAGE_SIZE);
+      setHasMore(r.data?.hasMore ?? list.length >= PAGE_SIZE);
       setOffset(currentOffset + list.length);
     } catch (err) {
       if (!token.isCurrent() || isAbortError(err)) return;

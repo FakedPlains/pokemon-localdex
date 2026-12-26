@@ -16,7 +16,6 @@ const AbilitiesPage = lazy(() => import("./pages/AbilitiesPage.jsx"));
 const TeamsPage = lazy(() => import("./pages/TeamsPage.jsx"));
 const DamagePage = lazy(() => import("./pages/DamagePage.tsx"));
 const TypeChartPage = lazy(() => import("./pages/TypeChartPage.jsx"));
-// KoAnalysisPage 现在由 DamagePage 内部 tab 切换渲染
 const FieldEffectsPage = lazy(() => import("./pages/FieldEffectsPage.jsx"));
 
 /* "资料库" 下拉子项 */
@@ -100,7 +99,7 @@ function parseRoute() {
   const key = hash.replace("#/", "").split(/[/?]/)[0];
   // #/pokemon?id=X 也映射到 pokedex
   if (key === "pokemon") return "pokedex";
-  // #/ko 映射到 damage 页面（合并后由内部 tab 切换）
+  // 历史 #/ko 链接重定向到 damage 伤害计算器（KO 分析功能已暂下线）
   if (key === "ko") return "damage";
   // 资料库下拉子项（pokedex/moves/abilities/items/field-effects）
   if (DATABASE_KEYS.has(key)) return key;
@@ -195,7 +194,7 @@ export default function App() {
       case "teams":
         return <TeamsPage />;
       case "damage":
-        return <DamagePage initialTab={window.location.hash.startsWith("#/ko") ? "ko" : "damage"} />;
+        return <DamagePage />;
       case "field-effects":
         return <FieldEffectsPage />;
       case "typechart":

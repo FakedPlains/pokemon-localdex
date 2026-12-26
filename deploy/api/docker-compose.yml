@@ -19,6 +19,8 @@ services:
     image: "ghcr.io/${GHCR_OWNER:-fakedplains}/pokemon-localdex-api:${IMAGE_TAG:-latest}"
     container_name: pokemon-localdex-api
     restart: unless-stopped
+    mem_limit: "${API_MEM_LIMIT:-300m}"
+    cpus: ${API_CPUS:-0.8}
     ports:
       - "${API_BIND:-127.0.0.1}:${API_PORT:-3030}:3030"
     environment:
@@ -26,7 +28,13 @@ services:
       PORT: "3030"
       DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required in deploy/api/.env}"
       IMAGE_CACHE_DIR: "/app/data/cache/images"
+      IMAGE_CACHE_MAX_MB: "${IMAGE_CACHE_MAX_MB:-256}"
+      IMAGE_PROXY_MAX_CONCURRENCY: "${IMAGE_PROXY_MAX_CONCURRENCY:-6}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-*}"
+      GOMEMLIMIT: "${API_GOMEMLIMIT:-210MiB}"
+      BATTLE_VM_POOL_SIZE: "${BATTLE_VM_POOL_SIZE:-1}"
+      DB_MAX_OPEN_CONNS: "${DB_MAX_OPEN_CONNS:-10}"
+      DB_MAX_IDLE_CONNS: "${DB_MAX_IDLE_CONNS:-5}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - api_cache:/app/data

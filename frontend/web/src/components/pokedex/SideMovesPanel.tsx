@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LEARN_METHOD_LABELS } from "@pokemon-localdex/store-types/constants";
 import type { LearnsetMeta, LearnsetRecord, PokemonUsageMove } from "@pokemon-localdex/store-types";
 import { describeLearnsetEntry } from "../../utils/helpers.js";
-import { unifiedApi } from "../../utils/api.js";
+import { unifiedApi, type ListData } from "../../utils/api.js";
 import {
   dedupeLearnsetByMove,
   formatUsagePercent,
@@ -71,8 +71,8 @@ export default function SideMovesPanel({
   useEffect(() => {
     let cancelled = false;
     setMeta(null);
-    unifiedApi<LearnsetMeta>(`/pokemon/${pokemonId}/learnset/meta`).then((r) => {
-      if (!cancelled) setMeta(r.data);
+    unifiedApi<LearnsetMeta | null>(`/pokemon/${pokemonId}/learnset/meta`).then((r) => {
+      if (!cancelled) setMeta(r.data || { generations: [], forms: [], versionsByGen: {} });
     }).catch(() => {
       if (!cancelled) setMeta({ generations: [], forms: [], versionsByGen: {} });
     });
@@ -126,12 +126,12 @@ export default function SideMovesPanel({
       formId: String(resolvedFormId),
     });
     if (selectedVersion) params.set("version", selectedVersion);
-    unifiedApi<LearnsetRecord[]>(`/pokemon/${pokemonId}/learnset?${params.toString()}`)
+    unifiedApi<(ListData<LearnsetRecord> & { usesDefaultLearnset?: boolean }) | null>(`/pokemon/${pokemonId}/learnset?${params.toString()}`)
       .then((r) => {
-        const body = r as LearnsetResponse & { data?: LearnsetRecord[] };
+        const body = r.data;
         if (cancelled) return;
-        setMoves(body.data || []);
-        setFallback(Boolean(body.usesDefaultLearnset));
+        setMoves(body?.list || []);
+        setFallback(Boolean(body?.usesDefaultLearnset));
         setLoading(false);
       })
       .catch(() => {

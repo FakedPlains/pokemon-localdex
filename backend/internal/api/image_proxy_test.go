@@ -2,11 +2,15 @@ package api
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -182,5 +186,149 @@ func TestImageProxyValidationAndCaching(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(recCORS.Header().Get("Vary")), []byte("Origin")) {
 		t.Fatalf("Vary = %q, want to contain Origin", recCORS.Header().Get("Vary"))
+	}
+
+	// 8. HEAD against cached image returns 200 with Content-Type and empty body without upstream hit
+	hitsBeforeHead := upstreamHits.Load()
+	reqHead := httptest.NewRequest(http.MethodHead, target, nil)
+	recHead := httptest.NewRecorder()
+	h.ServeHTTP(recHead, reqHead)
+	if recHead.Code != http.StatusOK {
+		t.Fatalf("HEAD cached => %d, want 200", recHead.Code)
+	}
+	if recHead.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("HEAD Content-Type = %q, want image/png", recHead.Header().Get("Content-Type"))
+	}
+	if recHead.Body.Len() != 0 {
+		t.Fatalf("HEAD body len = %d, want 0", recHead.Body.Len())
+	}
+	if upstreamHits.Load() != hitsBeforeHead {
+		t.Fatalf("upstreamHits after HEAD = %d, want %d (no upstream hit)", upstreamHits.Load(), hitsBeforeHead)
+	}
+
+	// 9. Query string variants are stripped and hit the exact same disk cache entry (cache-busting DoS guard)
+	targetWithQuery := "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2F1%2F10%2FHOME_001.png%3Fv%3D999"
+	reqQuery := httptest.NewRequest(http.MethodGet, targetWithQuery, nil)
+	recQuery := httptest.NewRecorder()
+	h.ServeHTTP(recQuery, reqQuery)
+	if recQuery.Code != http.StatusOK || upstreamHits.Load() != hitsBeforeHead {
+		t.Fatalf("query variant should reuse disk cache: code=%d hits=%d want=%d", recQuery.Code, upstreamHits.Load(), hitsBeforeHead)
+	}
+
+	// 10. Weak ETag and multi-ETag If-None-Match return 304 Not Modified
+	reqWeak := httptest.NewRequest(http.MethodGet, target, nil)
+	reqWeak.Header.Set("If-None-Match", `"other", W/`+etag)
+	recWeak := httptest.NewRecorder()
+	h.ServeHTTP(recWeak, reqWeak)
+	if recWeak.Code != http.StatusNotModified {
+		t.Fatalf("weak multi-ETag If-None-Match => %d, want 304", recWeak.Code)
+	}
+}
+
+func TestImageProxyIPRateLimit(t *testing.T) {
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+			}, nil
+		}),
+	}
+	srv := NewServer(nil, Config{
+		ImageCacheDir:       t.TempDir(),
+		ImageProxyClient:    mockClient,
+		ImageProxyRateLimit: 1, // burst=2
+	})
+	h := srv.Handler()
+	target := "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2F1%2F10%2FHOME_001.png"
+
+	var saw429 bool
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.RemoteAddr = "203.0.113.10:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			saw429 = true
+			break
+		}
+	}
+	if !saw429 {
+		t.Fatalf("expected 429 Too Many Requests when exceeding per-IP rate limit")
+	}
+}
+
+func TestImageProxyConcurrencyLimitAndDiskPruning(t *testing.T) {
+	var inFlight atomic.Int32
+	var maxObserved atomic.Int32
+
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			cur := inFlight.Add(1)
+			for {
+				prev := maxObserved.Load()
+				if cur <= prev || maxObserved.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(40 * time.Millisecond)
+			inFlight.Add(-1)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+			}, nil
+		}),
+	}
+
+	cacheDir := t.TempDir()
+	srv := NewServer(nil, Config{
+		ImageCacheDir:            cacheDir,
+		ImageProxyClient:         mockClient,
+		ImageProxyMaxConcurrency: 2,
+		ImageCacheMaxBytes:       int64(len(samplePNG) * 2),
+	})
+	h := srv.Handler()
+
+	// Fire 4 distinct uncached images concurrently; upstream concurrency must stay <= 2.
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			target := fmt.Sprintf("/api/image-proxy?url=https%%3A%%2F%%2Fs1.52poke.com%%2Fwiki%%2Fimg_%d.png", idx)
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Errorf("GET img_%d => %d", idx, rec.Code)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if got := maxObserved.Load(); got > 2 {
+		t.Fatalf("max concurrent upstream fetches = %d, want <= 2", got)
+	}
+
+	// Verify pruneDiskCache trims disk usage below maxCacheBytes.
+	srv.imgProxy.pruneDiskCache()
+	var binCount int
+	var totalBytes int64
+	entries, _ := os.ReadDir(cacheDir)
+	for _, sub := range entries {
+		if !sub.IsDir() {
+			continue
+		}
+		files, _ := os.ReadDir(cacheDir + string(os.PathSeparator) + sub.Name())
+		for _, f := range files {
+			if info, err := f.Info(); err == nil && len(f.Name()) > 4 && f.Name()[len(f.Name())-4:] == ".bin" {
+				binCount++
+				totalBytes += info.Size()
+			}
+		}
+	}
+	if binCount == 0 || totalBytes > int64(len(samplePNG)*2) {
+		t.Fatalf("after prune: binCount=%d totalBytes=%d, want 1..%d bytes", binCount, totalBytes, len(samplePNG)*2)
 	}
 }

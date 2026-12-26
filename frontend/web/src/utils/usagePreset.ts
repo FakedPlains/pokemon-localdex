@@ -7,7 +7,7 @@
 import type { ChampionsSeasonSummary, PokemonUsageData } from "@pokemon-localdex/store-types";
 import { STAT_KEYS, natureNameToId } from "@pokemon-localdex/store-types/constants";
 import { convertSpsToEvs } from "./statCalcModel.ts";
-import { unifiedApi } from "./api.ts";
+import { unifiedApi, type ListData } from "./api.ts";
 import { primeEntityCache, type StoredLikeConfig } from "./entityHydration.ts";
 
 const DAMAGE_TRANSFER_KEY = "localdex_damage_transfer";
@@ -104,9 +104,9 @@ export function getCachedChampionsSeasons(): ChampionsSeasonSummary[] | null {
 export function loadChampionsSeasons(): Promise<ChampionsSeasonSummary[]> {
   if (cachedSeasonsData) return Promise.resolve(cachedSeasonsData);
   if (cachedSeasonsPromise) return cachedSeasonsPromise;
-  cachedSeasonsPromise = unifiedApi<ChampionsSeasonSummary[]>("/champions/seasons")
+  cachedSeasonsPromise = unifiedApi<ListData<ChampionsSeasonSummary>>("/champions/seasons")
     .then((res) => {
-      const list = Array.isArray(res?.data) ? res.data : [];
+      const list = Array.isArray(res?.data?.list) ? res.data.list : [];
       cachedSeasonsData = list;
       return list;
     })
@@ -115,11 +115,6 @@ export function loadChampionsSeasons(): Promise<ChampionsSeasonSummary[]> {
       throw err;
     });
   return cachedSeasonsPromise;
-}
-
-function isUsageNotFoundError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : "";
-  return !msg || /no usage data found|not found|404/i.test(msg);
 }
 
 /**
@@ -164,23 +159,14 @@ export async function buildConfigWithUsagePreset(params: {
     const fetchOne = async (fId: number | null) => {
       const qs = new URLSearchParams({ seasonId, format });
       if (fId) qs.set("formId", String(fId));
-      const r = await unifiedApi<PokemonUsageData>(`/pokemon/${pokemonIdNum}/usage?${qs.toString()}`);
+      const r = await unifiedApi<PokemonUsageData | null>(`/pokemon/${pokemonIdNum}/usage?${qs.toString()}`);
       return r?.data || null;
     };
 
-    try {
-      usage = await fetchOne(targetFormId);
-    } catch (err) {
-      if (isUsageNotFoundError(err) && fallbackFormId && fallbackFormId !== targetFormId) {
-        try {
-          usage = await fetchOne(fallbackFormId);
-          usedFallback = true;
-        } catch {
-          usage = null;
-        }
-      } else if (!isUsageNotFoundError(err)) {
-        throw err;
-      }
+    usage = await fetchOne(targetFormId);
+    if (!usage && fallbackFormId && fallbackFormId !== targetFormId) {
+      usage = await fetchOne(fallbackFormId);
+      if (usage) usedFallback = true;
     }
   }
 

@@ -1,7 +1,7 @@
 package api
 
 import (
-	"net/http"
+	"fmt"
 	"strings"
 
 	"github.com/fakedplains/pokemon-localdex/internal/service"
@@ -11,14 +11,12 @@ import (
 func (s *Server) handleGlobalSearch(c *gin.Context) {
 	q := strings.TrimSpace(c.Query("q"))
 	if q == "" {
-		respondReadJSON(c, gin.H{
-			"data": service.GlobalSearchResults{
-				Pokemon:      make([]service.GlobalSearchResultItem, 0),
-				Moves:        make([]service.GlobalSearchResultItem, 0),
-				Abilities:    make([]service.GlobalSearchResultItem, 0),
-				Items:        make([]service.GlobalSearchResultItem, 0),
-				FieldEffects: make([]service.GlobalSearchResultItem, 0),
-			},
+		respondReadOK(c, service.GlobalSearchResults{
+			Pokemon:      make([]service.GlobalSearchResultItem, 0),
+			Moves:        make([]service.GlobalSearchResultItem, 0),
+			Abilities:    make([]service.GlobalSearchResultItem, 0),
+			Items:        make([]service.GlobalSearchResultItem, 0),
+			FieldEffects: make([]service.GlobalSearchResultItem, 0),
 		})
 		return
 	}
@@ -30,22 +28,34 @@ func (s *Server) handleGlobalSearch(c *gin.Context) {
 	}
 	res, err := s.svc.GlobalSearch(c.Request.Context(), q, limit)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GlobalSearch", err)
 		return
 	}
-	respondReadJSON(c, gin.H{"data": res})
+	respondReadOK(c, res)
 }
 
 func (s *Server) handleResolveNames(c *gin.Context) {
 	var req service.ResolveNamesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		respondError(c, http.StatusBadRequest, "请求体必须是 JSON 对象")
+		if isMaxBytesErr(err) {
+			respondFail(c, CodePayloadTooLarge, "请求体过大")
+			return
+		}
+		respondFail(c, CodeInvalidParam, "请求体必须是 JSON 对象")
 		return
 	}
+	if len(req.Pokemon) > maxResolveArrayItems ||
+		len(req.Items) > maxResolveArrayItems ||
+		len(req.Abilities) > maxResolveArrayItems ||
+		len(req.Moves) > maxResolveArrayItems {
+		respondFail(c, CodeInvalidParam, fmt.Sprintf("单次解析各类条目最多支持 %d 条", maxResolveArrayItems))
+		return
+	}
+
 	res, err := s.svc.ResolveNames(c.Request.Context(), req)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "ResolveNames", err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": res})
+	respondOK(c, res)
 }

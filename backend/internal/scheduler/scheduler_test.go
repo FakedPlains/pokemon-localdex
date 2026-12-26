@@ -107,13 +107,21 @@ func TestEndpointsSingleJobHealthStatusAndTrigger(t *testing.T) {
 		t.Fatalf("POST /trigger NoParams with unexpected field = %d, want 400", rec.Code)
 	}
 
-	// POST /trigger with Bearer token -> 202 (defaults to sole job)
+	// POST /trigger with case-insensitive bearer token -> 202 (defaults to sole job)
 	req := httptest.NewRequest(http.MethodPost, "/trigger", nil)
-	req.Header.Set("Authorization", "Bearer secret-token")
+	req.Header.Set("Authorization", "bearer secret-token")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("POST /trigger with token = %d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Non-Bearer Authorization falls back to X-Trigger-Token
+	fbReq := httptest.NewRequest(http.MethodPost, "/trigger", nil)
+	fbReq.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
+	fbReq.Header.Set("X-Trigger-Token", "secret-token")
+	if got := extractTriggerToken(fbReq); got != "secret-token" {
+		t.Fatalf("extractTriggerToken fallback = %q, want secret-token", got)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)

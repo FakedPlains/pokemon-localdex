@@ -3,13 +3,26 @@ services:
     image: postgres:16-alpine
     container_name: pokemon-localdex-db
     restart: unless-stopped
+    mem_limit: "${PG_MEM_LIMIT:-256m}"
+    cpus: ${PG_CPUS:-0.6}
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-localdex}"
       POSTGRES_USER: "${POSTGRES_USER:-localdex}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-localdex}"
       TZ: "${TZ:-Asia/Shanghai}"
       PGTZ: "${TZ:-Asia/Shanghai}"
-    command: ["postgres", "-c", "timezone=Asia/Shanghai"]
+    command:
+      - "postgres"
+      - "-c"
+      - "timezone=Asia/Shanghai"
+      - "-c"
+      - "shared_buffers=${PG_SHARED_BUFFERS:-64MB}"
+      - "-c"
+      - "max_connections=${PG_MAX_CONNECTIONS:-30}"
+      - "-c"
+      - "work_mem=${PG_WORK_MEM:-4MB}"
+      - "-c"
+      - "effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-128MB}"
     ports:
       - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -29,6 +42,8 @@ services:
     image: pokemon-localdex-api:latest
     container_name: pokemon-localdex-api
     restart: unless-stopped
+    mem_limit: "${API_MEM_LIMIT:-300m}"
+    cpus: ${API_CPUS:-0.8}
     depends_on:
       db:
         condition: service_healthy
@@ -39,7 +54,13 @@ services:
       PORT: "3030"
       DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-localdex}:${POSTGRES_PASSWORD:-localdex}@db:5432/${POSTGRES_DB:-localdex}?sslmode=disable&TimeZone=Asia/Shanghai}"
       IMAGE_CACHE_DIR: "/app/data/cache/images"
+      IMAGE_CACHE_MAX_MB: "${IMAGE_CACHE_MAX_MB:-256}"
+      IMAGE_PROXY_MAX_CONCURRENCY: "${IMAGE_PROXY_MAX_CONCURRENCY:-6}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-*}"
+      GOMEMLIMIT: "${API_GOMEMLIMIT:-210MiB}"
+      BATTLE_VM_POOL_SIZE: "${BATTLE_VM_POOL_SIZE:-1}"
+      DB_MAX_OPEN_CONNS: "${DB_MAX_OPEN_CONNS:-10}"
+      DB_MAX_IDLE_CONNS: "${DB_MAX_IDLE_CONNS:-5}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - api_cache:/app/data
@@ -57,6 +78,8 @@ services:
     image: pokemon-localdex-worker:latest
     container_name: pokemon-localdex-worker
     restart: unless-stopped
+    mem_limit: "${WORKER_MEM_LIMIT:-200m}"
+    cpus: ${WORKER_CPUS:-0.5}
     depends_on:
       db:
         condition: service_healthy
@@ -69,6 +92,9 @@ services:
       WORKER_TRIGGER_TOKEN: "${WORKER_TRIGGER_TOKEN:-}"
       WORKER_JOBS_CONFIG: "${WORKER_JOBS_CONFIG:-/app/jobs.json}"
       WORKER_JOBS_JSON: "${WORKER_JOBS_JSON:-}"
+      GOMEMLIMIT: "${WORKER_GOMEMLIMIT:-140MiB}"
+      DB_MAX_OPEN_CONNS: "${WORKER_DB_MAX_OPEN_CONNS:-4}"
+      DB_MAX_IDLE_CONNS: "${WORKER_DB_MAX_IDLE_CONNS:-2}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - worker_raw:/app/data/raw

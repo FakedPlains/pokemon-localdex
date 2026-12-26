@@ -1,6 +1,6 @@
 # Pokemon LocalDex
 
-一个面向宝可梦玩家的**一站式中文资料库与排位对战辅助工具**，覆盖全世代宝可梦图鉴、招式/特性/道具/场地百科、Champions 排位使用率统计、队伍构筑与综合分析、伤害计算器与 KO 斩杀线分析。
+一个面向宝可梦玩家的**一站式中文资料库与排位对战辅助工具**，覆盖全世代宝可梦图鉴、招式/特性/道具/场地百科、Champions 排位使用率统计、队伍构筑与综合分析、伤害计算器与属性克制表。
 
 基础资料源自 [52Poké Wiki](https://wiki.52poke.com/)，Champions 排位使用率与主流配置数据源自 [pokechamdb.com](https://pokechamdb.com/)。
 
@@ -55,7 +55,6 @@
   - 支持 **Gen 0（Champions SP 模式）至 Gen 9** 完整计算，切换赛制时自动完成经典 EV ↔ Champions SP 换算。
   - 支持形态切换自动绑定超级石/专属道具与特性，可直接载入 Champions 热门配置；提供天气、场地、双墙、灾厄特性、太晶化、能力等级等完整开关（天气与场地按钮再次点击即可取消）。
   - 结果面板展示精确伤害数值与百分比、**16 乱数明细**、**确一 / 确二（OHKO / 2HKO）概率**及修正因子拆解。
-- **KO 斩杀线 / 防守线分析（`#/damage` 内「KO 分析」Tab 或 `#/ko`）**：针对多目标批量测算斩杀线与耐久承受线，快速验证配招与努力值分配。
 - **属性克制表（`#/typechart`）**：18 属性攻防相克倍率矩阵速查。
 
 ### 4. 微信小程序
@@ -345,7 +344,7 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 
 ## 常用 API 端点
 
-所有接口同时挂载在根路径 `/*` 与 `/api/*` 下，成功返回 `{ "data": ... }`，错误返回 `{ "error": "..." }`（列表接口传入 `limit` 时附带分页元数据）。每个端点的请求参数与响应字段见 [`docs/architecture/api.md`](docs/architecture/api.md)；Worker 探针与定时任务参数见 [`docs/architecture/worker.md`](docs/architecture/worker.md)。
+所有接口同时挂载在根路径 `/*` 与 `/api/*` 下；除 `/health` 与二进制 `/image-proxy` 外，所有 JSON 接口统一返回 HTTP `200` 与固定三字段信封 `{ "code": 0, "msg": "success", "data": ... }`（所有列表接口 `data` 均包装为 `{ "list": [...], ... }`，查无记录属于正常成功返 `data: null` / `data: { "list": [] }`）。每个端点的请求参数与响应字段见 [`docs/architecture/api.md`](docs/architecture/api.md)；Worker 探针与定时任务参数见 [`docs/architecture/worker.md`](docs/architecture/worker.md)。
 
 | 模块 | 端点 | 说明 |
 | --- | --- | --- |
@@ -360,7 +359,7 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 | | `GET /api/abilities` · `/abilities/:id` · `/abilities/:id/pokemon` · `/:id/position` | 特性列表、详情、反查与列表定位 |
 | | `GET /api/items` · `/items/:id` · `/items/:id/position` | 道具列表、详情与列表定位 |
 | | `GET /api/field-effects` · `/field-effects/:id` | 天气/场地/空间/障碍/壁障/阵营状态列表与详情 |
-| **对战与工具** | `POST /api/battle/damage` | Gen 0–9 伤害计算（含 16 乱数与修正拆解） |
+| **对战与工具** | `POST /api/battle/damage` · `/battle/damage/batch` | Gen 0–9 单条与批量（≤64 条）伤害计算（含 16 乱数与修正拆解） |
 | | `GET /api/search?q=...` | 全局跨表搜索 |
 | | `POST /api/resolve-names` | 批量中英文名称 / ID 解析（Showdown 导入导出） |
 | | `GET /api/image-proxy?url=...` | 52Poké 图片防盗链代理与磁盘缓存 |

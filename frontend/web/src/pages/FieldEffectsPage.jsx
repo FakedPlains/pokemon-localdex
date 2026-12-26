@@ -40,7 +40,8 @@ export default function FieldEffectsPage() {
   }, []);
 
   // 加载列表数据（useApi 接受路径字符串）
-  const { data: allEffects, loading } = useApi("/field-effects");
+  const { data: allEffectsData, loading } = useApi("/field-effects");
+  const allEffects = allEffectsData?.list || null;
 
   const loadFieldEffectDetail = useCallback((id) => {
     if (detailCache[id] || detailRequestsRef.current.has(id)) return;

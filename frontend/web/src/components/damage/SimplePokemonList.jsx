@@ -27,9 +27,9 @@ export default function SimplePokemonList({ search, onSelect }) {
       if (query.trim()) params.set("q", query.trim());
       const r = await unifiedApi(`/pokemon?${params.toString()}`, { signal: token.signal });
       if (!token.isCurrent()) return;
-      const list = r.data || [];
+      const list = r.data?.list || [];
       if (reset) setData(list); else setData((prev) => [...prev, ...list]);
-      setHasMore(list.length >= 40);
+      setHasMore(r.data?.hasMore ?? list.length >= 40);
       setOffset(currentOffset + list.length);
     } catch (err) {
       if (!token.isCurrent() || isAbortError(err)) return;

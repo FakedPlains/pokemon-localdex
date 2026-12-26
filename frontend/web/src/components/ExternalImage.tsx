@@ -39,6 +39,8 @@ export default function ExternalImage({
     <img
       src={proxiedSrc}
       alt={alt}
+      loading="lazy"
+      decoding="async"
       className={className}
       onError={() => setFailedSrc(proxiedSrc)}
       {...rest}

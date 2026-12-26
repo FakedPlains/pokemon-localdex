@@ -68,13 +68,13 @@ export default function DatabasePage() {
         limit: PAGE_SIZE,
         offset: moveOffsetRef.current
       })
-      const items = res.data || []
+      const items = res.data?.list || []
       if (reset) {
         setMoveList(items)
       } else {
         setMoveList(prev => [...prev, ...items])
       }
-      setMoveHasMore(res.hasMore ?? false)
+      setMoveHasMore(res.data?.hasMore ?? false)
       moveOffsetRef.current += items.length
     } catch (e) {
       console.error('fetchMovesList error', e)
@@ -99,13 +99,13 @@ export default function DatabasePage() {
         limit: PAGE_SIZE,
         offset: abilityOffsetRef.current
       })
-      const items = res.data || []
+      const items = res.data?.list || []
       if (reset) {
         setAbilityList(items)
       } else {
         setAbilityList(prev => [...prev, ...items])
       }
-      setAbilityHasMore(res.hasMore ?? false)
+      setAbilityHasMore(res.data?.hasMore ?? false)
       abilityOffsetRef.current += items.length
     } catch (e) {
       console.error('fetchAbilitiesList error', e)
@@ -130,13 +130,13 @@ export default function DatabasePage() {
         limit: PAGE_SIZE,
         offset: itemOffsetRef.current
       })
-      const items = res.data || []
+      const items = res.data?.list || []
       if (reset) {
         setItemList(items)
       } else {
         setItemList(prev => [...prev, ...items])
       }
-      setItemHasMore(res.hasMore ?? false)
+      setItemHasMore(res.data?.hasMore ?? false)
       itemOffsetRef.current += items.length
     } catch (e) {
       console.error('fetchItemsList error', e)

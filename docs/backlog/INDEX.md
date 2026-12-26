@@ -37,7 +37,7 @@
 
 | 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
 | :---: | :---: | :---: | --- | --- | --- |
-| `[ ]` | **FEAT-01** | P1 | **KO 分析器升级为环境主流对局分析**：一键导入赛季 TOP N 主流配置、导入我方盒子/队伍、补全世代/单双打/天气/场地/双墙/太晶配置、新增 `POST /api/battle/damage/batch` 批量计算接口 | `backend/internal/{api,store}/`, `frontend/web/src/{pages/KoAnalysisPage.tsx,components/ko/,hooks/useKoAnalysis.ts}` | `make test-go && make build-web && make test-web` |
+| `[ ]` | **FEAT-01** | P1 | **KO 分析器重构为环境主流对局分析**（旧前端 KO 页面已下线，~~后端 `POST /api/battle/damage/batch` 已落地~~）：待结合 `ARCH-07` 完成伤害计算与缓存专项重新设计后，重构环境主流对局分析体验（一键导入赛季 TOP N 主流配置、导入我方盒子/队伍、补全世代/单双打/天气/场地/双墙/太晶配置） | `backend/internal/{api,service,battle}/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-02** | P1 | **交互式速度线对比器（Speed Tiers）**：输入实数或选盒子宝可梦，支持顺风/围巾/能力等级/麻痹/天气特性/戏法空间修正，展示赛制池内超车位置与最小 EV/SP | `frontend/web/src/utils/statCalcModel.ts`, `frontend/web/src/` | `make build-web && make test-web` |
 | `[ ]` | **FEAT-03** | P1 | **高级组合筛选（“找拼图”多维检索）**：支持多招式 AND + 特性 + 防御抗性 + 种族值区间 + Champions 赛制可用池组合查询 | `backend/internal/store/pokemon_list.go`, `backend/internal/api/`, `frontend/web/src/pages/PokedexPage.tsx` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-04** | P1 | **升级属性克制表**：双属性防御查询（含特性/太晶修正）+ 1–4 招式打击面与盲点宝可梦检索 | `frontend/web/src/pages/TypeChartPage.jsx` | `make build-web && make test-web` |
@@ -65,11 +65,14 @@
 | 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
 | :---: | :---: | :---: | --- | --- | --- |
 | `[ ]` | **ARCH-01** | P2 | **消除跨语言重复常量**：参照 `form_name_rules.json` 抽出性格/世代/游戏版本共享 JSON 单源，由 Go `//go:embed` 与 `frontend/shared-types` 共用 | `backend/internal/`, `frontend/shared-types/` | `make test-go && make test-web` |
-| `[ ]` | **ARCH-02** | P2 | **Goja VM 池异常安全与超时保护**：`inst.calc` 异常/panic 时丢弃污染 VM 不放回池；监听 `ctx.Done()` 调用 `rt.Interrupt` | `backend/internal/battle/engine.go` | `cd backend && go test -v ./internal/battle/...` |
-| `[ ]` | **ARCH-03** | P2 | **检索体验与写库性能增强**：图鉴属性筛选明确 AND/OR 与异形态匹配、`GetPokemonByMove` 支持形态展示、`GlobalSearch` 精确>前缀>包含排序、API 轻量只读内存缓存、`UpsertPokemonMoves` 事务内预缓存 | `backend/internal/{store,api,crawler}/` | `make test-go` |
+| `[x]` | **ARCH-02** | P2 | **Goja VM 池有界化、异常安全与超时保护**：已将 `sync.Pool` 替换为可配容量有界槽位池（默认 1，`BATTLE_VM_POOL_SIZE`）并启动预热；`inst.calc` 异常/panic 或 `ctx.Done()` 中断时销毁污染 VM 并归还空槽位 | `backend/internal/battle/engine.go`, `backend/cmd/api/main.go` | `cd backend && go test -v ./internal/battle/...` |
+| `[ ]` | **ARCH-03** | P2 | **检索体验与写库性能增强**：~~API 轻量只读内存缓存（名称/修正/使用率/搜索/ResolveNames 索引）已完成~~；剩余：图鉴属性筛选明确 AND/OR 与异形态匹配、`GetPokemonByMove` 支持形态展示、`GlobalSearch` 精确>前缀>包含排序、`UpsertPokemonMoves` 事务内预缓存 | `backend/internal/{store,service,api,crawler}/` | `make test-go` |
 | `[ ]` | **ARCH-04** | P3 | **数据库增量 Schema 迁移机制**：引入 `backend/schema/migrations/` 编号迁移（配合 `schema_migrations` 表），支撑生产 PostgreSQL 安全执行 `ALTER TABLE` | `backend/schema/`, `backend/cmd/migrate/` | 本地 PG 迁移演练 |
 | `[ ]` | **ARCH-05** | P3 | **前端与 CI 工程优化**：`unifiedApi` 轻量请求缓存与并发去重；评估 `helpers.ts` 与 `shared-types` 去重；在保持 Linux native binding 兼容的前提下评估 CI lockfile 锁定方案 | `frontend/web/src/utils/`, `.github/workflows/build-and-deploy.yml` | `make build-web && make test-web` |
 | `[ ]` | **ARCH-06** | P2 | **治理 `nav.css` 全局裸标签样式污染**：将 `frontend/web/src/styles/nav.css` 中作用于全站的裸 `button` / `button.secondary` / `input` / `select` / `textarea` 规则逐步收敛到显式公共按钮与表单类（如 `shared-btn*`），消除新组件漏写 `padding: 0` 或 class 时隐式继承旧样式的隐患（由队伍空态按钮违和与侧栏三点按钮错位问题暴露） | `frontend/web/src/styles/{nav.css,shared.css}`, `frontend/web/src/` | `make build-web && make test-web` + 浏览器全页回归 |
+| `[ ]` | **ARCH-07** | P1 | **伤害计算与多级缓存体系专项重新设计**（来源：1C1G 线上 OOM/530 事故与 KO 页面下线后的后续规划）：(1) 评估伤害计算纯 Go 化或服务端/前端双层缓存、热点对局结果缓存与算伤并发队列治理；(2) 设计统一的分层缓存与同步后失效机制（API 内存缓存、HTTP/Cloudflare 边缘缓存、前端请求去重缓存）；(3) 梳理前端不传 `limit` 的下拉列表全量调用点，补齐列表接口默认分页兜底 | `backend/internal/{battle,service,api}/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
+| `[x]` | **ARCH-08** | P1 | **全站统一 JSON 响应信封与全 200 状态码模式**：除 `/health` 与二进制 `/image-proxy` 外，所有 JSON 接口统一返回 HTTP `200` + `{ code, msg, data }`，所有列表包装为 `{ list, ... }`，查无数据返回 `code: 0` + `data: null` / `{ list: [] }`，500 错误统一脱敏；Web `unifiedApi`、微信小程序 `api.js` 及文档/单测已全量同步 | `backend/internal/api/`, `frontend/{shared-types,web,miniprogram}/`, `docs/architecture/api.md` | `make test-go && make build-web && make test-web` |
+| `[ ]` | **ARCH-08** | P1 | **全栈 API 统一响应信封与入参校验迁移**（来源：2026-12-26 新增 `AGENTS.md` 第三节第 5、10 条规范）：(1) 后端全面切换为 HTTP `200` + `{"code", "msg", "data"}`，定义前后端共享的自定义 `code` 码常量与行为约束；(2) 所有列表接口统一包装为 `data: { list: [], offset?, limit?, hasMore?, total? }`（严禁 `data` 裸数组），数据库查无记录统一返回 `code: 0`（列表 `data: { list: [] }`，单对象 `data: null`）；(3) 补齐 `backend/internal/api` 全量接口入参校验；(4) 同步改造 Web（`unifiedApi` 及各页面/hooks）、小程序（`api.js`）、`shared-types` 与 `docs/architecture/api.md` | `backend/internal/api/`, `frontend/{shared-types,web,miniprogram}/`, `docs/architecture/api.md` | `make test-go && make build-web && make test-web && cd frontend && npm run build:weapp` |
 
 ---
 

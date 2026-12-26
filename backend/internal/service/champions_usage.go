@@ -171,9 +171,22 @@ func ResolveNatureID(name string) *int {
 // ── Service Method ──
 
 func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, format string, formID *int) (*PokemonUsageData, error) {
+	fidKey := 0
+	if formID != nil {
+		fidKey = *formID
+	}
+	cacheKey := fmt.Sprintf("usage:%d:%d:%s:%d", pokemonID, seasonID, format, fidKey)
+	if cached, ok := s.usageCache.Get(cacheKey); ok {
+		return cached, nil
+	}
+
 	usage, err := s.store.FindChampionsUsagePokemon(ctx, seasonID, format, pokemonID, formID)
-	if err != nil || usage == nil {
+	if err != nil {
 		return nil, err
+	}
+	if usage == nil {
+		s.usageCache.Set(cacheKey, nil)
+		return nil, nil
 	}
 
 	season, err := s.store.FindChampionsSeasonByID(ctx, seasonID)
@@ -399,7 +412,7 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 
 	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
 
-	return &PokemonUsageData{
+	data := &PokemonUsageData{
 		Rank:           usage.Rank,
 		PreviousRank:   prevRank,
 		RankChange:     rankChange,
@@ -415,7 +428,9 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 		Moves:          moves,
 		Spreads:        spreads,
 		Teammates:      teammates,
-	}, nil
+	}
+	s.usageCache.Set(cacheKey, data)
+	return data, nil
 }
 
 // GetPokemonUsageRankHistory returns chronological daily usage rank snapshots for one Pokemon/form.

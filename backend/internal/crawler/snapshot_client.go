@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,37 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
+
+const maxDecompressedBodyBytes = 50 << 20 // 50 MiB cap against gzip/brotli bombs
+
+func validateCacheKey(cacheKey string) error {
+	if strings.TrimSpace(cacheKey) == "" {
+		return fmt.Errorf("empty cache key")
+	}
+	if strings.Contains(cacheKey, "..") || strings.ContainsAny(cacheKey, `/\`) || strings.ContainsRune(cacheKey, 0) {
+		return fmt.Errorf("unsafe cache key %q", cacheKey)
+	}
+	return nil
+}
+
+func validateHTTPURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(raw, "-") {
+		return fmt.Errorf("invalid target URL %q", raw)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("parse URL %q: %w", raw, err)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("unsupported URL scheme %q", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("missing URL host in %q", raw)
+	}
+	return nil
+}
 
 // SnapshotClient is a context-aware HTTP client with local RawPage JSON caching,
 // per-run refresh deduplication, rate limiting, brotli/gzip decoding, optional
@@ -52,6 +84,9 @@ type SnapshotClient struct {
 // When RefreshRaw is true, each cacheKey is refreshed at most once per SnapshotClient instance.
 func (c *SnapshotClient) LoadOrFetch(ctx context.Context, cacheKey, rawURL string) (*RawPage, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateCacheKey(cacheKey); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(c.RawDir, 0o755); err != nil {
@@ -201,6 +236,9 @@ func (c *SnapshotClient) fetchOnce(ctx context.Context, targetURL string) (strin
 }
 
 func (c *SnapshotClient) fetchViaCurl(ctx context.Context, targetURL string) (string, error) {
+	if err := validateHTTPURL(targetURL); err != nil {
+		return "", err
+	}
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -217,7 +255,7 @@ func (c *SnapshotClient) fetchViaCurl(ctx context.Context, targetURL string) (st
 	if c.AcceptLanguage != "" {
 		args = append(args, "-H", "Accept-Language: "+c.AcceptLanguage)
 	}
-	args = append(args, targetURL)
+	args = append(args, "--", targetURL)
 
 	cmd := exec.CommandContext(ctx, "curl", args...)
 	var out, errBuf bytes.Buffer
@@ -229,18 +267,25 @@ func (c *SnapshotClient) fetchViaCurl(ctx context.Context, targetURL string) (st
 	return out.String(), nil
 }
 
-// WaitRateLimit blocks until RequestInterval has elapsed since the previous fetch,
-// aborting immediately if ctx is cancelled.
+// WaitRateLimit reserves the next allowed slot under lock so concurrent callers
+// are serialized at RequestInterval spacing instead of waking simultaneously.
 func (c *SnapshotClient) WaitRateLimit(ctx context.Context) error {
+	if c.RequestInterval <= 0 {
+		return ctx.Err()
+	}
 	c.mu.Lock()
-	var wait time.Duration
-	if c.RequestInterval > 0 && !c.lastFetch.IsZero() {
-		if elapsed := time.Since(c.lastFetch); elapsed < c.RequestInterval {
-			wait = c.RequestInterval - elapsed
+	now := time.Now()
+	slot := now
+	if !c.lastFetch.IsZero() {
+		nextAllowed := c.lastFetch.Add(c.RequestInterval)
+		if nextAllowed.After(now) {
+			slot = nextAllowed
 		}
 	}
+	c.lastFetch = slot
 	c.mu.Unlock()
 
+	wait := time.Until(slot)
 	if wait > 0 {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
@@ -250,30 +295,35 @@ func (c *SnapshotClient) WaitRateLimit(ctx context.Context) error {
 		case <-timer.C:
 		}
 	}
-
-	c.mu.Lock()
-	c.lastFetch = time.Now()
-	c.mu.Unlock()
 	return nil
 }
 
-// DecodeResponseBody decompresses br, gzip, or plain response streams.
+// DecodeResponseBody decompresses br, gzip, or plain response streams with a hard size cap.
 func DecodeResponseBody(r io.Reader, contentEncoding string) ([]byte, error) {
+	var reader io.Reader
 	switch strings.ToLower(strings.TrimSpace(contentEncoding)) {
 	case "", "identity":
-		return io.ReadAll(r)
+		reader = r
 	case "br":
-		return io.ReadAll(brotli.NewReader(r))
+		reader = brotli.NewReader(r)
 	case "gzip":
 		gz, err := gzip.NewReader(r)
 		if err != nil {
 			return nil, err
 		}
 		defer gz.Close()
-		return io.ReadAll(gz)
+		reader = gz
 	default:
 		return nil, fmt.Errorf("unsupported content-encoding %q", contentEncoding)
 	}
+	data, err := io.ReadAll(io.LimitReader(reader, maxDecompressedBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxDecompressedBodyBytes {
+		return nil, fmt.Errorf("response body exceeds %d MiB limit", maxDecompressedBodyBytes>>20)
+	}
+	return data, nil
 }
 
 // ExtractHTMLTitle extracts and simplifies the <title> text from raw HTML.

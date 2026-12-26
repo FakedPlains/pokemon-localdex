@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net/http"
 	"strconv"
 
 	"github.com/fakedplains/pokemon-localdex/internal/service"
@@ -12,12 +11,12 @@ func (s *Server) handleListAbilities(c *gin.Context) {
 	filters := service.AbilityListFilters{
 		Query:      c.Query("q"),
 		Generation: queryInt(c, "generation"),
-		Limit:      queryInt(c, "limit"),
-		Offset:     queryIntDefault(c, "offset", 0),
+		Limit:      clampListLimit(queryInt(c, "limit")),
+		Offset:     clampOffset(queryIntDefault(c, "offset", 0)),
 	}
 	res, err := s.svc.ListAbilities(c.Request.Context(), filters)
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "ListAbilities", err)
 		return
 	}
 	respondPaginated(c, res, filters.Offset, filters.Limit)
@@ -25,8 +24,8 @@ func (s *Server) handleListAbilities(c *gin.Context) {
 
 func (s *Server) handleAbilityPosition(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		respondError(c, http.StatusBadRequest, "Invalid ability ID")
+	if err != nil || id <= 0 {
+		respondFail(c, CodeInvalidParam, "无效的特性 ID")
 		return
 	}
 	pos, err := s.svc.GetAbilityPosition(c.Request.Context(), id, service.AbilityListFilters{
@@ -34,40 +33,36 @@ func (s *Server) handleAbilityPosition(c *gin.Context) {
 		Generation: queryInt(c, "generation"),
 	})
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetAbilityPosition", err)
 		return
 	}
 	if pos == nil {
-		respondError(c, http.StatusNotFound, "Ability not found in current list")
+		respondReadOK(c, nil)
 		return
 	}
-	respondReadJSON(c, gin.H{"data": gin.H{"position": *pos}})
+	respondReadOK(c, gin.H{"position": *pos})
 }
 
 func (s *Server) handleGetAbility(c *gin.Context) {
 	entry, err := s.svc.GetAbility(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetAbility", err)
 		return
 	}
-	if entry == nil {
-		respondError(c, http.StatusNotFound, "Ability not found")
-		return
-	}
-	respondReadJSON(c, gin.H{"data": entry})
+	respondReadOK(c, entry)
 }
 
 func (s *Server) handlePokemonByAbility(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		respondReadJSON(c, gin.H{"data": []any{}})
+	if err != nil || id <= 0 {
+		respondFail(c, CodeInvalidParam, "无效的特性 ID")
 		return
 	}
-	limit := queryInt(c, "limit")
-	offset := queryIntDefault(c, "offset", 0)
+	limit := clampListLimit(queryInt(c, "limit"))
+	offset := clampOffset(queryIntDefault(c, "offset", 0))
 	res, err := s.svc.GetPokemonByAbility(c.Request.Context(), id, service.PaginationParams{Limit: limit, Offset: offset})
 	if err != nil {
-		respondError(c, http.StatusInternalServerError, err.Error())
+		respondInternalError(c, "GetPokemonByAbility", err)
 		return
 	}
 	respondPaginated(c, res, offset, limit)

@@ -33,8 +33,8 @@ type AbilityQueryFilter struct {
 
 func applyAbilityFilter(tx *gorm.DB, f AbilityQueryFilter) *gorm.DB {
 	if f.Query != "" {
-		v := "%" + f.Query + "%"
-		tx = tx.Where("(name_zh LIKE ? OR name_ja LIKE ? OR LOWER(name_en) LIKE LOWER(?))", v, v, v)
+		v := likeContains(f.Query)
+		tx = tx.Where(`(name_zh LIKE ? ESCAPE '\' OR name_ja LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\')`, v, v, v)
 	}
 	if f.Generation != nil && *f.Generation > 0 {
 		tx = tx.Where("introduced_generation = ?", *f.Generation)
@@ -93,11 +93,11 @@ func (s *Store) ListAllAbilitiesForResolve(ctx context.Context) ([]AbilityModel,
 }
 
 func (s *Store) SearchAbilities(ctx context.Context, query string, limit int) ([]AbilityModel, error) {
-	v := "%" + query + "%"
+	v := likeContains(query)
 	var rows []AbilityModel
 	err := s.gdb.WithContext(ctx).
 		Select("id", "name_zh", "name_en", "description").
-		Where("name_zh LIKE ? OR LOWER(name_en) LIKE LOWER(?) OR name_ja LIKE ?", v, v, v).
+		Where(`name_zh LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR name_ja LIKE ? ESCAPE '\'`, v, v, v).
 		Order("id ASC").
 		Limit(limit).
 		Find(&rows).Error

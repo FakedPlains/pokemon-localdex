@@ -10,25 +10,41 @@
 ## 一、通用约定
 
 - **双前缀**：每个接口同时挂在 `/` 与 `/api`（`/pokemon` 与 `/api/pokemon` 等价）。下文路径省略 `/api`。
-- **未知路由**：JSON `404`，`{"error":"Not Found"}`。
+- **未知路由**：HTTP `200`，统一错误信封 `{"code":40400,"msg":"接口不存在","data":null}`。
 - **CORS**：`ALLOWED_ORIGINS` 逗号分隔，默认 `*`。允许方法 `GET, HEAD, POST, DELETE, OPTIONS`。
 - **Gzip**：全局开启；排除图片后缀与 `/image-proxy`、`/api/image-proxy`。
-- **只读缓存**：走 `respondReadJSON` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
+- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /battle/damage/batch`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
+- **请求体与分页保护**：`POST` / `PUT` / `PATCH` 请求体大小上限 `2 MiB`（超限返回 HTTP `200` + `code: 41300`）；所有列表接口显式传入的 `limit` 钳制在 `1..200`，负 `offset` 钳制为 `0`（未传 `limit` 仍按既有契约返回当前筛选下的全部行）；`POST /resolve-names` 每类数组上限 `200` 条。
 - **零值省略**：带 `omitempty` 的字段在零值时不出现。文档里的示例展示有值形态。
-- **资源定位**：宝可梦、招式、特性、道具的详情 `:id` 接受正整数主键或精确中文名 `name_zh`。列表定位接口（`/position`、反查）的 `:id` 必须是数字。
-- **非法 query 整数**：无法解析的数字 query 视为未传（回落默认值），不返回 400。
+- **资源定位**：宝可梦、招式、特性、道具的详情 `:id` 接受正整数主键或精确中文名 `name_zh`。列表定位接口（`/position`、反查）的 `:id` 必须是正整数。
+- **非法 query 整数**：无法解析的数字 query 视为未传（回落默认值），不返回错误。
 
-### 1.1 响应信封
+### 1.1 统一响应信封与业务码（ARCH-08）
+
+除二进制流（`GET`/`HEAD /image-proxy`）与健康探针（`GET /health`）外，**所有 JSON 接口（含未知路由、入参校验失败、业务异常与系统异常）统一返回 HTTP `200`** 与固定三字段信封 `{"code": number, "msg": string, "data": any}`：
 
 | 场景 | HTTP | Body |
 | --- | --- | --- |
-| 成功（单对象 / 无分页列表） | `200` | `{ "data": <T> }` |
-| 成功（传入 `limit` 的分页列表） | `200` | `{ "data": <T[]>, "offset": 0, "limit": 20, "hasMore": true }` |
-| 分页且服务层给出总数 | `200` | 在上一行基础上增加 `"total": 1025` |
-| 未传 `limit` | `200` | 只有 `{ "data": <T[]> }`，一次返回当前筛选下的全部行 |
-| 业务错误 | `400` / `404` / `500` / `503` | `{ "error": "..." }` |
+| 成功（单对象） | `200` | `{ "code": 0, "msg": "success", "data": <T> }` |
+| 成功（查无单条记录） | `200` | `{ "code": 0, "msg": "success", "data": null }` |
+| 成功（无分页列表 / 空列表） | `200` | `{ "code": 0, "msg": "success", "data": { "list": [...] } }` |
+| 成功（传入 `limit` 的分页列表） | `200` | `{ "code": 0, "msg": "success", "data": { "list": [...], "offset": 0, "limit": 20, "hasMore": true } }` |
+| 分页且服务层给出总数 | `200` | 在 `data` 对象内增加 `"total": 1025` |
+| 业务/入参/系统失败 | `200` | `{ "code": <非0>, "msg": "<可读中文提示>", "data": null }` |
 
-列表接口（图鉴 / 招式 / 特性 / 道具）用 `limit+1` 判断 `hasMore`，**不返回 `total`**。招式反查、特性反查在传入 `limit` 时**会返回 `total`**。客户端应以 `hasMore` 决定是否继续翻页。
+**统一业务码常量**（同步定义于 `backend/internal/api/response.go` 与 `frontend/shared-types/src/constants.ts`）：
+
+| `code` | 含义 | 说明 |
+| :---: | --- | --- |
+| `0` | 成功 | `msg` 固定 `"success"`；查无记录/空列表属于正常成功 |
+| `40000` | 入参校验失败 | 非法 ID、缺少必填项、非 JSON、数组条数超限等 |
+| `40400` | 未知路由 | 仅用于 `NoRoute` 未匹配路径 |
+| `41300` | 请求体过大 | 请求体超过 `2 MiB` |
+| `42200` | 业务异常 | 伤害计算规则/实体解析失败等业务层错误 |
+| `50000` | 系统异常 | 内部/数据库错误，服务端记日志，对外固定 `"服务内部异常，请稍后重试"` |
+| `50300` | 依赖不可用/超时 | 计算超时或请求取消 |
+
+列表接口（图鉴 / 招式 / 特性 / 道具）用 `limit+1` 判断 `hasMore`，**不返回 `total`**。招式反查、特性反查在传入 `limit` 时**会返回 `total`**。客户端应以 `data.hasMore` 决定是否继续翻页。
 
 `offset` 为 0 起算的跳过条数。`position` 为当前筛选排序下的 **0 起算下标**。
 
@@ -75,33 +91,34 @@
 | 分组 | 方法与路径 | 成功 `data` 类型 |
 | --- | --- | --- |
 | 系统 | `GET /health` | 无 `data` 信封，见 §3.1 |
-| 图鉴 | `GET /pokemon` | `PokemonListItem[]` |
+| 图鉴 | `GET /pokemon` | `{ list: PokemonListItem[], offset?, limit?, hasMore? }` |
 | | `GET /pokemon/cards` | 同 `GET /pokemon?view=card` |
 | | `GET /pokemon/table` | 同 `GET /pokemon?view=table` |
-| | `GET /pokemon/cards/:id/position` | `{ position }` |
-| | `GET /pokemon/:id` | `PokemonEntry` |
-| | `GET /pokemon/:id/summary` | `PokemonSummaryDetail` |
-| | `GET /pokemon/:id/evolution` | `EvolutionStep[]`（旁路 `pokemonId`） |
-| | `GET /pokemon/:id/learnset/meta` | `LearnsetMeta`（旁路 `pokemonId`） |
-| | `GET /pokemon/:id/learnset` | `LearnsetRecord[]`（旁路字段见 §3.6） |
-| | `GET /pokemon/:id/usage` | `PokemonUsageData` |
-| | `GET /pokemon/:id/usage/history` | `PokemonUsageRankHistoryData` |
-| Champions | `GET /champions/seasons` | `ChampionsSeasonSummary[]` |
-| | `GET /champions/seasons/:id/rules` | `ChampionsSeasonRules` |
-| 招式 | `GET /moves` | `MoveSummary[]` |
-| | `GET /moves/:id` | `MoveEntry` |
-| | `GET /moves/:id/position` | `{ position }` |
-| | `GET /moves/:id/pokemon` | `PokemonByMoveEntry[]` |
-| 特性 | `GET /abilities` | `AbilitySummary[]` |
-| | `GET /abilities/:id` | `AbilityEntry` |
-| | `GET /abilities/:id/position` | `{ position }` |
-| | `GET /abilities/:id/pokemon` | `PokemonByAbilityEntry[]` |
-| 道具 | `GET /items` | `ItemSummary[]` |
-| | `GET /items/:id` | `ItemEntry` |
-| | `GET /items/:id/position` | `{ position }` |
-| 场地 | `GET /field-effects` | `FieldEffectSummary[]` |
-| | `GET /field-effects/:id` | `FieldEffectDetail` |
+| | `GET /pokemon/cards/:id/position` | `{ position }` \| `null` |
+| | `GET /pokemon/:id` | `PokemonEntry` \| `null` |
+| | `GET /pokemon/:id/summary` | `PokemonSummaryDetail` \| `null` |
+| | `GET /pokemon/:id/evolution` | `{ list: EvolutionStep[], pokemonId }` \| `null` |
+| | `GET /pokemon/:id/learnset/meta` | `LearnsetMeta & { pokemonId }` \| `null` |
+| | `GET /pokemon/:id/learnset` | `{ list: LearnsetRecord[], pokemonId, ... }` \| `null` |
+| | `GET /pokemon/:id/usage` | `PokemonUsageData` \| `null` |
+| | `GET /pokemon/:id/usage/history` | `PokemonUsageRankHistoryData` \| `null` |
+| Champions | `GET /champions/seasons` | `{ list: ChampionsSeasonSummary[] }` |
+| | `GET /champions/seasons/:id/rules` | `ChampionsSeasonRules` \| `null` |
+| 招式 | `GET /moves` | `{ list: MoveSummary[], offset?, limit?, hasMore? }` |
+| | `GET /moves/:id` | `MoveEntry` \| `null` |
+| | `GET /moves/:id/position` | `{ position }` \| `null` |
+| | `GET /moves/:id/pokemon` | `{ list: PokemonByMoveEntry[], offset?, limit?, hasMore?, total? }` |
+| 特性 | `GET /abilities` | `{ list: AbilitySummary[], offset?, limit?, hasMore? }` |
+| | `GET /abilities/:id` | `AbilityEntry` \| `null` |
+| | `GET /abilities/:id/position` | `{ position }` \| `null` |
+| | `GET /abilities/:id/pokemon` | `{ list: PokemonByAbilityEntry[], offset?, limit?, hasMore?, total? }` |
+| 道具 | `GET /items` | `{ list: ItemSummary[], offset?, limit?, hasMore? }` |
+| | `GET /items/:id` | `ItemEntry` \| `null` |
+| | `GET /items/:id/position` | `{ position }` \| `null` |
+| 场地 | `GET /field-effects` | `{ list: FieldEffectSummary[] }` |
+| | `GET /field-effects/:id` | `FieldEffectDetail` \| `null` |
 | 对战 | `POST /battle/damage` | `DamageCalcResult` |
+| | `POST /battle/damage/batch` | `{ list: DamageCalcBatchItemResult[] }` |
 | 搜索 | `GET /search` | `GlobalSearchResults` |
 | | `POST /resolve-names` | `ResolveNamesResponse` |
 | 图片 | `GET` / `HEAD /image-proxy` | 图片字节，非 JSON |
@@ -168,24 +185,28 @@
 
 ```json
 {
-  "data": [
-    {
-      "id": 6,
-      "dexNumber": 6,
-      "nameZh": "喷火龙",
-      "nameEn": "Charizard",
-      "primaryType": "火",
-      "secondaryType": "飞行",
-      "image": { "url": "https://..." }
-    }
-  ],
-  "offset": 0,
-  "limit": 20,
-  "hasMore": true
+  "code": 0,
+  "msg": "success",
+  "data": {
+    "list": [
+      {
+        "id": 6,
+        "dexNumber": 6,
+        "nameZh": "喷火龙",
+        "nameEn": "Charizard",
+        "primaryType": "火",
+        "secondaryType": "飞行",
+        "image": { "url": "https://..." }
+      }
+    ],
+    "offset": 0,
+    "limit": 20,
+    "hasMore": true
+  }
 }
 ```
 
-错误：`500` `{ "error": "..." }`。
+内部错误返回 HTTP `200`、`code: 50000`。
 
 ### 3.3 `GET /pokemon/cards/:id/position`
 
@@ -284,12 +305,16 @@
 
 ```json
 {
-  "data": [/* EvolutionStep */],
-  "pokemonId": 6
+  "code": 0,
+  "msg": "success",
+  "data": {
+    "list": [/* EvolutionStep */],
+    "pokemonId": 6
+  }
 }
 ```
 
-无进化链时 `data` 为 `[]`。未找到物种：`404` `Pokemon not found`。
+无进化链时 `data.list` 为 `[]`。未找到物种时 `data` 为 `null`（`code: 0`）。
 
 ### 3.6 `GET /pokemon/:id/learnset/meta`
 
@@ -297,18 +322,20 @@
 
 ```json
 {
+  "code": 0,
+  "msg": "success",
   "data": {
+    "pokemonId": 6,
     "generations": [1, 9, 99],
     "forms": [/* LearnsetFormMeta */],
     "versionsByGen": { "9": [{ "code": "sv", "name": "朱·紫" }] }
-  },
-  "pokemonId": 6
+  }
 }
 ```
 
 **LearnsetFormMeta**：`formId`、`formType`、`formCategory`、`canonicalNameZh?`、`displayNameZh?`、`nameZh`、`nameEn?`、`isDefault`、`hasOwnMovesByGeneration?`（`{ "<generation>": true }`，表示该形态在该世代有自有招式）。
 
-前端筛选必须使用 `forms[].formId`。`generation = 99` 表示 Champions。
+前端筛选必须使用 `forms[].formId`。`generation = 99` 表示 Champions。未找到物种时 `data` 为 `null`（`code: 0`）。
 
 ### 3.7 `GET /pokemon/:id/learnset`
 
@@ -321,14 +348,14 @@
 | `version` | string | | 游戏版本代码；传空字符串也视为显式传入 |
 | `method` | string | | 学习方式 |
 | `search` | string | | 招式名搜索 |
-| `limit` | number | | 传入后才返回 `offset` / `limit` / `hasMore` |
+| `limit` | number | | 传入后才返回 `offset` / `limit` / `hasMore`（钳制 `1..200`） |
 | `offset` | number | `0` | `0` 时额外返回 `methodCounts` |
 
-响应**不是**纯 `{ data }`，招式数组放在 `data`，元信息与 `data` 平级：
+所有元信息与分页字段均收口于 `data` 对象内（未找到物种时 `data: null`）：
 
-| 字段 | 类型 | 说明 |
+| 字段（`data.*`） | 类型 | 说明 |
 | --- | --- | --- |
-| `data` | LearnsetRecord[] | |
+| `list` | LearnsetRecord[] | 招式列表 |
 | `pokemonId` | number | |
 | `generation` | number | |
 | `formId` | number | 请求的形态 |
@@ -547,7 +574,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 **MoveCalcInput**：`id`、`name`、`isCrit`、`hits?`、`timesUsed?`、`timesUsedWithMetronome?`、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`、`overrides.type`、`overrides.category`。
 
-**FieldCalcInput**：`gameType`（`Singles` / `Doubles`）、`weather`、`terrain`、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
+**FieldCalcInput**：`gameType`（`Singles` / `Doubles`，不区分大小写）、`weather`、`terrain`、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
 
 **SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`。
 
@@ -566,7 +593,30 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `breakdown.stab` | boolean | |
 | `breakdown.factors` | DamageFactor[] | `name` `effect` `value?` `category` |
 
-非 JSON 对象：`400` `请求体必须是 JSON 对象`。缺必填字段：`400` `缺少必填字段：generation, attacker, defender, move`。攻/防都没有 `pokemonId` 与 `name`，或 `move` 没有 `id` 与 `name`，或传入 ID/名称无法解析出有效宝可梦/招式：`400` 对应中文提示。计算失败：`400`，`error` 为引擎错误原文。
+非 JSON 对象：`400` `请求体必须是 JSON 对象`。缺必填字段：`400` `缺少必填字段：generation, attacker, defender, move`。攻/防都没有 `pokemonId` 与 `name`，或 `move` 没有 `id` 与 `name`，或传入 ID/名称无法解析出有效宝可梦/招式：`400` 对应中文提示。计算失败：`400`，`error` 为引擎错误原文。计算超时或客户端断开：`504`。
+
+### 5.1.1 `POST /battle/damage/batch`
+
+`Content-Type: application/json`。单次批量执行 `1..64` 条伤害计算，后端复用单个有界 `goja` VM 槽位顺序计算，单条失败不中断整批。
+
+**请求体**
+
+```json
+{
+  "items": [
+    { "generation": 0, "attacker": { ... }, "defender": { ... }, "move": { ... }, "field": { "gameType": "doubles" } }
+  ]
+}
+```
+
+**成功 `200` 的 `data`：`{ list: DamageCalcBatchItemResult[] }`**（`list` 长度与顺序和输入 `items` 一一对应）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `data` | DamageCalcResult? | 该条计算成功时返回 |
+| `error` | string? | 该条校验或计算失败时的错误提示 |
+
+错误信封均为 HTTP `200`：参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；引擎业务错误 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
 
 ### 5.2 `GET /search`
 
@@ -611,7 +661,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 **Query**：`url`（必填，原始图片 URL，需 URL 编码）。
 
-约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅 80/443；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。响应内容按二进制魔数校验，仅允许安全位图格式（`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`），拒绝 `image/svg+xml` 与伪造 `Content-Type` 的非图片响应。
+约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅 80/443；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。代理会规范化剥离 52Poké 静态图 URL 的 query 与 fragment（防随机参数穿透缓存 DoS）；按客户端 IP 做令牌桶限流（默认 30 req/s，突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配，超限返回 `429`）。响应内容按二进制魔数校验，仅允许安全位图格式（`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`），拒绝 `image/svg+xml` 与伪造 `Content-Type` 的非图片响应。上游拉取受全局并发信号量限制（默认 `6`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配，超限时按最久修改时间淘汰至 80% 水位）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体，`GET` 流式输出。
 
 成功：响应体为图片字节（HEAD 无 body）。响应头：
 

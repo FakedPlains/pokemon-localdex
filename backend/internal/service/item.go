@@ -49,25 +49,26 @@ func toItemSummary(it store.ItemModel) ItemSummary {
 // ── Service Methods ──
 
 func (s *Service) ListItems(ctx context.Context, filters ItemListFilters) (Paginated[ItemSummary], error) {
+	offset, limit := normalizePagination(filters.Offset, filters.Limit)
 	var fetchLimit *int
-	if filters.Limit != nil {
-		n := *filters.Limit + 1
+	if limit != nil {
+		n := *limit + 1
 		fetchLimit = &n
 	}
 	rows, err := s.store.ListItems(ctx, store.ItemQueryFilter{
 		Query:    filters.Query,
 		Category: filters.Category,
 		Limit:    fetchLimit,
-		Offset:   filters.Offset,
+		Offset:   offset,
 	})
 	if err != nil {
 		return Paginated[ItemSummary]{}, err
 	}
 
 	hasMore := false
-	if filters.Limit != nil && len(rows) > *filters.Limit {
+	if limit != nil && len(rows) > *limit {
 		hasMore = true
-		rows = rows[:*filters.Limit]
+		rows = rows[:*limit]
 	}
 
 	items := make([]ItemSummary, 0, len(rows))

@@ -23,6 +23,7 @@ type pokemonListRow struct {
 // queryFilteredPokemon executes single-table store queries and performs cross-table filtering/sorting in Go.
 // When paginate is true and no cross-table filter/sort is active, LIMIT/OFFSET is pushed down to SQL directly.
 func (s *Service) queryFilteredPokemon(ctx context.Context, filters PokemonListFilters, paginate bool) (Paginated[pokemonListRow], error) {
+	filters.Offset, filters.Limit = normalizePagination(filters.Offset, filters.Limit)
 	canDBPaginate := paginate &&
 		filters.ChampionsSeasonID == nil &&
 		len(filters.Types) == 0 &&

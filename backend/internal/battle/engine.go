@@ -4,7 +4,9 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,6 +17,11 @@ import (
 
 //go:embed smogon_bundle.js
 var smogonBundleJS string
+
+const (
+	defaultVMPoolSize = 1
+	maxVMPoolSize     = 8
+)
 
 var (
 	compiledProgram *goja.Program
@@ -27,14 +34,123 @@ type vmInstance struct {
 	calc goja.Callable
 }
 
-var vmPool = sync.Pool{
-	New: func() any {
-		inst, err := newVM()
-		if err != nil {
-			return err
-		}
-		return inst
-	},
+// boundedVMPool maintains a fixed number of warm goja.Runtime slots instead of sync.Pool.
+// Why: sync.Pool has no concurrency cap (16 concurrent requests spin up 16 heavy JS runtimes
+// simultaneously) and gets evicted on every GC cycle under memory pressure, causing a
+// CPU/OOM death spiral on 1C1G hosts. Slots hold nil until lazily initialized or after
+// discarding a poisoned runtime.
+type boundedVMPool struct {
+	slots chan *vmInstance
+}
+
+func newBoundedVMPool(size int) *boundedVMPool {
+	size = clampPoolSize(size)
+	slots := make(chan *vmInstance, size)
+	for i := 0; i < size; i++ {
+		slots <- nil
+	}
+	return &boundedVMPool{slots: slots}
+}
+
+func clampPoolSize(size int) int {
+	if size < 1 {
+		return defaultVMPoolSize
+	}
+	if size > maxVMPoolSize {
+		return maxVMPoolSize
+	}
+	return size
+}
+
+func resolveEnvPoolSize() int {
+	raw := strings.TrimSpace(os.Getenv("BATTLE_VM_POOL_SIZE"))
+	if raw == "" {
+		return defaultVMPoolSize
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return defaultVMPoolSize
+	}
+	return clampPoolSize(n)
+}
+
+var (
+	vmPoolMu    sync.RWMutex
+	activePool  *boundedVMPool
+)
+
+func getVMPool() *boundedVMPool {
+	vmPoolMu.RLock()
+	p := activePool
+	vmPoolMu.RUnlock()
+	if p != nil {
+		return p
+	}
+	vmPoolMu.Lock()
+	defer vmPoolMu.Unlock()
+	if activePool == nil {
+		activePool = newBoundedVMPool(resolveEnvPoolSize())
+	}
+	return activePool
+}
+
+// ConfigurePool replaces the active bounded goja VM pool with the requested slot count (clamped to 1..8).
+// Call during process startup (or in tests) before traffic arrives.
+func ConfigurePool(size int) int {
+	clamped := clampPoolSize(size)
+	vmPoolMu.Lock()
+	activePool = newBoundedVMPool(clamped)
+	vmPoolMu.Unlock()
+	return clamped
+}
+
+// PoolSize returns the configured slot capacity of the active goja VM pool.
+func PoolSize() int {
+	return cap(getVMPool().slots)
+}
+
+func (p *boundedVMPool) acquire(ctx context.Context) (*vmInstance, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var inst *vmInstance
+	select {
+	case inst = <-p.slots:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if inst != nil {
+		return inst, nil
+	}
+	created, err := newVM()
+	if err != nil {
+		// Always return the slot even if initialization fails so capacity never leaks.
+		p.slots <- nil
+		return nil, err
+	}
+	return created, nil
+}
+
+func (p *boundedVMPool) release(inst *vmInstance, poisoned bool) {
+	if poisoned || inst == nil {
+		// Discard poisoned/interrupted VM and return an empty slot for lazy recreation.
+		p.slots <- nil
+		return
+	}
+	inst.rt.ClearInterrupt()
+	p.slots <- inst
+}
+
+// Warmup compiles smogon_bundle.js and initializes one warm goja.Runtime in the active pool
+// so the first user request avoids cold-start latency and memory spikes.
+func Warmup(ctx context.Context) error {
+	pool := getVMPool()
+	inst, err := pool.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	pool.release(inst, false)
+	return nil
 }
 
 func getCompiledProgram() (*goja.Program, error) {
@@ -47,18 +163,61 @@ func getCompiledProgram() (*goja.Program, error) {
 func newVM() (*vmInstance, error) {
 	prog, err := getCompiledProgram()
 	if err != nil {
-		return nil, fmt.Errorf("compile smogon bundle: %w", err)
+		return nil, fmt.Errorf("%w: compile smogon bundle: %v", ErrInternal, err)
 	}
 	rt := goja.New()
 	if _, err := rt.RunProgram(prog); err != nil {
-		return nil, fmt.Errorf("init smogon bundle: %w", err)
+		return nil, fmt.Errorf("%w: init smogon bundle: %v", ErrInternal, err)
 	}
 	fnVal := rt.Get("__localdexCalc")
 	fn, ok := goja.AssertFunction(fnVal)
 	if !ok {
-		return nil, fmt.Errorf("__localdexCalc is not a function")
+		return nil, fmt.Errorf("%w: __localdexCalc is not a function", ErrInternal)
 	}
 	return &vmInstance{rt: rt, calc: fn}, nil
+}
+
+// execCalcInVM runs __localdexCalc inside a single VM with ctx cancellation wired to rt.Interrupt
+// and panic recovery. Any JS error, interrupt, or panic marks the VM as poisoned so the caller
+// discards it instead of returning potentially mutated JS state to the pool.
+func execCalcInVM(ctx context.Context, inst *vmInstance, payloadBytes []byte) (jsResp *jsCalcResponse, poisoned bool, err error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, false, ctxErr
+	}
+
+	stopInterrupt := context.AfterFunc(ctx, func() {
+		inst.rt.Interrupt("calculation cancelled")
+	})
+	defer stopInterrupt()
+
+	defer func() {
+		if r := recover(); r != nil {
+			poisoned = true
+			err = fmt.Errorf("%w: damage engine panic: %v", ErrInternal, r)
+		}
+	}()
+
+	val, callErr := inst.calc(goja.Undefined(), inst.rt.ToValue(string(payloadBytes)))
+	if callErr != nil {
+		poisoned = true
+		var interrupted *goja.InterruptedError
+		if errors.As(callErr, &interrupted) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, true, ctxErr
+			}
+			return nil, true, fmt.Errorf("伤害计算已中断")
+		}
+		if jsErr, ok := callErr.(*goja.Exception); ok {
+			return nil, true, fmt.Errorf("%s", jsErr.Value().String())
+		}
+		return nil, true, callErr
+	}
+
+	var parsed jsCalcResponse
+	if uErr := json.Unmarshal([]byte(val.String()), &parsed); uErr != nil {
+		return nil, false, fmt.Errorf("unmarshal calc response: %w", uErr)
+	}
+	return &parsed, false, nil
 }
 
 type jsRawDesc struct {
@@ -216,7 +375,7 @@ func buildPokemonOpts(poke *PokemonCalcInput, abilityEn, itemEn string) map[stri
 	return opts
 }
 
-func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLookup) (*DamageCalcResult, error) {
+func prepareCalcPayload(ctx context.Context, input DamageCalcInput, lookup NameLookup) ([]byte, error) {
 	if input.Generation == nil || input.Attacker == nil || input.Defender == nil || input.Move == nil {
 		return nil, fmt.Errorf("缺少必填字段：generation, attacker, defender, move")
 	}
@@ -239,7 +398,7 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 		Name:      input.Attacker.Name,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("解析攻击方宝可梦失败: %w", err)
+		return nil, fmt.Errorf("%w: resolve attacker pokemon: %v", ErrInternal, err)
 	}
 	if atkNameEn == "" {
 		atkNameEn = strings.TrimSpace(input.Attacker.Name)
@@ -264,7 +423,7 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 		Name:      input.Defender.Name,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("解析防守方宝可梦失败: %w", err)
+		return nil, fmt.Errorf("%w: resolve defender pokemon: %v", ErrInternal, err)
 	}
 	if defNameEn == "" {
 		defNameEn = strings.TrimSpace(input.Defender.Name)
@@ -285,7 +444,7 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 
 	moveNameEn, err := lookup.EntityNameEn(ctx, "move", string(input.Move.ID), input.Move.Name)
 	if err != nil {
-		return nil, fmt.Errorf("解析招式失败: %w", err)
+		return nil, fmt.Errorf("%w: resolve move: %v", ErrInternal, err)
 	}
 	if moveNameEn == "" {
 		moveNameEn = strings.TrimSpace(input.Move.Name)
@@ -344,7 +503,7 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 		"gameType": "Singles",
 	}
 	if input.Field != nil {
-		if input.Field.GameType == "doubles" {
+		if strings.EqualFold(input.Field.GameType, "doubles") {
 			fieldOpts["gameType"] = "Doubles"
 		}
 		if w, ok := weatherKeyToEn[input.Field.Weather]; ok {
@@ -385,30 +544,12 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 	if err != nil {
 		return nil, fmt.Errorf("marshal calc request: %w", err)
 	}
+	return payloadBytes, nil
+}
 
-	// Execute in pooled goja runtime
-	pooled := vmPool.Get()
-	if errVal, ok := pooled.(error); ok {
-		return nil, errVal
-	}
-	inst := pooled.(*vmInstance)
-	defer vmPool.Put(inst)
-
-	val, err := inst.calc(goja.Undefined(), inst.rt.ToValue(string(payloadBytes)))
-	if err != nil {
-		if jsErr, ok := err.(*goja.Exception); ok {
-			return nil, fmt.Errorf("%s", jsErr.Value().String())
-		}
-		return nil, err
-	}
-
-	var jsResp jsCalcResponse
-	if err := json.Unmarshal([]byte(val.String()), &jsResp); err != nil {
-		return nil, fmt.Errorf("unmarshal calc response: %w", err)
-	}
-
-	breakdown := buildBreakdown(ctx, &jsResp, &input, lookup)
-	descZh := buildChineseDescription(&jsResp, &input)
+func assembleCalcResult(ctx context.Context, jsResp *jsCalcResponse, input *DamageCalcInput, lookup NameLookup) *DamageCalcResult {
+	breakdown := buildBreakdown(ctx, jsResp, input, lookup)
+	descZh := buildChineseDescription(jsResp, input)
 
 	return &DamageCalcResult{
 		Min:           jsResp.Min,
@@ -421,7 +562,90 @@ func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLook
 		DescriptionZh: descZh,
 		DamageRolls:   jsResp.DamageRolls,
 		Breakdown:     breakdown,
-	}, nil
+	}
+}
+
+func CalculateDamage(ctx context.Context, input DamageCalcInput, lookup NameLookup) (*DamageCalcResult, error) {
+	payloadBytes, err := prepareCalcPayload(ctx, input, lookup)
+	if err != nil {
+		return nil, err
+	}
+
+	pool := getVMPool()
+	inst, err := pool.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	jsResp, poisoned, err := execCalcInVM(ctx, inst, payloadBytes)
+	pool.release(inst, poisoned)
+	if err != nil {
+		return nil, err
+	}
+
+	return assembleCalcResult(ctx, jsResp, &input, lookup), nil
+}
+
+// CalculateDamageBatch evaluates up to MaxBatchSize damage calculations sequentially
+// while holding a single warm VM slot, isolating per-item errors so one invalid item
+// never aborts the batch and discarding/recreating the VM if an item poisons it.
+func CalculateDamageBatch(ctx context.Context, inputs []DamageCalcInput, lookup NameLookup) ([]DamageCalcBatchItemResult, error) {
+	if len(inputs) == 0 {
+		return make([]DamageCalcBatchItemResult, 0), nil
+	}
+	if len(inputs) > MaxBatchSize {
+		return nil, fmt.Errorf("单次批量计算最多支持 %d 条", MaxBatchSize)
+	}
+
+	results := make([]DamageCalcBatchItemResult, len(inputs))
+	pool := getVMPool()
+	inst, err := pool.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	poisoned := false
+	defer func() {
+		if inst != nil {
+			pool.release(inst, poisoned)
+		}
+	}()
+
+	for i := range inputs {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		payloadBytes, prepErr := prepareCalcPayload(ctx, inputs[i], lookup)
+		if prepErr != nil {
+			results[i] = DamageCalcBatchItemResult{Error: prepErr.Error()}
+			continue
+		}
+
+		if inst == nil {
+			inst, err = pool.acquire(ctx)
+			if err != nil {
+				return nil, err
+			}
+			poisoned = false
+		}
+
+		jsResp, itemPoisoned, calcErr := execCalcInVM(ctx, inst, payloadBytes)
+		if itemPoisoned {
+			pool.release(inst, true)
+			inst = nil
+			poisoned = false
+		}
+		if calcErr != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			results[i] = DamageCalcBatchItemResult{Error: calcErr.Error()}
+			continue
+		}
+		results[i] = DamageCalcBatchItemResult{
+			Data: assembleCalcResult(ctx, jsResp, &inputs[i], lookup),
+		}
+	}
+
+	return results, nil
 }
 
 func formatFloatCompact(v float64) string {
@@ -650,7 +874,7 @@ func buildBreakdown(ctx context.Context, resp *jsCalcResponse, input *DamageCalc
 
 	// 11. Screens
 	screenVal := screenSingles
-	if input.Field != nil && input.Field.GameType == "doubles" {
+	if input.Field != nil && strings.EqualFold(input.Field.GameType, "doubles") {
 		screenVal = screenDoubles
 	}
 	if rawDesc.IsReflect {

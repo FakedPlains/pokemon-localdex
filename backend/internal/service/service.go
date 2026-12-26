@@ -3,18 +3,32 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
 
+	"github.com/fakedplains/pokemon-localdex/internal/battle"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 )
 
 // Service encapsulates all business logic, cross-table assembly, DTO mapping,
 // and battle engine orchestration above the single-table store layer.
 type Service struct {
-	store *store.Store
+	store             *store.Store
+	nameCache         *ttlCache[string]
+	modifierCache     *ttlCache[*battle.DamageModifierInfo]
+	usageCache        *ttlCache[*PokemonUsageData]
+	searchCache       *ttlCache[GlobalSearchResults]
+	resolveIndexCache *ttlCache[any]
 }
 
 func New(st *store.Store) *Service {
-	return &Service{store: st}
+	return &Service{
+		store:             st,
+		nameCache:         newTTLCache[string](10*time.Minute, 2048),
+		modifierCache:     newTTLCache[*battle.DamageModifierInfo](10*time.Minute, 1024),
+		usageCache:        newTTLCache[*PokemonUsageData](5*time.Minute, 256),
+		searchCache:       newTTLCache[GlobalSearchResults](60*time.Second, 256),
+		resolveIndexCache: newTTLCache[any](10*time.Minute, 8),
+	}
 }
 
 func (s *Service) Ping(ctx context.Context) error {
@@ -154,10 +168,24 @@ func containsCaseFold(s, substr string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
 }
 
-func paginateSlice[T any](all []T, offset int, limit *int) Paginated[T] {
+// normalizePagination clamps negative offsets to 0 and non-positive limits to 1
+// so service callers can never trigger negative slice bounds panics or limit=0 loops.
+func normalizePagination(offset int, limit *int) (int, *int) {
 	if offset < 0 {
 		offset = 0
 	}
+	if limit == nil {
+		return offset, nil
+	}
+	v := *limit
+	if v <= 0 {
+		v = 1
+	}
+	return offset, &v
+}
+
+func paginateSlice[T any](all []T, offset int, limit *int) Paginated[T] {
+	offset, limit = normalizePagination(offset, limit)
 	if limit == nil {
 		if offset >= len(all) {
 			return Paginated[T]{Items: make([]T, 0), HasMore: false}

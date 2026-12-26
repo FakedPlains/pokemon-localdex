@@ -55,7 +55,7 @@ export default function MoveDetailPage() {
     if (!detail?.id) return
     setPokemonLoading(true)
     fetchPokemonByMove(detail.id, { limit: 30 }).then(res => {
-      setPokemonList(res.data || [])
+      setPokemonList(res.data?.list || [])
       setPokemonLoading(false)
     }).catch(() => setPokemonLoading(false))
   }, [detail?.id])

@@ -408,3 +408,17 @@ export function calcTypeEffectiveness(moveType: string | number, defPrimaryType:
 
   return mult;
 }
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 统一 API 业务码（ARCH-08，与 backend/internal/api/response.go 1:1 对齐）
+// ══════════════════════════════════════════════════════════════════════════════
+
+export const API_CODE = {
+  OK: 0,
+  INVALID_PARAM: 40000,
+  NOT_FOUND: 40400,
+  PAYLOAD_TOO_LARGE: 41300,
+  BUSINESS_ERROR: 42200,
+  INTERNAL_ERROR: 50000,
+  SERVICE_UNAVAILABLE: 50300,
+} as const;

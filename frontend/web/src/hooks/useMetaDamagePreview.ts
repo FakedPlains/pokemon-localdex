@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PokemonCardSummary, PokemonUsageData } from "@pokemon-localdex/store-types";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi, type ListData, type PaginatedListData } from "../utils/api.js";
+import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { batchExecute, determineKO, describeKO, type KOResult } from "../utils/koCalculation.ts";
 import { buildMemberPatchFromUsage } from "../utils/usagePreset.ts";
 import { pickDamagingUsageMoves } from "../utils/usageLearnset.ts";
@@ -69,7 +70,19 @@ interface CachedOpponentEntry {
   usageError?: string;
 }
 
+interface BatchDamageItemResponse {
+  data?: {
+    minPercent?: number;
+    maxPercent?: number;
+    damageRolls?: number[];
+    defenderHp?: number;
+  };
+  error?: string;
+}
+
 const IVS = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
+const DAMAGE_BATCH_CHUNK_SIZE = 64;
+const META_USAGE_FETCH_CONCURRENCY = 3;
 
 const EMPTY_COUNTS: MetaDamageSummaryCounts = {
   ohko: 0,
@@ -100,8 +113,8 @@ async function getCachedMetaOpponents(
       view: "card",
       limit: String(fetchLimit),
     });
-    const listResp = await unifiedApi<PokemonCardSummary[]>(`/pokemon?${params.toString()}`);
-    const cards = listResp.data || [];
+    const listResp = await unifiedApi<PaginatedListData<PokemonCardSummary>>(`/pokemon?${params.toString()}`);
+    const cards = listResp.data?.list || [];
     if (cards.length === 0) return [];
 
     return batchExecute(
@@ -109,9 +122,12 @@ async function getCachedMetaOpponents(
         const usageParams = new URLSearchParams({ seasonId, format });
         if (card.formId) usageParams.set("formId", String(card.formId));
         try {
-          const usageResp = await unifiedApi<PokemonUsageData>(
+          const usageResp = await unifiedApi<PokemonUsageData | null>(
             `/pokemon/${card.id}/usage?${usageParams.toString()}`,
           );
+          if (!usageResp.data) {
+            return { card, usage: null, usageError: "无使用率配置" };
+          }
           return { card, usage: usageResp.data };
         } catch (err) {
           return {
@@ -121,7 +137,7 @@ async function getCachedMetaOpponents(
           };
         }
       }),
-      6,
+      META_USAGE_FETCH_CONCURRENCY,
     );
   })().catch((err) => {
     metaOpponentsCache.delete(key);
@@ -241,10 +257,15 @@ export function useMetaDamagePreview() {
     error: null,
     fingerprint: "",
   });
-  const runIdRef = useRef(0);
+  const requestGuardRef = useRef(createLatestRequestGuard());
+
+  useEffect(() => {
+    const guard = requestGuardRef.current;
+    return () => guard.invalidate();
+  }, []);
 
   const reset = useCallback(() => {
-    runIdRef.current += 1;
+    requestGuardRef.current.invalidate();
     setState({
       mode: null,
       loading: false,
@@ -264,7 +285,7 @@ export function useMetaDamagePreview() {
     self: MetaDamageSelfConfig;
     limit?: number;
   }) => {
-    const runId = ++runIdRef.current;
+    const token = requestGuardRef.current.next();
     const limit = opts.limit ?? 10;
     const fingerprint = buildMetaDamageFingerprint(opts.self, opts.mode, opts.seasonId, opts.format);
     setState({
@@ -280,6 +301,8 @@ export function useMetaDamagePreview() {
 
     try {
       const cached = await getCachedMetaOpponents(opts.seasonId, opts.format, limit + 2);
+      if (!token.isCurrent()) return;
+
       const opponents = cached
         .filter(
           ({ card }) =>
@@ -291,13 +314,9 @@ export function useMetaDamagePreview() {
         .slice(0, limit);
 
       if (opponents.length === 0) {
-        if (runId !== runIdRef.current) return;
         setState((prev) => ({ ...prev, loading: false, error: "当前赛季没有可对战的主流对手" }));
         return;
       }
-
-      if (runId !== runIdRef.current) return;
-      setState((prev) => ({ ...prev, progress: { current: 0, total: opponents.length } }));
 
       const selfMoves = opts.self.moves.filter((m) => m.nameZh);
       if (opts.mode === "atk" && selfMoves.length === 0) {
@@ -305,126 +324,153 @@ export function useMetaDamagePreview() {
         return;
       }
 
-      let done = 0;
-      const rows = await batchExecute(
-        opponents.map(({ card: opponent, usage, usageError }) => async (): Promise<MetaDamageRow> => {
-          if (!usage) {
-            done += 1;
-            if (runId === runIdRef.current) {
-              setState((prev) => ({ ...prev, progress: { current: done, total: opponents.length } }));
-            }
-            return {
-              pokemonId: opponent.id,
-              formId: opponent.formId,
-              nameZh: opponent.formName || opponent.nameZh,
-              rank: opponent.usageRank,
-              imageUrl: opponent.image?.url,
-              best: null,
-              moves: [],
-              error: usageError || "无使用率配置",
-            };
-          }
+      setState((prev) => ({ ...prev, progress: { current: 0, total: opponents.length } }));
 
-          const patch = buildMemberPatchFromUsage(usage, { isChampions: true, spreadIndex: 0 });
-          const oppMember = {
-            pokemonId: opponent.id,
-            formId: opponent.formId,
-            nameZh: opponent.formName || opponent.nameZh,
-            nature: patch.nature,
-            sps: patch.sps,
-            abilityId: patch.abilityId,
-            abilityName: patch.abilityName,
-            itemId: patch.itemId,
-            itemName: patch.itemName,
-          };
-          const selfMember = {
-            pokemonId: opts.self.pokemonId,
-            formId: opts.self.formId,
-            nameZh: opts.self.nameZh,
-            nature: opts.self.nature,
-            sps: opts.self.sps,
-            abilityId: opts.self.abilityId,
-            abilityName: opts.self.abilityName,
-            itemId: opts.self.itemId,
-            itemName: opts.self.itemName,
-          };
+      const selfMember = {
+        pokemonId: opts.self.pokemonId,
+        formId: opts.self.formId,
+        nameZh: opts.self.nameZh,
+        nature: opts.self.nature,
+        sps: opts.self.sps,
+        abilityId: opts.self.abilityId,
+        abilityName: opts.self.abilityName,
+        itemId: opts.self.itemId,
+        itemName: opts.self.itemName,
+      };
+      const gameType = opts.format === "single" ? "singles" : "doubles";
 
-          const moveList = opts.mode === "atk"
-            ? selfMoves
-            : pickDamagingUsageMoves(usage.moves, 4).map((m) => ({
-              id: m.id,
-              nameZh: m.nameZh,
-              type: m.type,
-            }));
+      const rows: MetaDamageRow[] = new Array(opponents.length);
+      interface BatchJob {
+        rowIndex: number;
+        moveName: string;
+        moveType?: string;
+        payload: Record<string, unknown>;
+      }
+      const jobs: BatchJob[] = [];
 
-          const moveResults = await Promise.all(
-            moveList.map(async (move): Promise<MetaDamageMoveResult> => {
-              try {
-                const payload = {
-                  generation: 0,
-                  attacker: toCalcSide(opts.mode === "atk" ? selfMember : oppMember),
-                  defender: toCalcSide(opts.mode === "atk" ? oppMember : selfMember),
-                  move: { id: move.id ? String(move.id) : "", name: move.nameZh },
-                  field: { gameType: opts.format === "single" ? "Singles" : "Doubles" },
-                };
-                const calcResp = await unifiedApi<{
-                  minPercent?: number;
-                  maxPercent?: number;
-                  damageRolls?: number[];
-                  defenderHp?: number;
-                }>("/battle/damage", {
-                  method: "POST",
-                  body: JSON.stringify(payload),
-                });
-                const data = calcResp.data || {};
-                const rolls = Array.isArray(data.damageRolls) ? data.damageRolls : [];
-                const hp = Number(data.defenderHp || 0);
-                const koResult = rolls.length > 0 && hp > 0 ? determineKO(rolls, hp) : null;
-                return {
-                  moveName: move.nameZh,
-                  moveType: move.type,
-                  minPercent: Number(data.minPercent || 0),
-                  maxPercent: Number(data.maxPercent || 0),
-                  koText: describeKO(koResult),
-                  koResult,
-                };
-              } catch (err) {
-                return {
-                  moveName: move.nameZh,
-                  moveType: move.type,
-                  minPercent: 0,
-                  maxPercent: 0,
-                  koText: err instanceof Error ? err.message : "计算失败",
-                  koResult: null,
-                };
-              }
-            }),
-          );
-
-          done += 1;
-          if (runId === runIdRef.current) {
-            setState((prev) => ({ ...prev, progress: { current: done, total: opponents.length } }));
-          }
-
-          return {
+      opponents.forEach(({ card: opponent, usage, usageError }, rowIndex) => {
+        if (!usage) {
+          rows[rowIndex] = {
             pokemonId: opponent.id,
             formId: opponent.formId,
             nameZh: opponent.formName || opponent.nameZh,
             rank: opponent.usageRank,
             imageUrl: opponent.image?.url,
-            opponentSet: {
-              itemName: patch.itemName,
-              abilityName: patch.abilityName,
-              nature: patch.nature,
-            },
-            best: pickBest(moveResults),
-            moves: moveResults,
+            best: null,
+            moves: [],
+            error: usageError || "无使用率配置",
           };
-        }),
-        4,
-      );
+          return;
+        }
 
-      if (runId !== runIdRef.current) return;
+        const patch = buildMemberPatchFromUsage(usage, { isChampions: true, spreadIndex: 0 });
+        const oppMember = {
+          pokemonId: opponent.id,
+          formId: opponent.formId,
+          nameZh: opponent.formName || opponent.nameZh,
+          nature: patch.nature,
+          sps: patch.sps,
+          abilityId: patch.abilityId,
+          abilityName: patch.abilityName,
+          itemId: patch.itemId,
+          itemName: patch.itemName,
+        };
+
+        const moveList = opts.mode === "atk"
+          ? selfMoves
+          : pickDamagingUsageMoves(usage.moves, 4).map((m) => ({
+            id: m.id,
+            nameZh: m.nameZh,
+            type: m.type,
+          }));
+
+        rows[rowIndex] = {
+          pokemonId: opponent.id,
+          formId: opponent.formId,
+          nameZh: opponent.formName || opponent.nameZh,
+          rank: opponent.usageRank,
+          imageUrl: opponent.image?.url,
+          opponentSet: {
+            itemName: patch.itemName,
+            abilityName: patch.abilityName,
+            nature: patch.nature,
+          },
+          best: null,
+          moves: [],
+        };
+
+        for (const move of moveList) {
+          jobs.push({
+            rowIndex,
+            moveName: move.nameZh,
+            moveType: move.type,
+            payload: {
+              generation: 0,
+              attacker: toCalcSide(opts.mode === "atk" ? selfMember : oppMember),
+              defender: toCalcSide(opts.mode === "atk" ? oppMember : selfMember),
+              move: { id: move.id ? String(move.id) : "", name: move.nameZh },
+              field: { gameType },
+            },
+          });
+        }
+      });
+
+      // Evaluate all opponent-move pairs in a single POST /battle/damage/batch request
+      // (chunked sequentially only when exceeding backend MaxBatchSize) to avoid
+      // concurrent goja runtime spikes on 1C1G servers.
+      const completedRowSet = new Set<number>();
+      for (let start = 0; start < jobs.length; start += DAMAGE_BATCH_CHUNK_SIZE) {
+        if (!token.isCurrent()) return;
+        const chunk = jobs.slice(start, start + DAMAGE_BATCH_CHUNK_SIZE);
+        const batchResp = await unifiedApi<ListData<BatchDamageItemResponse>>("/battle/damage/batch", {
+          method: "POST",
+          body: JSON.stringify({ items: chunk.map((j) => j.payload) }),
+          signal: token.signal,
+        });
+        if (!token.isCurrent()) return;
+
+        const batchItems = Array.isArray(batchResp.data?.list) ? batchResp.data.list : [];
+        chunk.forEach((job, idx) => {
+          const item = batchItems[idx];
+          if (!item || item.error || !item.data) {
+            rows[job.rowIndex].moves.push({
+              moveName: job.moveName,
+              moveType: job.moveType,
+              minPercent: 0,
+              maxPercent: 0,
+              koText: item?.error || "计算失败",
+              koResult: null,
+            });
+          } else {
+            const data = item.data;
+            const rolls = Array.isArray(data.damageRolls) ? data.damageRolls : [];
+            const hp = Number(data.defenderHp || 0);
+            const koResult = rolls.length > 0 && hp > 0 ? determineKO(rolls, hp) : null;
+            rows[job.rowIndex].moves.push({
+              moveName: job.moveName,
+              moveType: job.moveType,
+              minPercent: Number(data.minPercent || 0),
+              maxPercent: Number(data.maxPercent || 0),
+              koText: describeKO(koResult),
+              koResult,
+            });
+          }
+          completedRowSet.add(job.rowIndex);
+        });
+
+        setState((prev) => ({
+          ...prev,
+          progress: { current: Math.min(opponents.length, completedRowSet.size), total: opponents.length },
+        }));
+      }
+
+      for (const row of rows) {
+        if (row && row.moves.length > 0) {
+          row.best = pickBest(row.moves);
+        }
+      }
+
+      if (!token.isCurrent()) return;
       const { summary, counts } = computeSummary(opts.mode, rows);
       setState({
         mode: opts.mode,
@@ -437,7 +483,7 @@ export function useMetaDamagePreview() {
         fingerprint,
       });
     } catch (err) {
-      if (runId !== runIdRef.current) return;
+      if (!token.isCurrent() || isAbortError(err)) return;
       setState((prev) => ({
         ...prev,
         loading: false,

@@ -35,8 +35,8 @@ type ItemQueryFilter struct {
 
 func applyItemFilter(tx *gorm.DB, f ItemQueryFilter) *gorm.DB {
 	if f.Query != "" {
-		v := "%" + f.Query + "%"
-		tx = tx.Where("(name_zh LIKE ? OR name_ja LIKE ? OR LOWER(name_en) LIKE LOWER(?) OR effect_summary LIKE ?)", v, v, v, v)
+		v := likeContains(f.Query)
+		tx = tx.Where(`(name_zh LIKE ? ESCAPE '\' OR name_ja LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR effect_summary LIKE ? ESCAPE '\')`, v, v, v, v)
 	}
 	if f.Category != "" {
 		tx = tx.Where("category = ?", f.Category)
@@ -95,11 +95,11 @@ func (s *Store) ListAllItemsForResolve(ctx context.Context) ([]ItemModel, error)
 }
 
 func (s *Store) SearchItems(ctx context.Context, query string, limit int) ([]ItemModel, error) {
-	v := "%" + query + "%"
+	v := likeContains(query)
 	var rows []ItemModel
 	err := s.gdb.WithContext(ctx).
 		Select("id", "name_zh", "name_en", "effect_summary", "image_url").
-		Where("name_zh LIKE ? OR LOWER(name_en) LIKE LOWER(?) OR name_ja LIKE ? OR effect_summary LIKE ?", v, v, v, v).
+		Where(`name_zh LIKE ? ESCAPE '\' OR LOWER(name_en) LIKE LOWER(?) ESCAPE '\' OR name_ja LIKE ? ESCAPE '\' OR effect_summary LIKE ? ESCAPE '\'`, v, v, v, v).
 		Order("id ASC").
 		Limit(limit).
 		Find(&rows).Error

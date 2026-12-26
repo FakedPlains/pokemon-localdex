@@ -45,7 +45,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
       return unifiedApi(`/pokemon/${pokemonId}/learnset?generation=${latestGen}${formIdParam}`);
     }).then((r) => {
       if (cancelled || !r) return;
-      const entries = r.data || [];
+      const entries = r.data?.list || [];
       const seen = new Set();
       const list = [];
       for (const entry of entries) {
@@ -89,7 +89,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
         signal: controller.signal,
       }).then((r) => {
         if (cancelled) return;
-        setSearchResults((r.data || []).map((m) => ({
+        setSearchResults((r.data?.list || []).map((m) => ({
           value: m.nameZh || String(m.id),
           label: m.nameZh || String(m.id),
           moveId: m.id || null,
