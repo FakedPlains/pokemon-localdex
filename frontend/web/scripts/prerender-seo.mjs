@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOME_SEO, SEO_ROUTES } from "../src/seo/routes.js";
+import { HOME_SEO, SEO_ROUTES, SEO_ROUTES_BY_KEY } from "../src/seo/routes.js";
 import { buildSitemapXml, renderRouteHtml } from "../src/seo/prerenderHtml.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -28,10 +28,18 @@ for (const entry of SEO_ROUTES) {
   fs.writeFileSync(path.join(distDir, `${routeSlug}.html`), routeHtml, "utf8");
 }
 
+// Generate dist/pokemon.html for /pokemon?id=...&formId=... deep links so they still
+// return HTTP 200 when public/404.html disables Cloudflare Pages' implicit SPA fallback.
+// Marked noindex with canonical=/pokedex until FEAT-12 adds persistent per-pokemon URLs.
+const pokemonDeepLinkHtml = renderRouteHtml(templateHtml, SEO_ROUTES_BY_KEY.pokedex, {
+  robots: "noindex, follow",
+});
+fs.writeFileSync(path.join(distDir, "pokemon.html"), pokemonDeepLinkHtml, "utf8");
+
 // Keep dist/sitemap.xml generated from the same route registry.
 const sitemapXml = buildSitemapXml();
 fs.writeFileSync(path.join(distDir, "sitemap.xml"), sitemapXml, "utf8");
 
 console.log(
-  `[prerender-seo] Generated ${SEO_ROUTES.length} static route entry pages and sitemap.xml in ${distDir}`,
+  `[prerender-seo] Generated ${SEO_ROUTES.length} core static route pages, pokemon.html, and sitemap.xml in ${distDir}`,
 );

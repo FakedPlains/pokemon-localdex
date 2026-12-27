@@ -1,0 +1,4 @@
+# Cloudflare Pages 历史路径别名 301 重定向
+# 配合 public/404.html 关闭隐式 SPA 200 回退，避免缺失 /assets/* 响应被误判为 200 text/html。
+/ko /damage 301
+/typechart /pokedex 301

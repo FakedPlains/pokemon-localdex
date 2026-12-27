@@ -123,10 +123,12 @@ jobs:
             // Keep standalone runtime-config.js for diagnostics / compatibility.
             fs.writeFileSync("dist/runtime-config.js", `${configJs}\n`);
 
-            // Inline into dist/index.html and all prerendered dist/*.html entry pages to
-            // eliminate an extra render-blocking RTT and keep apiBaseUrl atomically synced.
+            // Inline into dist/index.html and all prerendered SPA entry pages (excluding static 404.html)
+            // to eliminate an extra render-blocking RTT and keep apiBaseUrl atomically synced.
             const path = require("path");
-            const htmlFiles = fs.readdirSync("dist").filter((f) => f.endsWith(".html"));
+            const htmlFiles = fs
+              .readdirSync("dist")
+              .filter((f) => f.endsWith(".html") && f !== "404.html");
             if (!htmlFiles.includes("index.html")) {
               console.error("Error: expected dist/index.html in Web SPA artifact.");
               process.exit(1);

@@ -181,9 +181,15 @@ test("renders route-specific SEO HTML and sitemap from index.html template", () 
     );
   }
 
+  const pokemonDeepLink = renderRouteHtml(templateHtml, SEO_ROUTES[0], {
+    robots: "noindex, follow",
+  });
+  assert.ok(pokemonDeepLink.includes('<meta name="robots" content="noindex, follow" />'));
+
   const sitemap = buildSitemapXml();
   assert.ok(sitemap.includes(`<loc>${SITE_ORIGIN}/</loc>`));
   for (const route of SEO_ROUTES) {
     assert.ok(sitemap.includes(`<loc>${SITE_ORIGIN}${route.path}</loc>`));
   }
+  assert.ok(!sitemap.includes("/pokemon<"));
 });

@@ -68,9 +68,10 @@ function replaceTag(html, pattern, replacement, label) {
 }
 
 /**
- * Injects route-specific SEO tags, JSON-LD, and <noscript> content into a built index.html template.
+ * Injects route-specific SEO tags, JSON-LD, optional robots directive, and <noscript>
+ * content into a built index.html template.
  */
-export function renderRouteHtml(templateHtml, entry) {
+export function renderRouteHtml(templateHtml, entry, options = {}) {
   const canonicalUrl = buildCanonicalUrl(entry.path);
   const title = escapeHtml(entry.title);
   const description = escapeHtml(entry.description);
@@ -80,6 +81,14 @@ export function renderRouteHtml(templateHtml, entry) {
 
   let html = templateHtml;
   html = replaceTag(html, /<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`, "<title>");
+  if (options.robots) {
+    const robotsTag = `<meta name="robots" content="${escapeHtml(options.robots)}" />`;
+    if (/<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i.test(html)) {
+      html = html.replace(/<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i, () => robotsTag);
+    } else {
+      html = html.replace(/<title>[\s\S]*?<\/title>/i, (match) => `${robotsTag}\n    ${match}`);
+    }
+  }
   html = replaceTag(
     html,
     /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
