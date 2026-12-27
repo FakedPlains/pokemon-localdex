@@ -314,7 +314,7 @@ export default function SideMovesPanel({
                         <span>PP {entry.movePP ?? "—"}</span>
                         <a
                           className="dex-side-move-detail-link"
-                          href={entry.moveId ? `#/moves?expand=${entry.moveId}` : "#/moves"}
+                          href={entry.moveId ? `/moves?expand=${entry.moveId}` : "/moves"}
                           onClick={(e) => e.stopPropagation()}
                         >
                           招式图鉴 ↗

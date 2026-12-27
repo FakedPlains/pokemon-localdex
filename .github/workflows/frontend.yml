@@ -112,7 +112,38 @@ jobs:
               console.error("Error: vars.PUBLIC_API_BASE_URL is required for Cloudflare Pages deployment.");
               process.exit(1);
             }
-            fs.writeFileSync("dist/runtime-config.js", `window.__LOCALDEX_CONFIG__ = ${JSON.stringify({ apiBaseUrl })};\n`);
+            if (!/^https?:\/\//i.test(apiBaseUrl)) {
+              console.error("Error: vars.PUBLIC_API_BASE_URL must start with http:// or https://.");
+              process.exit(1);
+            }
+            // Escape `<` so the serialized JSON can never break out of an inline <script> tag.
+            const serialized = JSON.stringify({ apiBaseUrl }).replace(/</g, "\\u003c");
+            const configJs = `window.__LOCALDEX_CONFIG__ = ${serialized};`;
+
+            // Keep standalone runtime-config.js for diagnostics / compatibility.
+            fs.writeFileSync("dist/runtime-config.js", `${configJs}\n`);
+
+            // Inline into dist/index.html and all prerendered SPA entry pages (excluding static 404.html)
+            // to eliminate an extra render-blocking RTT and keep apiBaseUrl atomically synced.
+            const path = require("path");
+            const htmlFiles = fs
+              .readdirSync("dist")
+              .filter((f) => f.endsWith(".html") && f !== "404.html");
+            if (!htmlFiles.includes("index.html")) {
+              console.error("Error: expected dist/index.html in Web SPA artifact.");
+              process.exit(1);
+            }
+            const scriptRe = /<script\s+src=["\x27]\.?\/runtime-config\.js["\x27]\s*><\/script>/;
+            for (const file of htmlFiles) {
+              const filePath = path.join("dist", file);
+              const html = fs.readFileSync(filePath, "utf8");
+              if (!scriptRe.test(html)) {
+                console.error(`Error: expected <script src="/runtime-config.js"></script> tag in ${filePath}.`);
+                process.exit(1);
+              }
+              fs.writeFileSync(filePath, html.replace(scriptRe, `<script>${configJs}</script>`));
+            }
+            console.log(`Injected inline runtime config into ${htmlFiles.length} HTML entry files.`);
           '
 
       - name: Deploy to Cloudflare Pages

@@ -15,6 +15,7 @@ import type {
   DisplayVariant,
 } from "../components/pokedex/types";
 import type { ImageAsset } from "@pokemon-localdex/store-types";
+import { parseExpandParam as parseExpandParamFromRouter } from "./router.ts";
 
 /* ─── 局部输入类型 ─── */
 
@@ -90,15 +91,11 @@ export function formatIntroducedGeneration(gen: number | string | null | undefin
 }
 
 /**
- * 从 hash 路由的 query string 中解析 expand 参数
- * 用于 #/moves?expand=123、#/abilities?expand=456 等场景
+ * 从当前路由 query string 中解析 expand 参数（兼容历史 #/moves?expand=123 格式）
+ * 用于 /moves?expand=123、/abilities?expand=456 等场景
  */
 export function parseExpandParam(): string | null {
-  const hash = window.location.hash || "";
-  const qIdx = hash.indexOf("?");
-  if (qIdx < 0) return null;
-  const params = new URLSearchParams(hash.slice(qIdx));
-  return params.get("expand") || null;
+  return parseExpandParamFromRouter();
 }
 
 export function normalizeTypeName(type: string | null | undefined): string {

@@ -46,8 +46,9 @@
 | `[ ]` | **FEAT-07** | P2 | **实战选出辅助（Team Preview 6v6 速查面板）**：双方 12 只速度线同屏对比 + 对手赛季主流配置摘要 + 点击跳入伤害计算器 | `frontend/web/src/` | `make build-web && make test-web` |
 | `[ ]` | **FEAT-08** | P2 | **环境 Meta 仪表盘与多赛季趋势**：热门双人/三人 Core 组合、全局道具/招式/特性热榜、跨赛季排名涨跌榜 | `backend/internal/store/champions.go`, `backend/internal/api/`, `frontend/web/src/` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-09** | P2 | **微信小程序功能对齐**：优先同步 Champions 对战数据（BattleTab）、速度线列表与队伍属性联防概览 | `frontend/miniprogram/` | `cd frontend && npm run build:weapp` |
-| `[ ]` | **FEAT-10** | P2 | **详情页排名趋势支持跨赛季与规则维度**：基于本次详情页排名折线图交互与大图弹窗升级（前端 `UsageRankPoint` 已预留 `seasonCode`/`regulationCode` 字段，当前 `/usage/history` 仅支持单 `seasonId`），后续新增后端按多赛季/规则维度聚合的历史排名查询接口（逐点返回赛季与规则标识），前端 `UsageRankPanel` 接入跨赛季/按规则切换与分段展示 | `backend/internal/{store,service,api}/`, `frontend/shared-types/`, `frontend/web/src/components/pokedex/UsageRankPanel.tsx` | `make test-go && make build-web && make test-web` |
+| `[x]` | **FEAT-10** | P2 | **详情页排名趋势支持跨赛季与规则维度**：已扩展 `GET /pokemon/:id/usage/history` 支持 `scope=season\|regulation\|all`（SQL `LIMIT` 窗口裁剪 + 单表 `GROUP BY` 真实全赛季摘要 `seasons`，逐点返回 `seasonId`/`seasonCode`/`regulationCode`），前端 `UsageRankPanel` 已接入本季/同规则/全部赛季切换、跨赛季分段底色与边界线、缺席空窗虚线桥接及各赛季完整表现摘要条 | `backend/internal/{store,service,api}/`, `frontend/shared-types/`, `frontend/web/src/components/pokedex/UsageRankPanel.tsx` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-11** | P3 | **顶栏右侧工具区扩展主题与多语言切换**：基于顶栏重构预留的 `.top-nav-utilities` 右侧工具位，后续接入浅色/深色主题切换与中/英/日多语言切换功能 | `frontend/web/src/App.jsx`, `frontend/web/src/styles/{base.css,nav.css}` | `make build-web && make test-web` + 浏览器视觉回归 |
+| `[ ]` | **FEAT-12** | P3 | **SEO 进阶：单宝可梦/单条目持久详情 URL、动态 Sitemap 与横版 OG 封面图**（来源：2026-12-27 Web SEO 挡位 A 改造约定后续项）：(1) 为宝可梦详情（如 `/pokedex/:id`）及招式/特性/道具提供持久可分享 URL 与实体级动态 TDK/Canonical，不再选中后抹回列表路径；(2) 补充生成覆盖全图鉴条目的动态 `sitemap.xml` 及按需边缘 meta 注入方案；(3) 制作 `1200×630` 专属横版社交分享封面图（`og-cover.png`）替代正方形 `site-icon.png` | `frontend/web/src/{utils/router.ts,pages/,seo/}`, `frontend/web/public/assets/` | `cd frontend && npm run check:web && npm run build:web` + 浏览器实测 |
 
 ### 2.3 数据模型与爬虫演进（`DATA-*`）
 
@@ -66,7 +67,7 @@
 | 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
 | :---: | :---: | :---: | --- | --- | --- |
 | `[ ]` | **ARCH-01** | P2 | **消除跨语言重复常量**：参照 `form_name_rules.json` 抽出性格/世代/游戏版本共享 JSON 单源，由 Go `//go:embed` 与 `frontend/shared-types` 共用 | `backend/internal/`, `frontend/shared-types/` | `make test-go && make test-web` |
-| `[x]` | **ARCH-02** | P2 | **Goja VM 池有界化、异常安全与超时保护**：已将 `sync.Pool` 替换为可配容量有界槽位池（默认 1，`BATTLE_VM_POOL_SIZE`）并启动预热；`inst.calc` 异常/panic 或 `ctx.Done()` 中断时销毁污染 VM 并归还空槽位 | `backend/internal/battle/engine.go`, `backend/cmd/api/main.go` | `cd backend && go test -v ./internal/battle/...` |
+| `[x]` | **ARCH-02** | P2 | **Goja VM 池有界化、异常安全与超时保护**：已将 `sync.Pool` 替换为可配容量有界槽位池（默认 1，`BATTLE_VM_POOL_SIZE`）并启动预热；仅 `ctx.Done()` 超时中断、`panic` 或非 JS 运行时错误销毁污染 VM 并归还空槽位，普通无状态 JS 业务异常复用热 VM | `backend/internal/battle/engine.go`, `backend/cmd/api/main.go` | `cd backend && go test -v ./internal/battle/...` |
 | `[ ]` | **ARCH-03** | P2 | **检索体验与写库性能增强**：~~API 轻量只读内存缓存（名称/修正/使用率/搜索/ResolveNames 索引）已完成~~；剩余：图鉴属性筛选明确 AND/OR 与异形态匹配、`GetPokemonByMove` 支持形态展示、`GlobalSearch` 精确>前缀>包含排序、`UpsertPokemonMoves` 事务内预缓存 | `backend/internal/{store,service,api,crawler}/` | `make test-go` |
 | `[ ]` | **ARCH-04** | P3 | **数据库增量 Schema 迁移机制**：引入 `backend/schema/migrations/` 编号迁移（配合 `schema_migrations` 表），支撑生产 PostgreSQL 安全执行 `ALTER TABLE` | `backend/schema/`, `backend/cmd/migrate/` | 本地 PG 迁移演练 |
 | `[ ]` | **ARCH-05** | P3 | **前端与 CI 工程优化**：`unifiedApi` 轻量请求缓存与并发去重；评估 `helpers.ts` 与 `shared-types` 去重；在保持 Linux native binding 兼容的前提下评估 CI lockfile 锁定方案 | `frontend/web/src/utils/`, `.github/workflows/build-and-deploy.yml` | `make build-web && make test-web` |

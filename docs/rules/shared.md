@@ -217,7 +217,9 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `resolvePokemonDisplayVariant` | `utils/helpers.ts` | 按形态和世代选出属性、种族值、特性、图片。页面不要自己挑 variant |
 | `buildPokemonFormOptions` / `buildPokemonGenerationOptions` | `utils/helpers.ts` | 详情页形态、世代下拉选项 |
 | `formatGenerationLabel` / `formatIntroducedGeneration` | `utils/helpers.ts` | 世代数字 →「第×世代」；99 为 Champions |
-| `parseExpandParam` | `utils/helpers.ts` | 读 Hash 路由上的展开参数 |
+| `parseExpandParam` | `utils/helpers.ts` | 读当前路由 query string 中的 `expand` 参数（转调 `utils/router.ts`，兼容历史 `#/...`） |
+| `navigate` / `handleSpaLinkClick` / `subscribeRouteChange` / `getCurrentLocationState` / `migrateLegacyUrl` / `parsePokemonTargetFromLocation` / `replaceLocationPath` / `clearLocationSearch` / `buildPokemonPath` / `buildExpandPath` / `applyRouteSeoMeta` | `utils/router.ts` | 轻量 History 路由、站内 `<a>` 无刷新拦截、旧 `#/...` 兼容重定向、query 清理与路由级动态 TDK/Canonical/robots 管理 |
+| `HOME_SEO` / `SEO_ROUTES` / `getSeoEntry` / `buildCanonicalUrl` / `renderRouteHtml` / `buildSitemapXml` | `seo/{routes.js,prerenderHtml.js}` | 核心路由 SEO 元信息单源配置与构建期静态入口 HTML / `sitemap.xml` 生成纯函数 |
 | `normalizeTypeName` / `splitTypeNames` / `getTypeChips` | `utils/helpers.ts` | 属性清洗与芯片列表。归一优先用 shared-types 的同名函数 |
 | `getPokemonPreviewImage` | `utils/helpers.ts` | 列表或卡片用的官图 |
 | `describeLearnsetEntry` | `utils/helpers.ts` | 招式学习方式的一行说明（等级、招式机编号） |
@@ -246,7 +248,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `batchExecute` | `utils/koCalculation.ts` | 限制并发地跑一批异步任务 |
 | `buildMemberPatchFromUsage` / `loadChampionsSeasons` / `getCachedChampionsSeasons` / `buildConfigWithUsagePreset` | `utils/usagePreset.ts` | 使用率主流配置补丁（含 `natureId`/`moveIds`）、赛季列表内存缓存与一步拉取主流完整配置 |
 | `mergeLearnsetWithUsage` / `sortLearnsetByUsage` / `dedupeLearnsetByMove` / `pickDamagingUsageMoves` / `formatUsagePercent` | `utils/usageLearnset.ts` | 可学招式与使用率合并、按使用率排序、挑选攻击招式、格式化使用率 |
-| `getUsageRankChartDomain` / `sliceUsageRankHistory` / `findNearestRankPointIndex` / `computeRankDayDelta` / `computeRankIntervalCompare` / `getUsageRankSummary` / `computeRankTooltipPosition` | `utils/usageRankChart.ts` | 排名趋势图纯函数：纵轴留白范围、时间窗口裁切、指针坐标吸附、日环比与跨日区间对比、极值/均值统计、悬浮窗防溢出定位 |
+| `getUsageRankChartDomain` / `sliceUsageRankHistory` / `findNearestRankPointIndex` / `computeRankDayDelta` / `computeRankIntervalCompare` / `getUsageRankSummary` / `computeRankTooltipPosition` / `buildUsageRankSeasonBands` / `splitUsageRankSegments` | `utils/usageRankChart.ts` | 排名趋势图纯函数：纵轴留白范围、时间窗口裁切、指针坐标吸附、日环比与跨日区间对比、极值/均值统计、悬浮窗防溢出定位、跨赛季分段区间与缺席空窗虚线拆段 |
 | `saveDamageTransfer` / `consumeDamageTransfer` | `utils/usagePreset.ts` | 把一套配置送到伤害计算器，读一次后清除 |
 | `generateTeamShareImage` | `utils/teamCardImage.ts` | 队伍分享长图 |
 

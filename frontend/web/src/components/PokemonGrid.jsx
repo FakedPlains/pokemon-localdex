@@ -88,8 +88,8 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
         {pokemon.map((p) => {
           const shortFormName = p.formName ? getShortFormName(p.formName) : "";
           const href = p.formName && p.formId
-            ? `#/pokemon?id=${p.id}&formId=${p.formId}`
-            : `#/pokemon?id=${p.id}`;
+            ? `/pokemon?id=${p.id}&formId=${p.formId}`
+            : `/pokemon?id=${p.id}`;
           return (
           <a
             key={p.formId ? `${p.id}-f${p.formId}` : p.id}

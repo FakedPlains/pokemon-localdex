@@ -146,7 +146,7 @@ export default function MetaDamagePreview({
                     {row.rank != null && <em className="dex-meta-damage-rank">#{row.rank}</em>}
                     {row.imageUrl && <ExternalImage src={row.imageUrl} alt="" className="dex-meta-damage-icon" />}
                     <a
-                      href={row.pokemonId ? `#/pokemon?id=${row.pokemonId}${row.formId ? `&formId=${row.formId}` : ""}` : "#/pokedex"}
+                      href={row.pokemonId ? `/pokemon?id=${row.pokemonId}${row.formId ? `&formId=${row.formId}` : ""}` : "/pokedex"}
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();

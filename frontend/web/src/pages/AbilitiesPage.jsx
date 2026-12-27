@@ -3,6 +3,7 @@ import { unifiedApi } from "../utils/api.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import { GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
 import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.js";
+import { clearLocationSearch } from "../utils/router.ts";
 import Loading from "../components/Loading.tsx";
 import CustomSelect from "../components/CustomSelect.jsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
@@ -141,11 +142,7 @@ export default function AbilitiesPage() {
         const el = document.querySelector(`[data-ability-id="${key}"]`);
         if (el) el.scrollIntoView({ block: "center", behavior: "instant" });
       });
-      const hash = window.location.hash || "";
-      const qIdx = hash.indexOf("?");
-      if (qIdx >= 0) {
-        window.history.replaceState(null, "", hash.slice(0, qIdx));
-      }
+      clearLocationSearch();
     }
   }, [abilities, loading, loadAbilityDetail]);
 

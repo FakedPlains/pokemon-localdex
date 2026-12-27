@@ -520,18 +520,40 @@ export type PokemonUsageNature = { natureId: number; nameZh: string; rank: numbe
 export type PokemonUsageMove = { id: number | null; nameZh: string; type?: string; category?: string; rank: number; usage: number };
 export type PokemonUsageSpread = { rank: number; usage: number; hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
 export type PokemonUsageTeammate = { pokemonId: number | null; formId: number | null; nameZh: string; rank: number; iconUrl?: string };
-export type PokemonUsageRankHistoryPoint = { date: string; rank: number };
+export type UsageRankHistoryScope = "season" | "regulation" | "all";
 
-export type PokemonUsageRankHistoryData = {
-  currentRank: number;
-  previousRank?: number;
-  rankChange?: number;
+export type PokemonUsageRankHistoryPoint = {
+  date: string;
+  rank: number;
+  seasonId?: number;
+  seasonCode?: string;
+  regulationCode?: string;
+};
+
+export type PokemonUsageRankSeasonSegment = {
   seasonId: number;
   seasonCode: string;
   regulationCode: string;
+  startDate?: string;
+  endDate?: string;
+  pointCount: number;
+  latestRank: number;
+  bestRank: number;
+  worstRank: number;
+};
+
+export type PokemonUsageRankHistoryData = {
+  scope?: UsageRankHistoryScope;
+  currentRank: number;
+  previousRank?: number;
+  rankChange?: number;
+  seasonId?: number;
+  seasonCode?: string;
+  regulationCode?: string;
   format: string;
   updatedAt?: string;
   history: PokemonUsageRankHistoryPoint[];
+  seasons?: PokemonUsageRankSeasonSegment[];
 };
 
 export type PokemonUsageData = {

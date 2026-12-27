@@ -419,15 +419,15 @@ func TestUsageSyncServiceDailyRankIdempotentAndMultiDay(t *testing.T) {
 
 	// Verify buildUsageRankHistory computes positive delta (+3) when moving #9 -> #6
 	descRows := []store.ChampionsUsageRankDailyModel{repo.usageRankDaily[1], repo.usageRankDaily[0]}
-	hist, prev, delta := buildUsageRankHistory(descRows)
-	if len(hist) != 2 || hist[0].Date != "2026-12-13" || hist[1].Date != "2026-12-14" {
+	hist, prev, delta := buildUsageRankHistory(descRows, 7, "M-7", "M")
+	if len(hist) != 2 || hist[0].Date != "2026-12-13" || hist[1].Date != "2026-12-14" || hist[0].SeasonCode != "M-7" || hist[0].RegulationCode != "M" {
 		t.Fatalf("unexpected history ordering: %+v", hist)
 	}
 	if prev == nil || *prev != 9 || delta == nil || *delta != 3 {
 		t.Fatalf("expected prev=9 delta=+3, got prev=%v delta=%v", prev, delta)
 	}
 	// Check zero-input returns nil gracefully
-	if h0, p0, d0 := buildUsageRankHistory(nil); h0 != nil || p0 != nil || d0 != nil {
+	if h0, p0, d0 := buildUsageRankHistory(nil, 7, "M-7", "M"); h0 != nil || p0 != nil || d0 != nil {
 		t.Fatalf("expected nil for empty input, got (%v, %v, %v)", h0, p0, d0)
 	}
 	_ = time.Second

@@ -6,6 +6,7 @@ import { createTeamMemberSnapshot, saveBoxConfig, saveTeam } from "../../utils/t
 import { flyPokemonToBox } from "../../utils/boxFly.ts";
 import { primeEntityCache } from "../../utils/entityHydration.ts";
 import { saveDamageTransfer } from "../../utils/usagePreset.ts";
+import { navigate } from "../../utils/router.ts";
 import { pickDamagingUsageMoves } from "../../utils/usageLearnset.ts";
 import { convertEvsToSps } from "../../utils/statCalcModel";
 import { useToast } from "../Toast.jsx";
@@ -247,7 +248,7 @@ export function useStatsWorkbench({
       battleMode: battleFormat === "single" ? "singles" : "doubles",
       member,
     });
-    window.location.hash = "#/damage";
+    navigate("/damage");
   }, [buildConfig, preview.mode, battleFormat]);
 
   const statVariants = useMemo(() => display.form?.statVariants || [], [display.form?.statVariants]);

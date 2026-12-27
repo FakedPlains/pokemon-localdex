@@ -5,6 +5,7 @@ import { useBoxWorkspace } from "../contexts/BoxWorkspaceContext.tsx";
 import { useToast } from "../components/Toast.jsx";
 import { unifiedApi } from "../utils/api.js";
 import { createDraftMember } from "../utils/helpers.js";
+import { navigate } from "../utils/router.ts";
 import {
   createTeamMemberSnapshot,
   deleteTeam,
@@ -480,7 +481,7 @@ export default function TeamsPage() {
       battleMode: activeTeam?.format === "singles" ? "singles" : "doubles",
       member,
     });
-    window.location.hash = "#/damage";
+    navigate("/damage");
   }, [activeTeam?.format]);
 
   // 向全局 BoxWorkspaceContext 注册当前队伍桥接

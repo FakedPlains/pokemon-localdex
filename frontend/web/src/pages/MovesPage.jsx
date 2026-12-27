@@ -9,6 +9,7 @@ import {
 } from "@pokemon-localdex/store-types/constants";
 import { typeIconSrc, categoryIconSrc } from "../utils/iconPaths.js";
 import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.js";
+import { clearLocationSearch } from "../utils/router.ts";
 import Loading from "../components/Loading.tsx";
 import CustomSelect from "../components/CustomSelect.jsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
@@ -191,11 +192,7 @@ export default function MovesPage() {
         if (el) el.scrollIntoView({ block: "center", behavior: "instant" });
       });
       // 清理 URL 中的 expand 参数
-      const hash = window.location.hash || "";
-      const qIdx = hash.indexOf("?");
-      if (qIdx >= 0) {
-        window.history.replaceState(null, "", hash.slice(0, qIdx));
-      }
+      clearLocationSearch();
     }
   }, [moves, loading, loadMoveDetail]);
 

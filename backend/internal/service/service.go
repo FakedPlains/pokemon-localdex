@@ -16,6 +16,7 @@ type Service struct {
 	nameCache         *ttlCache[string]
 	modifierCache     *ttlCache[*battle.DamageModifierInfo]
 	usageCache        *ttlCache[*PokemonUsageData]
+	usageHistoryCache *ttlCache[*PokemonUsageRankHistoryData]
 	resolveIndexCache *ttlCache[any]
 }
 
@@ -25,6 +26,7 @@ func New(st *store.Store) *Service {
 		nameCache:         newTTLCache[string](10*time.Minute, 2048),
 		modifierCache:     newTTLCache[*battle.DamageModifierInfo](10*time.Minute, 1024),
 		usageCache:        newTTLCache[*PokemonUsageData](5*time.Minute, 256),
+		usageHistoryCache: newTTLCache[*PokemonUsageRankHistoryData](5*time.Minute, 256),
 		resolveIndexCache: newTTLCache[any](10*time.Minute, 8),
 	}
 }

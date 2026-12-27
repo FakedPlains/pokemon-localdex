@@ -567,11 +567,20 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 		t.Fatalf("Warmup failed: %v", err)
 	}
 
+	// Capture the warm VM pointer to verify normal JS business exceptions reuse it without rebuilding.
+	pool := getVMPool()
+	warmInst, err := pool.acquire(context.Background())
+	if err != nil {
+		t.Fatalf("acquire warm VM failed: %v", err)
+	}
+	warmRT := warmInst.rt
+	pool.release(warmInst, false)
+
 	// Cancelled context should fail fast without consuming or leaking a slot.
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	gen9 := 9
-	_, err := CalculateDamage(canceledCtx, DamageCalcInput{
+	_, err = CalculateDamage(canceledCtx, DamageCalcInput{
 		Generation: &gen9,
 		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
 		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
@@ -581,7 +590,8 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 		t.Fatalf("expected error on cancelled context")
 	}
 
-	// JS error poisons and discards the VM, returning an empty slot that lazily recovers.
+	// Normal JS exceptions (unknown species or unsupported Champions Gen 0 species) must NOT
+	// poison/destroy the warm VM; the exact same goja.Runtime instance should stay in the pool.
 	_, err = CalculateDamage(context.Background(), DamageCalcInput{
 		Generation: &gen9,
 		Attacker:   &PokemonCalcInput{Name: "NotARealPokemonNameXYZ", Level: 50},
@@ -591,8 +601,28 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected JS error for unknown species")
 	}
+	gen0 := 0
+	_, err = CalculateDamage(context.Background(), DamageCalcInput{
+		Generation: &gen0,
+		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "妙蛙种子", Level: 50},
+		Move:       &MoveCalcInput{Name: "火焰放射"},
+	}, mockLookup{})
+	if err == nil {
+		t.Fatalf("expected JS error for unsupported Gen 0 species Bulbasaur")
+	}
 
-	// Subsequent valid calculation must still succeed (slot not leaked).
+	afterErrInst, err := pool.acquire(context.Background())
+	if err != nil {
+		t.Fatalf("acquire VM after JS exceptions failed: %v", err)
+	}
+	if afterErrInst.rt != warmRT {
+		pool.release(afterErrInst, false)
+		t.Fatalf("expected warm VM to be reused after normal JS exception, but runtime was rebuilt")
+	}
+	pool.release(afterErrInst, false)
+
+	// Subsequent valid calculation must still succeed on the reused warm VM.
 	res, err := CalculateDamage(context.Background(), DamageCalcInput{
 		Generation: &gen9,
 		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
@@ -600,8 +630,49 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 		Move:       &MoveCalcInput{Name: "十万伏特"},
 	}, mockLookup{})
 	if err != nil || res == nil || res.Min <= 0 {
-		t.Fatalf("expected recovery after poisoned VM, got res=%+v err=%v", res, err)
+		t.Fatalf("expected valid calc after JS exception, got res=%+v err=%v", res, err)
 	}
+
+	// Interrupted execution (goja.InterruptedError) MUST poison and discard the VM, then recover.
+	payloadBytes, err := prepareCalcPayload(context.Background(), DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Move:       &MoveCalcInput{Name: "十万伏特"},
+	}, mockLookup{})
+	if err != nil {
+		t.Fatalf("prepareCalcPayload failed: %v", err)
+	}
+	intInst, err := pool.acquire(context.Background())
+	if err != nil {
+		t.Fatalf("acquire VM for interrupt test failed: %v", err)
+	}
+	intInst.rt.Interrupt("simulated timeout")
+	_, poisoned, execErr := execCalcInVM(context.Background(), intInst, payloadBytes)
+	pool.release(intInst, poisoned)
+	if execErr == nil || !poisoned {
+		t.Fatalf("expected interrupted calc to fail and poison VM, got poisoned=%v err=%v", poisoned, execErr)
+	}
+
+	// Next request must lazily recreate a fresh VM and succeed without leaking a slot.
+	res, err = CalculateDamage(context.Background(), DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
+		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
+		Move:       &MoveCalcInput{Name: "十万伏特"},
+	}, mockLookup{})
+	if err != nil || res == nil || res.Min <= 0 {
+		t.Fatalf("expected lazy VM recovery after interrupt poison, got res=%+v err=%v", res, err)
+	}
+	recoveredInst, err := pool.acquire(context.Background())
+	if err != nil {
+		t.Fatalf("acquire recovered VM failed: %v", err)
+	}
+	if recoveredInst.rt == warmRT {
+		pool.release(recoveredInst, false)
+		t.Fatalf("expected poisoned VM to be replaced with a fresh runtime")
+	}
+	pool.release(recoveredInst, false)
 
 	// Concurrent callers against a 1-slot pool must all succeed without races.
 	var wg sync.WaitGroup

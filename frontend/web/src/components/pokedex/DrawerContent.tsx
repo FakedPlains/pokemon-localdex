@@ -366,7 +366,7 @@ export default function DrawerContent({
                     </button>
                     <a
                       className="drawer-ability-ext"
-                      href={ab.abilityId ? `#/abilities?expand=${ab.abilityId}` : "#/abilities"}
+                      href={ab.abilityId ? `/abilities?expand=${ab.abilityId}` : "/abilities"}
                       title={`查看「${ab.nameZh}」详情`}
                     >
                       ↗

@@ -3,10 +3,22 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
+)
+
+const (
+	UsageHistoryScopeSeason     = "season"
+	UsageHistoryScopeRegulation = "regulation"
+	UsageHistoryScopeAll        = "all"
+
+	DefaultSingleSeasonHistoryDays = 30
+	MaxSingleSeasonHistoryDays     = 365
+	DefaultMultiSeasonHistoryDays  = 365
+	MaxMultiSeasonHistoryDays      = 1095
 )
 
 // ── Champions Usage DTOs ──
@@ -64,20 +76,46 @@ type PokemonUsageTeammate struct {
 }
 
 type PokemonUsageRankHistoryPoint struct {
-	Date string `json:"date"`
-	Rank int    `json:"rank"`
+	Date           string `json:"date"`
+	Rank           int    `json:"rank"`
+	SeasonID       int    `json:"seasonId,omitempty"`
+	SeasonCode     string `json:"seasonCode,omitempty"`
+	RegulationCode string `json:"regulationCode,omitempty"`
+}
+
+type PokemonUsageRankSeasonSegment struct {
+	SeasonID       int    `json:"seasonId"`
+	SeasonCode     string `json:"seasonCode"`
+	RegulationCode string `json:"regulationCode"`
+	StartDate      string `json:"startDate,omitempty"`
+	EndDate        string `json:"endDate,omitempty"`
+	PointCount     int    `json:"pointCount"`
+	LatestRank     int    `json:"latestRank"`
+	BestRank       int    `json:"bestRank"`
+	WorstRank      int    `json:"worstRank"`
 }
 
 type PokemonUsageRankHistoryData struct {
-	CurrentRank    int                            `json:"currentRank"`
-	PreviousRank   *int                           `json:"previousRank,omitempty"`
-	RankChange     *int                           `json:"rankChange,omitempty"`
-	SeasonID       int                            `json:"seasonId"`
-	SeasonCode     string                         `json:"seasonCode"`
-	RegulationCode string                         `json:"regulationCode"`
-	Format         string                         `json:"format"`
-	UpdatedAt      string                         `json:"updatedAt,omitempty"`
-	History        []PokemonUsageRankHistoryPoint `json:"history"`
+	Scope          string                          `json:"scope"`
+	CurrentRank    int                             `json:"currentRank"`
+	PreviousRank   *int                            `json:"previousRank,omitempty"`
+	RankChange     *int                            `json:"rankChange,omitempty"`
+	SeasonID       int                             `json:"seasonId,omitempty"`
+	SeasonCode     string                          `json:"seasonCode,omitempty"`
+	RegulationCode string                          `json:"regulationCode,omitempty"`
+	Format         string                          `json:"format"`
+	UpdatedAt      string                          `json:"updatedAt,omitempty"`
+	History        []PokemonUsageRankHistoryPoint  `json:"history"`
+	Seasons        []PokemonUsageRankSeasonSegment `json:"seasons,omitempty"`
+}
+
+type UsageRankHistoryQuery struct {
+	Scope          string // "season" (default) | "regulation" | "all"
+	SeasonID       *int
+	RegulationCode string
+	Format         string // "double" (default) | "single"
+	FormID         *int
+	Days           int
 }
 
 type PokemonUsageData struct {
@@ -404,11 +442,11 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	}
 
 	// Daily rank history (latest 30 days)
-	dailyRows, err := s.store.ListChampionsUsageRankDailyByUsageID(ctx, usage.ID, 30)
+	dailyRows, err := s.store.ListChampionsUsageRankDailyByUsageID(ctx, usage.ID, DefaultSingleSeasonHistoryDays)
 	if err != nil {
 		return nil, err
 	}
-	rankHistory, prevRank, rankChange := buildUsageRankHistory(dailyRows)
+	rankHistory, prevRank, rankChange := buildUsageRankHistory(dailyRows, seasonID, seasonCode, regCode)
 
 	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
 
@@ -433,57 +471,330 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	return data, nil
 }
 
-// GetPokemonUsageRankHistory returns chronological daily usage rank snapshots for one Pokemon/form.
+// GetPokemonUsageRankHistory returns chronological daily usage rank snapshots for one Pokemon/form
+// in a single season (kept as a compatibility wrapper over GetPokemonUsageRankHistoryByQuery).
 func (s *Service) GetPokemonUsageRankHistory(ctx context.Context, pokemonID, seasonID int, format string, formID *int, days int) (*PokemonUsageRankHistoryData, error) {
+	sid := seasonID
+	return s.GetPokemonUsageRankHistoryByQuery(ctx, pokemonID, UsageRankHistoryQuery{
+		Scope:    UsageHistoryScopeSeason,
+		SeasonID: &sid,
+		Format:   format,
+		FormID:   formID,
+		Days:     days,
+	})
+}
+
+// GetPokemonUsageRankHistoryByQuery returns daily usage rank snapshots and true full-season
+// summaries scoped to a single season, a regulation across seasons, or all recorded seasons.
+// Daily rows are bounded in SQL via LIMIT and per-season summaries are computed via SQL GROUP BY
+// so unbounded history is never loaded into Go memory.
+func (s *Service) GetPokemonUsageRankHistoryByQuery(ctx context.Context, pokemonID int, q UsageRankHistoryQuery) (*PokemonUsageRankHistoryData, error) {
+	scope := normalizeUsageHistoryScope(q.Scope)
+	format := q.Format
+	if format == "" {
+		format = "double"
+	}
+	days := normalizeUsageHistoryDays(scope, q.Days)
+	regCode := strings.TrimSpace(q.RegulationCode)
+
+	fidKey := 0
+	if q.FormID != nil && *q.FormID > 0 {
+		fidKey = *q.FormID
+	}
+	sidKey := 0
+	if q.SeasonID != nil && *q.SeasonID > 0 {
+		sidKey = *q.SeasonID
+	}
+	cacheKey := fmt.Sprintf("hist:%d:%d:%s:%d:%s:%s:%d", pokemonID, fidKey, scope, sidKey, regCode, format, days)
+	if cached, ok := s.usageHistoryCache.Get(cacheKey); ok {
+		return cached, nil
+	}
+
+	var seasons []store.ChampionsSeasonModel
+	switch scope {
+	case UsageHistoryScopeSeason:
+		if sidKey <= 0 {
+			return nil, nil
+		}
+		season, err := s.store.FindChampionsSeasonByID(ctx, sidKey)
+		if err != nil {
+			return nil, err
+		}
+		if season == nil {
+			s.usageHistoryCache.Set(cacheKey, nil)
+			return nil, nil
+		}
+		seasons = []store.ChampionsSeasonModel{*season}
+
+	case UsageHistoryScopeRegulation:
+		if regCode == "" && sidKey > 0 {
+			season, err := s.store.FindChampionsSeasonByID(ctx, sidKey)
+			if err != nil {
+				return nil, err
+			}
+			if season == nil {
+				s.usageHistoryCache.Set(cacheKey, nil)
+				return nil, nil
+			}
+			regCode = season.RegulationCode
+		}
+		if regCode == "" {
+			return nil, nil
+		}
+		var err error
+		seasons, err = s.store.ListChampionsSeasonsByRegulationCode(ctx, regCode)
+		if err != nil {
+			return nil, err
+		}
+
+	case UsageHistoryScopeAll:
+		var err error
+		seasons, err = s.store.ListChampionsSeasons(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if len(seasons) == 0 {
+		s.usageHistoryCache.Set(cacheKey, nil)
+		return nil, nil
+	}
+
+	seasonIDs := make([]int, len(seasons))
+	for i, sea := range seasons {
+		seasonIDs[i] = sea.ID
+	}
+
+	usages, err := s.store.ListChampionsUsagePokemonBySeasons(ctx, seasonIDs, format, pokemonID, q.FormID)
+	if err != nil {
+		return nil, err
+	}
+	if len(usages) == 0 {
+		s.usageHistoryCache.Set(cacheKey, nil)
+		return nil, nil
+	}
+
+	chosenUsages := selectUsageRowsBySeason(usages)
+	usageIDs := make([]int, 0, len(chosenUsages))
+	for _, u := range chosenUsages {
+		usageIDs = append(usageIDs, u.ID)
+	}
+
+	// Add len(usageIDs) buffer rows so same-day season rollover duplicates cannot shrink
+	// the deduplicated result below the requested days window.
+	dailyLimit := days + len(usageIDs)
+	dailyRows, err := s.store.ListChampionsUsageRankDailyByUsageIDs(ctx, usageIDs, dailyLimit)
+	if err != nil {
+		return nil, err
+	}
+
+	summaries, err := s.store.SummarizeChampionsUsageRankDailyByUsageIDs(ctx, usageIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	data := assembleMultiSeasonUsageRankHistory(scope, format, days, seasons, usages, dailyRows, summaries)
+	s.usageHistoryCache.Set(cacheKey, data)
+	return data, nil
+}
+
+func normalizeUsageHistoryScope(scope string) string {
+	switch strings.TrimSpace(scope) {
+	case UsageHistoryScopeRegulation:
+		return UsageHistoryScopeRegulation
+	case UsageHistoryScopeAll:
+		return UsageHistoryScopeAll
+	default:
+		return UsageHistoryScopeSeason
+	}
+}
+
+func normalizeUsageHistoryDays(scope string, days int) int {
+	if scope == UsageHistoryScopeSeason {
+		if days <= 0 {
+			return DefaultSingleSeasonHistoryDays
+		}
+		if days > MaxSingleSeasonHistoryDays {
+			return MaxSingleSeasonHistoryDays
+		}
+		return days
+	}
 	if days <= 0 {
-		days = 30
+		return DefaultMultiSeasonHistoryDays
 	}
-	if days > 365 {
-		days = 365
+	if days > MaxMultiSeasonHistoryDays {
+		return MaxMultiSeasonHistoryDays
 	}
-	usage, err := s.store.FindChampionsUsagePokemon(ctx, seasonID, format, pokemonID, formID)
-	if err != nil || usage == nil {
-		return nil, err
+	return days
+}
+
+// selectUsageRowsBySeason picks at most one usage row per season. When formId is omitted,
+// multiple forms of the same species may appear in one season; pick deterministically by
+// best rank then lowest form_id so cross-season aggregation never mixes forms within a season.
+func selectUsageRowsBySeason(usages []store.ChampionsUsagePokemonModel) map[int]store.ChampionsUsagePokemonModel {
+	out := make(map[int]store.ChampionsUsagePokemonModel, len(usages))
+	for _, u := range usages {
+		existing, ok := out[u.SeasonID]
+		if !ok || u.Rank < existing.Rank || (u.Rank == existing.Rank && u.FormID < existing.FormID) {
+			out[u.SeasonID] = u
+		}
+	}
+	return out
+}
+
+// assembleMultiSeasonUsageRankHistory merges per-season usage records, DB-aggregated true season
+// summaries, and bounded daily rank rows into a chronologically ascending series.
+// When a season rollover (换季日) produces two snapshots on the same Asia/Shanghai calendar date,
+// the newer season's point wins so the chart X-axis remains strictly increasing without duplicates.
+func assembleMultiSeasonUsageRankHistory(
+	scope, format string,
+	days int,
+	seasons []store.ChampionsSeasonModel,
+	usages []store.ChampionsUsagePokemonModel,
+	dailyRows []store.ChampionsUsageRankDailyModel,
+	summaries []store.ChampionsUsageRankDailySummary,
+) *PokemonUsageRankHistoryData {
+	if len(seasons) == 0 || len(usages) == 0 {
+		return nil
 	}
 
-	season, err := s.store.FindChampionsSeasonByID(ctx, seasonID)
-	if err != nil {
-		return nil, err
-	}
-	seasonCode := ""
-	regCode := ""
-	if season != nil {
-		seasonCode = season.SeasonCode
-		regCode = season.RegulationCode
+	orderedSeasons := make([]store.ChampionsSeasonModel, len(seasons))
+	copy(orderedSeasons, seasons)
+	sort.Slice(orderedSeasons, func(i, j int) bool {
+		si, sj := orderedSeasons[i], orderedSeasons[j]
+		if !si.StartAt.Equal(sj.StartAt) {
+			if si.StartAt.IsZero() {
+				return false
+			}
+			if sj.StartAt.IsZero() {
+				return true
+			}
+			return si.StartAt.Before(sj.StartAt)
+		}
+		return si.ID < sj.ID
+	})
+
+	usageBySeason := selectUsageRowsBySeason(usages)
+	summaryByUsageID := make(map[int]store.ChampionsUsageRankDailySummary, len(summaries))
+	for _, sum := range summaries {
+		summaryByUsageID[sum.UsagePokemonID] = sum
 	}
 
-	dailyRows, err := s.store.ListChampionsUsageRankDailyByUsageID(ctx, usage.ID, days)
-	if err != nil {
-		return nil, err
-	}
-	history, prevRank, rankChange := buildUsageRankHistory(dailyRows)
-	if history == nil {
-		history = make([]PokemonUsageRankHistoryPoint, 0)
+	seasonOrderByUsageID := make(map[int]int, len(usageBySeason))
+	seasonByUsageID := make(map[int]store.ChampionsSeasonModel, len(usageBySeason))
+	segments := make([]PokemonUsageRankSeasonSegment, 0, len(usageBySeason))
+
+	var latestSeason *store.ChampionsSeasonModel
+	var latestUsage *store.ChampionsUsagePokemonModel
+
+	for idx, sea := range orderedSeasons {
+		u, ok := usageBySeason[sea.ID]
+		if !ok {
+			continue
+		}
+		seasonCopy := sea
+		usageCopy := u
+		latestSeason = &seasonCopy
+		latestUsage = &usageCopy
+
+		seasonOrderByUsageID[u.ID] = idx
+		seasonByUsageID[u.ID] = sea
+
+		seg := PokemonUsageRankSeasonSegment{
+			SeasonID:       sea.ID,
+			SeasonCode:     sea.SeasonCode,
+			RegulationCode: sea.RegulationCode,
+			LatestRank:     u.Rank,
+			BestRank:       u.Rank,
+			WorstRank:      u.Rank,
+		}
+		if sum, ok := summaryByUsageID[u.ID]; ok && sum.PointCount > 0 {
+			seg.StartDate = utils.FormatShanghaiDate(sum.StartDate)
+			seg.EndDate = utils.FormatShanghaiDate(sum.EndDate)
+			seg.PointCount = sum.PointCount
+			seg.BestRank = sum.BestRank
+			seg.WorstRank = sum.WorstRank
+		}
+		segments = append(segments, seg)
 	}
 
-	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
+	if latestSeason == nil || latestUsage == nil {
+		return nil
+	}
+
+	type datedPoint struct {
+		point       PokemonUsageRankHistoryPoint
+		seasonOrder int
+	}
+	candidates := make([]datedPoint, 0, len(dailyRows))
+	for _, r := range dailyRows {
+		sea, ok := seasonByUsageID[r.UsagePokemonID]
+		if !ok {
+			continue
+		}
+		candidates = append(candidates, datedPoint{
+			point: PokemonUsageRankHistoryPoint{
+				Date:           utils.FormatShanghaiDate(r.SnapshotDate),
+				Rank:           r.Rank,
+				SeasonID:       sea.ID,
+				SeasonCode:     sea.SeasonCode,
+				RegulationCode: sea.RegulationCode,
+			},
+			seasonOrder: seasonOrderByUsageID[r.UsagePokemonID],
+		})
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].point.Date != candidates[j].point.Date {
+			return candidates[i].point.Date < candidates[j].point.Date
+		}
+		if candidates[i].seasonOrder != candidates[j].seasonOrder {
+			return candidates[i].seasonOrder < candidates[j].seasonOrder
+		}
+		return candidates[i].point.SeasonID < candidates[j].point.SeasonID
+	})
+
+	history := make([]PokemonUsageRankHistoryPoint, 0, len(candidates))
+	for _, c := range candidates {
+		if len(history) > 0 && history[len(history)-1].Date == c.point.Date {
+			// Overwrite with the later season on the same calendar day (换季重叠日保留新赛季).
+			history[len(history)-1] = c.point
+			continue
+		}
+		history = append(history, c.point)
+	}
+
+	if days > 0 && len(history) > days {
+		history = history[len(history)-days:]
+	}
+
+	var prevRank, rankChange *int
+	if len(history) >= 2 {
+		prev := history[len(history)-2].Rank
+		curr := history[len(history)-1].Rank
+		delta := prev - curr
+		prevRank = &prev
+		rankChange = &delta
+	}
 
 	return &PokemonUsageRankHistoryData{
-		CurrentRank:    usage.Rank,
+		Scope:          scope,
+		CurrentRank:    latestUsage.Rank,
 		PreviousRank:   prevRank,
 		RankChange:     rankChange,
-		SeasonID:       seasonID,
-		SeasonCode:     seasonCode,
-		RegulationCode: regCode,
-		Format:         usage.Format,
-		UpdatedAt:      updatedAt,
+		SeasonID:       latestSeason.ID,
+		SeasonCode:     latestSeason.SeasonCode,
+		RegulationCode: latestSeason.RegulationCode,
+		Format:         latestUsage.Format,
+		UpdatedAt:      utils.FormatShanghaiRFC3339(latestUsage.FetchedAt),
 		History:        history,
-	}, nil
+		Seasons:        segments,
+	}
 }
 
 // buildUsageRankHistory converts DESC-ordered daily rows into ASC chronological history
 // and derives previousRank and rankChange (prevRank - latestRank; >0 means rose in rank).
-func buildUsageRankHistory(descRows []store.ChampionsUsageRankDailyModel) ([]PokemonUsageRankHistoryPoint, *int, *int) {
+func buildUsageRankHistory(descRows []store.ChampionsUsageRankDailyModel, seasonID int, seasonCode, regulationCode string) ([]PokemonUsageRankHistoryPoint, *int, *int) {
 	if len(descRows) == 0 {
 		return nil, nil, nil
 	}
@@ -491,8 +802,11 @@ func buildUsageRankHistory(descRows []store.ChampionsUsageRankDailyModel) ([]Pok
 	for i := range descRows {
 		r := descRows[len(descRows)-1-i]
 		history[i] = PokemonUsageRankHistoryPoint{
-			Date: utils.FormatShanghaiDate(r.SnapshotDate),
-			Rank: r.Rank,
+			Date:           utils.FormatShanghaiDate(r.SnapshotDate),
+			Rank:           r.Rank,
+			SeasonID:       seasonID,
+			SeasonCode:     seasonCode,
+			RegulationCode: regulationCode,
 		}
 	}
 	var prevRank, rankChange *int

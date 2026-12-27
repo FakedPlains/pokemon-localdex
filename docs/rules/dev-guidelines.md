@@ -85,7 +85,7 @@
 - 优先使用现有 hooks：`useApi(fetchFn, deps)`（单次请求）、`useInfiniteApi(fetchFn, deps)`（无限滚动分页）。
 
 ### 5.2 路由与性能
-- 保持 **Hash 路由**（`#/pokedex`、`#/moves` 等），不得随意改为 `BrowserRouter`。
+- 采用轻量 **History 路由**（`/pokedex`、`/moves`、`/teams`、`/damage` 等），路由跳转、query 参数与动态 TDK/Canonical 统一走 `frontend/web/src/utils/router.ts`（兼容历史 `#/...` 链接自动重定向）；`vite.config.js` 默认 `base` 为 `"/"`，`index.html` 中 `public/` 资源须使用根绝对路径（如 `/runtime-config.js`），构建期通过 `scripts/prerender-seo.mjs` 为核心路由生成静态 SEO 入口页。
 - 页面级组件在 `App.jsx` 中保持 `React.lazy` + `Suspense` 按需分包加载。
 - 能力值与 EV/SP 计算统一从 `frontend/web/src/utils/statCalcModel.ts` 导入（`convertEvsToSps`、`convertSpsToEvs`、`calculateFinalStat` 等），禁止在其他组件重复实现。
 

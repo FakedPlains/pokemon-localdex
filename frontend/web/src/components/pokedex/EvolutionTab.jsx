@@ -152,7 +152,7 @@ function EvoMember({ evo, detail, currentFormId, onSelectForm }) {
     );
 
   const href = !isCurrent && evo.toPokemonId
-    ? `#/pokemon?id=${evo.toPokemonId}${evo.toFormId ? `&formId=${evo.toFormId}` : ""}`
+    ? `/pokemon?id=${evo.toPokemonId}${evo.toFormId ? `&formId=${evo.toFormId}` : ""}`
     : undefined;
 
   return (

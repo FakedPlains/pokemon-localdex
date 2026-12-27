@@ -1,16 +1,79 @@
 # Cloudflare Pages 自定义响应头
 # 参考: https://developers.cloudflare.com/pages/configuration/headers/
+#
+# 注意：/assets/* 的 1 年强缓存由 Cloudflare Zone Cache Rule（cache-assets）按状态码控制
+# （仅 200 缓存 1 年，400-526 强制无缓存），此处不再对 /assets/* 无条件附带 immutable，
+# 避免部署切换窗口期间缺失静态资源的 404 响应被边缘或浏览器错误缓存。
 
-# Vite 输出的带 hash 的静态资源 — 内容不可变，长缓存一年
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# HTML 入口、预渲染页面与 404 页 — 走 ETag 协商缓存（未更新返回 304，避免引用旧 chunk 或旧配置）
+/
+  Cache-Control: no-cache, must-revalidate
 
-# HTML 入口与部署期注入的运行时配置 — 必须每次重新验证以获取最新资源引用与后端地址
 /index.html
-  Cache-Control: no-cache
+  Cache-Control: no-cache, must-revalidate
 
+/404.html
+  Cache-Control: no-cache, must-revalidate
+
+/pokemon
+  Cache-Control: no-cache, must-revalidate
+
+/pokedex
+  Cache-Control: no-cache, must-revalidate
+
+/pokedex/*
+  Cache-Control: no-cache, must-revalidate
+
+/moves
+  Cache-Control: no-cache, must-revalidate
+
+/moves/*
+  Cache-Control: no-cache, must-revalidate
+
+/abilities
+  Cache-Control: no-cache, must-revalidate
+
+/abilities/*
+  Cache-Control: no-cache, must-revalidate
+
+/items
+  Cache-Control: no-cache, must-revalidate
+
+/items/*
+  Cache-Control: no-cache, must-revalidate
+
+/field-effects
+  Cache-Control: no-cache, must-revalidate
+
+/field-effects/*
+  Cache-Control: no-cache, must-revalidate
+
+/teams
+  Cache-Control: no-cache, must-revalidate
+
+/teams/*
+  Cache-Control: no-cache, must-revalidate
+
+/damage
+  Cache-Control: no-cache, must-revalidate
+
+/damage/*
+  Cache-Control: no-cache, must-revalidate
+
+# 部署期同步生成的独立配置副本（主入口与预渲染页均已内联注入，本文件仅作排查/兼容用，禁止磁盘缓存）
 /runtime-config.js
-  Cache-Control: no-cache
+  Cache-Control: no-store
+
+# 搜索引擎配置文件 — 适度缓存便于及时更新
+/robots.txt
+  Cache-Control: public, max-age=3600
+
+/sitemap.xml
+  Cache-Control: public, max-age=3600
+
+# 防止 Cloudflare Pages 默认域名与主域名 pokechampdex.win 产生重复收录
+https://pokemon-localdex.pages.dev/*
+  X-Robots-Tag: noindex, nofollow
 
 # 全站安全响应头
 /*

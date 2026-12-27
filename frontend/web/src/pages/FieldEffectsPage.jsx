@@ -7,6 +7,7 @@ import FieldEffectDetailContent from "../components/catalog/FieldEffectDetailCon
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
 import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
 import { useIsNarrow } from "../hooks/useIsNarrow.ts";
+import { clearLocationSearch, parseExpandParam } from "../utils/router.ts";
 import { FIELD_EFFECT_KIND_LABELS } from "@pokemon-localdex/store-types/battle-effects";
 
 const KIND_ALL = 0;
@@ -19,10 +20,9 @@ const KIND_OPTIONS = [
   { id: 5, label: "全场效果" },
 ];
 
-function getExpandIdFromHash() {
-  const hash = window.location.hash;
-  const match = hash.match(/[?&]expand=(\d+)/);
-  return match ? Number(match[1]) : null;
+function getExpandIdFromLocation() {
+  const raw = parseExpandParam();
+  return raw && /^\d+$/.test(raw) ? Number(raw) : null;
 }
 
 export default function FieldEffectsPage() {
@@ -73,7 +73,7 @@ export default function FieldEffectsPage() {
   useEffect(() => {
     if (initialExpandHandled.current || !allEffects || allEffects.length === 0) return;
     initialExpandHandled.current = true;
-    const expandId = getExpandIdFromHash();
+    const expandId = getExpandIdFromLocation();
     if (expandId != null) {
       const target = allEffects.find((e) => e.id === expandId);
       if (target) {
@@ -87,6 +87,7 @@ export default function FieldEffectsPage() {
           const el = document.getElementById(`fe-item-${expandId}`);
           if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
         }, 100);
+        clearLocationSearch();
       }
     }
   }, [allEffects, loadFieldEffectDetail]);

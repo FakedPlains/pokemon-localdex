@@ -3,12 +3,15 @@ import type { CSSProperties } from "react";
 import type {
   PokemonUsageData,
   PokemonUsageRankHistoryData,
-  PokemonUsageRankHistoryPoint,
+  PokemonUsageRankSeasonSegment,
+  UsageRankHistoryScope,
 } from "@pokemon-localdex/store-types";
 import Loading from "../Loading.tsx";
 import Modal from "../Modal.tsx";
 import { unifiedApi } from "../../utils/api.ts";
+import { createLatestRequestGuard, isAbortError } from "../../utils/latestRequest.ts";
 import {
+  buildUsageRankSeasonBands,
   computeRankDayDelta,
   computeRankIntervalCompare,
   computeRankTooltipPosition,
@@ -16,6 +19,7 @@ import {
   getUsageRankChartDomain,
   getUsageRankSummary,
   sliceUsageRankHistory,
+  splitUsageRankSegments,
   type UsageRankPoint,
   type UsageRankRangeKey,
 } from "../../utils/usageRankChart.ts";
@@ -26,21 +30,26 @@ interface SparkSize {
 }
 
 const COMPACT_SIZE_FALLBACK: SparkSize = { width: 280, height: 76 };
-const EXPANDED_SIZE_FALLBACK: SparkSize = { width: 720, height: 260 };
+const EXPANDED_SIZE_FALLBACK: SparkSize = { width: 720, height: 268 };
 /** 紧凑模式下图表实际宽度达到该值后展示坐标轴刻度 */
 const SPARK_AXIS_MIN_WIDTH = 320;
 const FULL_SEASON_DAYS = 365;
+const MULTI_SEASON_DAYS = 1095;
 
-/** 按 (pokemonId, formId, seasonId, format) 缓存全赛季历史快照 */
-const seasonHistoryCache = new Map<string, PokemonUsageRankHistoryPoint[]>();
+/** 按 (pokemonId, formId, scope, target, format) 缓存已拉取的历史排名响应 */
+const historyResponseCache = new Map<string, PokemonUsageRankHistoryData | null>();
 
 function buildHistoryCacheKey(
   pokemonId: number,
   formId: number | null | undefined,
+  scope: UsageRankHistoryScope,
   seasonId: number,
+  regulationCode: string,
   format: string,
 ): string {
-  return `${pokemonId}:${formId ?? "d"}:${seasonId}:${format}`;
+  const scopeTarget =
+    scope === "season" ? String(seasonId) : scope === "regulation" ? regulationCode : "all";
+  return `${pokemonId}:${formId ?? "d"}:${scope}:${scopeTarget}:${format}`;
 }
 
 function formatSparkDate(date: string): string {
@@ -103,6 +112,7 @@ interface RankTrendChartProps {
   pinnedIndex: number | null;
   onPinnedIndexChange: (index: number | null) => void;
   externalHighlightIndex?: number | null;
+  highlightSeasonId?: number | null;
 }
 
 function RankTrendChart({
@@ -111,6 +121,7 @@ function RankTrendChart({
   pinnedIndex,
   onPinnedIndexChange,
   externalHighlightIndex = null,
+  highlightSeasonId = null,
 }: RankTrendChartProps) {
   const expanded = variant === "expanded";
   const stageRef = useRef<HTMLDivElement>(null);
@@ -123,7 +134,7 @@ function RankTrendChart({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [tooltipSize, setTooltipSize] = useState<{ width: number; height: number }>({ width: 152, height: 64 });
 
-  // 当历史窗口切换时清空残留的悬停索引
+  // 当历史窗口或维度切换时清空残留的悬停索引
   useEffect(() => {
     setHoverIndex(null);
   }, [history]);
@@ -149,6 +160,10 @@ function RankTrendChart({
     observer.observe(svg);
     return () => observer.disconnect();
   }, []);
+
+  const seasonBands = useMemo(() => buildUsageRankSeasonBands(history), [history]);
+  const lineSegments = useMemo(() => splitUsageRankSegments(history), [history]);
+  const showSeasonBands = seasonBands.length > 1;
 
   const validPinnedIndex =
     pinnedIndex != null && pinnedIndex >= 0 && pinnedIndex < history.length ? pinnedIndex : null;
@@ -184,7 +199,7 @@ function RankTrendChart({
   const showAxes = expanded || width >= SPARK_AXIS_MIN_WIDTH;
   const padLeft = expanded ? 44 : showAxes ? 36 : 8;
   const padRight = expanded ? 18 : showAxes ? 10 : 8;
-  const padTop = expanded ? 16 : showAxes ? 10 : 8;
+  const padTop = expanded ? (showSeasonBands ? 24 : 16) : showAxes ? (showSeasonBands ? 16 : 10) : 8;
   const padBottom = expanded ? 26 : showAxes ? 20 : 8;
   const plotWidth = Math.max(width - padLeft - padRight, 1);
   const plotHeight = Math.max(height - padTop - padBottom, 1);
@@ -198,15 +213,45 @@ function RankTrendChart({
     return { ...point, x, y };
   });
 
-  const linePath = coords.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-  const areaPath = `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${baseY.toFixed(1)} L${coords[0].x.toFixed(1)},${baseY.toFixed(1)} Z`;
+  // Compute screen-space X spans for each contiguous season band so dividers sit cleanly
+  // at midpoints between adjacent seasons rather than directly overlapping data markers.
+  const renderedBands = showSeasonBands
+    ? seasonBands.map((band, bi) => {
+        const prevBand = bi > 0 ? seasonBands[bi - 1] : null;
+        const nextBand = bi < seasonBands.length - 1 ? seasonBands[bi + 1] : null;
+        const x1 = prevBand
+          ? (coords[prevBand.endIndex].x + coords[band.startIndex].x) / 2
+          : padLeft;
+        const x2 = nextBand
+          ? (coords[band.endIndex].x + coords[nextBand.startIndex].x) / 2
+          : width - padRight;
+        return {
+          ...band,
+          x1,
+          x2,
+          bandWidth: Math.max(x2 - x1, 0),
+          isAlt: bi % 2 === 1,
+          isHighlighted: highlightSeasonId != null && band.seasonId === highlightSeasonId,
+        };
+      })
+    : [];
+
+  const solidPaths = lineSegments.solidRanges.map((seg) => {
+    const slice = coords.slice(seg.startIndex, seg.endIndex + 1);
+    if (slice.length < 2) return null;
+    const linePath = slice
+      .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+      .join(" ");
+    const areaPath = `${linePath} L${slice[slice.length - 1].x.toFixed(1)},${baseY.toFixed(1)} L${slice[0].x.toFixed(1)},${baseY.toFixed(1)} Z`;
+    return { key: `${seg.startIndex}-${seg.endIndex}`, linePath, areaPath };
+  }).filter((p): p is { key: string; linePath: string; areaPath: string } => p !== null);
 
   const gridMarks = showAxes
     ? buildGridMarks(topRank, bottomRank, bestRank, isFlat, padTop, plotHeight, expanded)
     : [];
   const tickIndices = showAxes ? buildTickIndices(coords.length, plotWidth, expanded) : [];
 
-  const densePoints = !expanded && coords.length > 35;
+  const densePoints = (!expanded && coords.length > 35) || (expanded && coords.length > 90);
 
   const resolveIndexFromClientX = (clientX: number): number => {
     const svg = svgRef.current;
@@ -297,6 +342,13 @@ function RankTrendChart({
       )
     : null;
 
+  const crossSeasonCompare = Boolean(
+    compareInfo &&
+      compareInfo.startPoint.seasonCode &&
+      compareInfo.endPoint.seasonCode &&
+      compareInfo.startPoint.seasonCode !== compareInfo.endPoint.seasonCode,
+  );
+
   return (
     <div
       ref={stageRef}
@@ -307,7 +359,7 @@ function RankTrendChart({
         className={`dex-rank-spark-svg${expanded ? " is-expanded" : ""}`}
         role="img"
         tabIndex={0}
-        aria-label={`近 ${history.length} 日排名趋势，最新第 ${history[history.length - 1].rank} 名，使用左右方向键查看每日排名，回车锁定对比`}
+        aria-label={`共 ${history.length} 个统计日排名趋势，最新第 ${history[history.length - 1].rank} 名，使用左右方向键查看每日排名，回车锁定对比`}
         onPointerMove={handlePointerMove}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
@@ -322,6 +374,47 @@ function RankTrendChart({
             <stop offset="100%" stopColor="var(--dex-theme)" stopOpacity="0.02" />
           </linearGradient>
         </defs>
+
+        {/* 跨赛季交替底色带与赛季/规则切换边界 */}
+        {renderedBands.map((band, bi) => {
+          const labelText =
+            expanded && band.regulationChanged && band.regulationCode && band.bandWidth >= 70
+              ? `${band.seasonCode}·${band.regulationCode}`
+              : band.seasonCode;
+          const showLabel = (expanded && band.bandWidth >= 30) || (showAxes && band.bandWidth >= 46);
+          return (
+            <g key={`band-${band.key}-${bi}`}>
+              {(band.isAlt || band.isHighlighted) && (
+                <rect
+                  className={`dex-rank-spark-season-band${band.isAlt ? " is-alt" : ""}${band.isHighlighted ? " is-highlighted" : ""}`}
+                  x={band.x1}
+                  y={padTop}
+                  width={band.bandWidth}
+                  height={plotHeight}
+                />
+              )}
+              {bi > 0 && (
+                <line
+                  className={`dex-rank-spark-season-divider${band.regulationChanged ? " is-reg-change" : ""}`}
+                  x1={band.x1}
+                  x2={band.x1}
+                  y1={padTop}
+                  y2={baseY}
+                />
+              )}
+              {showLabel && (
+                <text
+                  className={`dex-rank-spark-season-label${band.regulationChanged ? " is-reg-change" : ""}${band.isHighlighted ? " is-highlighted" : ""}`}
+                  x={(band.x1 + band.x2) / 2}
+                  y={padTop - (expanded ? 7 : 4)}
+                  textAnchor="middle"
+                >
+                  {labelText}
+                </text>
+              )}
+            </g>
+          );
+        })}
 
         {gridMarks.map((mark) => (
           <g key={`grid-${mark.rank}`} className="dex-rank-spark-grid">
@@ -343,8 +436,25 @@ function RankTrendChart({
           />
         )}
 
-        <path className="dex-rank-spark-area" d={areaPath} fill={`url(#${gradientId})`} />
-        <path className="dex-rank-spark-line" d={linePath} />
+        {/* 连续区间实线与面积填充 */}
+        {solidPaths.map((seg) => (
+          <g key={seg.key}>
+            <path className="dex-rank-spark-area" d={seg.areaPath} fill={`url(#${gradientId})`} />
+            <path className="dex-rank-spark-line" d={seg.linePath} />
+          </g>
+        ))}
+
+        {/* 跨赛季缺席空窗虚线桥接 */}
+        {lineSegments.gapBridges.map((gap) => (
+          <line
+            key={`gap-${gap.fromIndex}-${gap.toIndex}`}
+            className="dex-rank-spark-gap-line"
+            x1={coords[gap.fromIndex].x}
+            y1={coords[gap.fromIndex].y}
+            x2={coords[gap.toIndex].x}
+            y2={coords[gap.toIndex].y}
+          />
+        ))}
 
         {comparePath && <path className="dex-rank-spark-compare-line" d={comparePath} />}
 
@@ -375,8 +485,18 @@ function RankTrendChart({
           const isLatest = idx === coords.length - 1;
           const isActive = idx === activeIndex;
           const isPinned = idx === validPinnedIndex;
-          if (densePoints && !isLatest && !isActive && !isPinned) return null;
-          const r = isActive ? (expanded ? 5 : 4.2) : isPinned ? (expanded ? 4.5 : 3.8) : isLatest ? (expanded ? 3.6 : 3) : expanded ? 2.4 : 1.8;
+          const isSingleton =
+            lineSegments.solidRanges.some((r) => r.startIndex === idx && r.endIndex === idx);
+          if (densePoints && !isLatest && !isActive && !isPinned && !isSingleton) return null;
+          const r = isActive
+            ? (expanded ? 5 : 4.2)
+            : isPinned
+              ? (expanded ? 4.5 : 3.8)
+              : isLatest || isSingleton
+                ? (expanded ? 3.6 : 3)
+                : expanded
+                  ? 2.4
+                  : 1.8;
           return (
             <g key={`${pt.date}-${idx}`}>
               {(isActive || isPinned) && (
@@ -429,7 +549,7 @@ function RankTrendChart({
         >
           <div className="dex-rank-tooltip-head">
             <span className="dex-rank-tooltip-date">{activePoint.date}</span>
-            {activePoint.seasonCode && (
+            {activePoint.seasonCode && (showSeasonBands || expanded) && (
               <span className="dex-rank-tooltip-tag">
                 {activePoint.seasonCode}
                 {activePoint.regulationCode ? `·${activePoint.regulationCode}` : ""}
@@ -450,8 +570,10 @@ function RankTrendChart({
           {compareInfo && (
             <div className="dex-rank-tooltip-compare">
               <span>
+                {crossSeasonCompare ? `${compareInfo.startPoint.seasonCode} ` : ""}
                 {formatSparkDate(compareInfo.startPoint.date)} #{compareInfo.startPoint.rank}
                 {" → "}
+                {crossSeasonCompare ? `${compareInfo.endPoint.seasonCode} ` : ""}
                 {formatSparkDate(compareInfo.endPoint.date)} #{compareInfo.endPoint.rank}
               </span>
               <em className={deltaToneClass(compareInfo.delta)}>
@@ -476,11 +598,11 @@ interface UsageRankPanelProps {
   themeStyle?: CSSProperties;
 }
 
-const RANGE_OPTIONS: { key: UsageRankRangeKey; label: string; minDays?: number }[] = [
+const RANGE_OPTIONS: { key: UsageRankRangeKey; label: string; compactLabel?: string; minDays?: number; modalOnly?: boolean }[] = [
   { key: "7d", label: "7日", minDays: 8 },
-  { key: "14d", label: "14日", minDays: 15 },
+  { key: "14d", label: "14日", minDays: 15, modalOnly: true },
   { key: "30d", label: "30日" },
-  { key: "season", label: "全赛季" },
+  { key: "season", label: "全赛季", compactLabel: "全季" },
 ];
 
 export default function UsageRankPanel({
@@ -493,105 +615,165 @@ export default function UsageRankPanel({
   effectiveFormId = null,
   themeStyle,
 }: UsageRankPanelProps) {
+  const [scope, setScope] = useState<UsageRankHistoryScope>("season");
   const [range, setRange] = useState<UsageRankRangeKey>("30d");
   const [pinnedIndex, setPinnedIndex] = useState<number | null>(null);
   const [extremeHighlight, setExtremeHighlight] = useState<number | null>(null);
+  const [highlightSeasonId, setHighlightSeasonId] = useState<number | null>(null);
+  const [pinnedSeasonId, setPinnedSeasonId] = useState<number | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
-  const [seasonHistory, setSeasonHistory] = useState<PokemonUsageRankHistoryPoint[] | null>(null);
-  const [seasonHistoryKey, setSeasonHistoryKey] = useState("");
-  const [seasonLoading, setSeasonLoading] = useState(false);
-  const [seasonError, setSeasonError] = useState<string | null>(null);
+  const [fetchedData, setFetchedData] = useState<PokemonUsageRankHistoryData | null>(null);
+  const [fetchedKey, setFetchedKey] = useState("");
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const requestGuardRef = useRef(createLatestRequestGuard());
+
+  useEffect(() => {
+    const guard = requestGuardRef.current;
+    return () => guard.invalidate();
+  }, []);
+
+  const usageIdentityKey =
+    pokemonId && usage
+      ? `${pokemonId}:${effectiveFormId ?? "d"}:${usage.seasonId}:${usage.format}`
+      : "";
 
   const activeCacheKey =
     pokemonId && usage
-      ? buildHistoryCacheKey(pokemonId, effectiveFormId, usage.seasonId, usage.format)
+      ? buildHistoryCacheKey(
+          pokemonId,
+          effectiveFormId,
+          scope,
+          usage.seasonId,
+          usage.regulationCode || "",
+          usage.format || "double",
+        )
       : "";
 
-  // 切换宝可梦/形态/赛季/赛制时重置局部交互状态与全赛季状态
+  // 切换宝可梦/形态/赛季/赛制时重置维度、时间窗与局部交互状态
   useEffect(() => {
+    requestGuardRef.current.invalidate();
+    setScope("season");
     setRange("30d");
     setPinnedIndex(null);
     setExtremeHighlight(null);
+    setHighlightSeasonId(null);
+    setPinnedSeasonId(null);
     setModalOpen(false);
-    setSeasonError(null);
-    if (activeCacheKey && seasonHistoryCache.has(activeCacheKey)) {
-      setSeasonHistory(seasonHistoryCache.get(activeCacheKey) || null);
-      setSeasonHistoryKey(activeCacheKey);
-      setSeasonLoading(false);
-    } else {
-      setSeasonHistory(null);
-      setSeasonHistoryKey("");
-      setSeasonLoading(false);
-    }
-  }, [activeCacheKey]);
+    setHistoryError(null);
+    setHistoryLoading(false);
+  }, [usageIdentityKey]);
 
-  // 切换时间范围时重置基准点与极值联动
+  // 切换维度或时间窗口时清空基准点与高亮
   useEffect(() => {
     setPinnedIndex(null);
     setExtremeHighlight(null);
-  }, [range]);
+    setHighlightSeasonId(null);
+    setPinnedSeasonId(null);
+  }, [scope, range]);
 
-  const loadFullSeasonHistory = useCallback(() => {
+  const loadHistoryForScope = useCallback(() => {
     if (!pokemonId || !usage || !activeCacheKey) return;
-    if (seasonHistoryCache.has(activeCacheKey)) {
-      setSeasonHistory(seasonHistoryCache.get(activeCacheKey) || null);
-      setSeasonHistoryKey(activeCacheKey);
-      setSeasonLoading(false);
-      setSeasonError(null);
+
+    if (historyResponseCache.has(activeCacheKey)) {
+      setFetchedData(historyResponseCache.get(activeCacheKey) ?? null);
+      setFetchedKey(activeCacheKey);
+      setHistoryLoading(false);
+      setHistoryError(null);
       return;
     }
 
-    let cancelled = false;
-    setSeasonLoading(true);
-    setSeasonError(null);
+    const token = requestGuardRef.current.next();
+    setHistoryLoading(true);
+    setHistoryError(null);
 
     const params = new URLSearchParams({
-      seasonId: String(usage.seasonId),
+      scope,
       format: usage.format || "double",
-      days: String(FULL_SEASON_DAYS),
+      days: String(scope === "season" ? FULL_SEASON_DAYS : MULTI_SEASON_DAYS),
     });
+    if (scope === "season") {
+      params.set("seasonId", String(usage.seasonId));
+    } else if (scope === "regulation") {
+      if (usage.regulationCode) params.set("regulationCode", usage.regulationCode);
+      if (usage.seasonId) params.set("seasonId", String(usage.seasonId));
+    }
     if (effectiveFormId) {
       params.set("formId", String(effectiveFormId));
     }
 
-    unifiedApi<PokemonUsageRankHistoryData>(`/pokemon/${pokemonId}/usage/history?${params.toString()}`)
+    unifiedApi<PokemonUsageRankHistoryData | null>(`/pokemon/${pokemonId}/usage/history?${params.toString()}`, {
+      signal: token.signal,
+    })
       .then((resp) => {
-        if (cancelled) return;
-        const points = resp.data?.history || [];
-        seasonHistoryCache.set(activeCacheKey, points);
-        setSeasonHistory(points);
-        setSeasonHistoryKey(activeCacheKey);
-        setSeasonLoading(false);
+        if (!token.isCurrent()) return;
+        const payload = resp.data ?? null;
+        historyResponseCache.set(activeCacheKey, payload);
+        setFetchedData(payload);
+        setFetchedKey(activeCacheKey);
+        setHistoryLoading(false);
       })
-      .catch(() => {
-        if (cancelled) return;
-        setSeasonLoading(false);
-        setSeasonError("全赛季历史加载失败，已展示近期数据");
+      .catch((err: unknown) => {
+        if (!token.isCurrent() || isAbortError(err)) return;
+        setHistoryLoading(false);
+        setHistoryError(
+          scope === "season"
+            ? "全赛季历史加载失败，已展示近期数据"
+            : "跨赛季历史加载失败，请稍后重试",
+        );
       });
 
     return () => {
-      cancelled = true;
+      if (token.isCurrent()) {
+        requestGuardRef.current.invalidate();
+      }
     };
-  }, [pokemonId, usage, activeCacheKey, effectiveFormId]);
+  }, [pokemonId, usage, activeCacheKey, scope, effectiveFormId]);
 
-  // 切换到“全赛季”或打开大图弹窗时按需拉取全赛季完整快照
+  // 切换到跨赛季/同规则维度，或在单赛季模式下切到“全赛季”/打开大图弹窗时按需拉取
   useEffect(() => {
-    if (range !== "season" && !modalOpen) return;
-    return loadFullSeasonHistory();
-  }, [range, modalOpen, loadFullSeasonHistory]);
+    const needsFetch = scope !== "season" || range === "season" || modalOpen;
+    if (!needsFetch) {
+      if (activeCacheKey && historyResponseCache.has(activeCacheKey)) {
+        setFetchedData(historyResponseCache.get(activeCacheKey) ?? null);
+        setFetchedKey(activeCacheKey);
+      }
+      setHistoryLoading(false);
+      setHistoryError(null);
+      return;
+    }
+    return loadHistoryForScope();
+  }, [scope, range, modalOpen, activeCacheKey, loadHistoryForScope]);
+
+  const activeFetched = fetchedKey === activeCacheKey ? fetchedData : null;
 
   const baseHistory = useMemo<UsageRankPoint[]>(() => {
-    if (seasonHistoryKey === activeCacheKey && seasonHistory && seasonHistory.length > 0) {
-      return seasonHistory;
+    if (activeFetched?.history && activeFetched.history.length > 0) {
+      return activeFetched.history;
     }
-    return usage?.rankHistory || [];
-  }, [seasonHistoryKey, activeCacheKey, seasonHistory, usage]);
+    if (scope === "season" && usage?.rankHistory) {
+      return usage.rankHistory.map((pt) => ({
+        ...pt,
+        seasonId: pt.seasonId ?? usage.seasonId,
+        seasonCode: pt.seasonCode ?? usage.seasonCode,
+        regulationCode: pt.regulationCode ?? usage.regulationCode,
+      }));
+    }
+    return [];
+  }, [activeFetched, scope, usage]);
 
-  const visibleHistory = useMemo(
-    () => sliceUsageRankHistory(baseHistory, range),
-    [baseHistory, range],
-  );
+  const visibleHistory = useMemo(() => {
+    if (scope !== "season") return baseHistory;
+    return sliceUsageRankHistory(baseHistory, range);
+  }, [baseHistory, scope, range]);
+
+  const seasonSegments = useMemo<PokemonUsageRankSeasonSegment[]>(() => {
+    if (activeFetched?.seasons && activeFetched.seasons.length > 0) {
+      return activeFetched.seasons;
+    }
+    return [];
+  }, [activeFetched]);
 
   const summary = useMemo(() => getUsageRankSummary(visibleHistory), [visibleHistory]);
 
@@ -611,42 +793,86 @@ export default function UsageRankPanel({
     );
   }
 
-  const hasChart = baseHistory.length >= 2;
+  const hasChart = visibleHistory.length >= 2;
   const formatLabel = usage.format === "double" ? "双打" : "单打";
   const seasonTag = `${usage.seasonCode} · ${usage.regulationCode} · ${formatLabel}`;
+  const scopeTag =
+    scope === "all"
+      ? `全部赛季 · ${formatLabel}`
+      : scope === "regulation"
+        ? `同规则 ${usage.regulationCode} · ${formatLabel}`
+        : seasonTag;
   const pinnedPoint =
     pinnedIndex != null && pinnedIndex >= 0 && pinnedIndex < visibleHistory.length
       ? visibleHistory[pinnedIndex]
       : null;
+  const effectiveHighlightSeasonId = highlightSeasonId ?? pinnedSeasonId;
 
-  const renderRangeTabs = () => (
-    <div className="dex-rank-range-tabs" role="tablist" aria-label="排名趋势时间范围">
-      {RANGE_OPTIONS.map((opt) => {
-        const disabled =
-          opt.key !== "season" &&
-          opt.minDays != null &&
-          baseHistory.length < opt.minDays;
-        if (disabled) return null;
-        const active = range === opt.key;
-        const label =
-          opt.key === "30d" && baseHistory.length < 30
-            ? `近 ${baseHistory.length} 日`
-            : opt.label;
+  const scopeOptions: { key: UsageRankHistoryScope; label: string; compactLabel: string }[] = [
+    { key: "season", label: "当前赛季", compactLabel: "本季" },
+    ...(usage.regulationCode
+      ? [{ key: "regulation" as const, label: `同规则 ${usage.regulationCode}`, compactLabel: "同规则" }]
+      : []),
+    { key: "all", label: "全部赛季", compactLabel: "跨季" },
+  ];
+
+  const renderScopeTabs = (compact: boolean) => (
+    <div className="dex-rank-scope-tabs" role="tablist" aria-label="排名趋势统计维度">
+      {scopeOptions.map((opt) => {
+        const active = scope === opt.key;
         return (
           <button
             key={opt.key}
             type="button"
             role="tab"
             aria-selected={active}
-            className={`dex-rank-range-btn${active ? " is-active" : ""}`}
-            onClick={() => setRange(opt.key)}
+            className={`dex-rank-scope-btn${active ? " is-active" : ""}`}
+            onClick={() => setScope(opt.key)}
           >
-            {label}
+            {compact ? opt.compactLabel : opt.label}
           </button>
         );
       })}
     </div>
   );
+
+  const renderRangeTabs = (compact: boolean) => {
+    if (scope !== "season") return null;
+    return (
+      <div className="dex-rank-range-tabs" role="tablist" aria-label="排名趋势时间范围">
+        {RANGE_OPTIONS.map((opt) => {
+          if (compact && opt.modalOnly) return null;
+          const disabled =
+            opt.key !== "season" &&
+            opt.minDays != null &&
+            baseHistory.length < opt.minDays;
+          if (disabled) return null;
+          const active = range === opt.key;
+          const label =
+            opt.key === "30d" && baseHistory.length < 30
+              ? `近 ${baseHistory.length} 日`
+              : compact && opt.compactLabel
+                ? opt.compactLabel
+                : opt.label;
+          return (
+            <button
+              key={opt.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`dex-rank-range-btn${active ? " is-active" : ""}`}
+              onClick={() => setRange(opt.key)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const singleSeasonTruth = scope === "season" && seasonSegments.length === 1 ? seasonSegments[0] : null;
+  const showMultiSeasonStrip = seasonSegments.length > 1 || (scope !== "season" && seasonSegments.length > 0);
 
   return (
     <div className="dex-hero-rank">
@@ -667,23 +893,21 @@ export default function UsageRankPanel({
           )}
         </div>
         <div className="dex-hero-rank-actions">
-          <span className="dex-hero-rank-season">{seasonTag}</span>
-          {hasChart && (
-            <button
-              type="button"
-              className="dex-rank-expand-btn"
-              onClick={() => setModalOpen(true)}
-              title="展开大图查看详细排名趋势"
-              aria-label="展开大图查看详细排名趋势"
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="10,2 14,2 14,6" />
-                <line x1="9" y1="7" x2="14" y2="2" />
-                <polyline points="6,14 2,14 2,10" />
-                <line x1="7" y1="9" x2="2" y2="14" />
-              </svg>
-            </button>
-          )}
+          <span className="dex-hero-rank-season">{scopeTag}</span>
+          <button
+            type="button"
+            className="dex-rank-expand-btn"
+            onClick={() => setModalOpen(true)}
+            title="展开大图查看详细排名趋势与跨赛季对比"
+            aria-label="展开大图查看详细排名趋势与跨赛季对比"
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="10,2 14,2 14,6" />
+              <line x1="9" y1="7" x2="14" y2="2" />
+              <polyline points="6,14 2,14 2,10" />
+              <line x1="7" y1="9" x2="2" y2="14" />
+            </svg>
+          </button>
         </div>
         {isFallback && (
           <span
@@ -695,183 +919,286 @@ export default function UsageRankPanel({
         )}
       </div>
 
-      {hasChart && (
-        <div className="dex-rank-spark">
+      <div className="dex-rank-spark">
+        {hasChart ? (
           <RankTrendChart
             history={visibleHistory}
             variant="compact"
             pinnedIndex={pinnedIndex}
             onPinnedIndexChange={setPinnedIndex}
             externalHighlightIndex={extremeHighlight}
+            highlightSeasonId={effectiveHighlightSeasonId}
           />
-          <div className="dex-rank-spark-meta">
-            <div className="dex-rank-spark-meta-left">
-              {renderRangeTabs()}
-              {seasonLoading && <span className="dex-rank-loading-hint">载入中…</span>}
-            </div>
-            {summary && (
-              <div className="dex-rank-spark-extremes">
-                <button
-                  type="button"
-                  className={`dex-rank-extreme-btn${pinnedIndex === summary.bestIndex ? " is-active" : ""}`}
-                  onMouseEnter={() => setExtremeHighlight(summary.bestIndex)}
-                  onMouseLeave={() => setExtremeHighlight(null)}
-                  onFocus={() => setExtremeHighlight(summary.bestIndex)}
-                  onBlur={() => setExtremeHighlight(null)}
-                  onClick={() =>
-                    setPinnedIndex((prev) => (prev === summary.bestIndex ? null : summary.bestIndex))
-                  }
-                  title={`区间最高排名（${visibleHistory[summary.bestIndex]?.date}），点击锁定对比`}
-                >
-                  高 #{summary.bestRank}
-                </button>
-                <span className="dex-rank-extreme-sep">·</span>
-                <button
-                  type="button"
-                  className={`dex-rank-extreme-btn${pinnedIndex === summary.worstIndex ? " is-active" : ""}`}
-                  onMouseEnter={() => setExtremeHighlight(summary.worstIndex)}
-                  onMouseLeave={() => setExtremeHighlight(null)}
-                  onFocus={() => setExtremeHighlight(summary.worstIndex)}
-                  onBlur={() => setExtremeHighlight(null)}
-                  onClick={() =>
-                    setPinnedIndex((prev) => (prev === summary.worstIndex ? null : summary.worstIndex))
-                  }
-                  title={`区间最低排名（${visibleHistory[summary.worstIndex]?.date}），点击锁定对比`}
-                >
-                  低 #{summary.worstRank}
-                </button>
-                {pinnedPoint && (
-                  <button
-                    type="button"
-                    className="dex-rank-unpin-btn"
-                    onClick={() => setPinnedIndex(null)}
-                    title={`取消对比基准日（${pinnedPoint.date} #${pinnedPoint.rank}）`}
-                  >
-                    基准 {formatSparkDate(pinnedPoint.date)} ×
-                  </button>
-                )}
-              </div>
-            )}
+        ) : historyLoading ? (
+          <div className="dex-rank-empty-chart">
+            <Loading variant="inline" text="载入历史趋势…" />
           </div>
-        </div>
-      )}
+        ) : (
+          <div className="dex-rank-empty-chart">
+            <span>
+              {historyError ||
+                (visibleHistory.length === 1
+                  ? "当前范围仅 1 个统计日，可切换同规则或跨季查看"
+                  : "当前范围暂无足够历史排名数据")}
+            </span>
+          </div>
+        )}
 
-      {hasChart && (
-        <Modal
-          open={modalOpen}
-          onClose={() => setModalOpen(false)}
-          title={`${pokemonName ? `${pokemonName} · ` : ""}排名趋势`}
-          maxWidth="840px"
-          headerExtra={
-            <div className="dex-rank-modal-header-extra" style={themeStyle}>
-              <span className="dex-rank-modal-season-pill">{seasonTag}</span>
-              {renderRangeTabs()}
-            </div>
-          }
-        >
-          <div className="dex-rank-modal-body" style={themeStyle}>
-            {summary && (
-              <div className="dex-rank-modal-stats">
-                <div className="dex-rank-stat-card">
-                  <span className="dex-rank-stat-label">最新排名</span>
-                  <div className="dex-rank-stat-val-row">
-                    <strong>#{usage.rank}</strong>
-                    {usage.rankChange != null && (
-                      <span className={`dex-hero-rank-delta ${deltaToneClass(usage.rankChange)}`}>
-                        {formatDeltaText(usage.rankChange)}
-                      </span>
-                    )}
-                  </div>
-                  <span className="dex-rank-stat-sub">
-                    {visibleHistory[visibleHistory.length - 1]?.date}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className={`dex-rank-stat-card is-clickable${pinnedIndex === summary.bestIndex ? " is-active" : ""}`}
-                  onMouseEnter={() => setExtremeHighlight(summary.bestIndex)}
-                  onMouseLeave={() => setExtremeHighlight(null)}
-                  onClick={() =>
-                    setPinnedIndex((prev) => (prev === summary.bestIndex ? null : summary.bestIndex))
-                  }
-                >
-                  <span className="dex-rank-stat-label">区间最高</span>
-                  <div className="dex-rank-stat-val-row">
-                    <strong>#{summary.bestRank}</strong>
-                  </div>
-                  <span className="dex-rank-stat-sub">
-                    {visibleHistory[summary.bestIndex]?.date}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={`dex-rank-stat-card is-clickable${pinnedIndex === summary.worstIndex ? " is-active" : ""}`}
-                  onMouseEnter={() => setExtremeHighlight(summary.worstIndex)}
-                  onMouseLeave={() => setExtremeHighlight(null)}
-                  onClick={() =>
-                    setPinnedIndex((prev) => (prev === summary.worstIndex ? null : summary.worstIndex))
-                  }
-                >
-                  <span className="dex-rank-stat-label">区间最低</span>
-                  <div className="dex-rank-stat-val-row">
-                    <strong>#{summary.worstRank}</strong>
-                  </div>
-                  <span className="dex-rank-stat-sub">
-                    {visibleHistory[summary.worstIndex]?.date}
-                  </span>
-                </button>
-                <div className="dex-rank-stat-card">
-                  <span className="dex-rank-stat-label">区间均值 · 净变化</span>
-                  <div className="dex-rank-stat-val-row">
-                    <strong>#{summary.avgRank}</strong>
-                    <span className={`dex-hero-rank-delta ${deltaToneClass(summary.netChange)}`}>
-                      {formatDeltaText(summary.netChange)}
-                    </span>
-                  </div>
-                  <span className="dex-rank-stat-sub">
-                    共 {visibleHistory.length} 个统计日
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <div className="dex-rank-modal-hint-bar">
-              <span>
-                移动鼠标或滑动查看每日排名，点击任意日期可锁定为基准点对比区间变化
-              </span>
-              {seasonLoading && <span className="dex-rank-loading-hint">正在载入全赛季数据…</span>}
-              {seasonError && <span className="dex-rank-error-hint">{seasonError}</span>}
+        <div className="dex-rank-spark-meta">
+          <div className="dex-rank-spark-meta-left">
+            {renderScopeTabs(true)}
+            {renderRangeTabs(true)}
+            {historyLoading && hasChart && <span className="dex-rank-loading-hint">载入中…</span>}
+          </div>
+          {summary && hasChart && (
+            <div className="dex-rank-spark-extremes">
+              <button
+                type="button"
+                className={`dex-rank-extreme-btn${pinnedIndex === summary.bestIndex ? " is-active" : ""}`}
+                onMouseEnter={() => setExtremeHighlight(summary.bestIndex)}
+                onMouseLeave={() => setExtremeHighlight(null)}
+                onFocus={() => setExtremeHighlight(summary.bestIndex)}
+                onBlur={() => setExtremeHighlight(null)}
+                onClick={() =>
+                  setPinnedIndex((prev) => (prev === summary.bestIndex ? null : summary.bestIndex))
+                }
+                title={`区间最高排名（${visibleHistory[summary.bestIndex]?.date}），点击锁定对比`}
+              >
+                高 #{summary.bestRank}
+              </button>
+              <span className="dex-rank-extreme-sep">·</span>
+              <button
+                type="button"
+                className={`dex-rank-extreme-btn${pinnedIndex === summary.worstIndex ? " is-active" : ""}`}
+                onMouseEnter={() => setExtremeHighlight(summary.worstIndex)}
+                onMouseLeave={() => setExtremeHighlight(null)}
+                onFocus={() => setExtremeHighlight(summary.worstIndex)}
+                onBlur={() => setExtremeHighlight(null)}
+                onClick={() =>
+                  setPinnedIndex((prev) => (prev === summary.worstIndex ? null : summary.worstIndex))
+                }
+                title={`区间最低排名（${visibleHistory[summary.worstIndex]?.date}），点击锁定对比`}
+              >
+                低 #{summary.worstRank}
+              </button>
               {pinnedPoint && (
                 <button
                   type="button"
                   className="dex-rank-unpin-btn"
                   onClick={() => setPinnedIndex(null)}
+                  title={`取消对比基准日（${pinnedPoint.date} #${pinnedPoint.rank}）`}
                 >
-                  已锁定基准：{pinnedPoint.date}（#{pinnedPoint.rank}）× 清除
+                  基准 {formatSparkDate(pinnedPoint.date)} ×
                 </button>
               )}
             </div>
+          )}
+        </div>
+      </div>
 
-            <div className="dex-rank-modal-chart-wrap">
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={`${pokemonName ? `${pokemonName} · ` : ""}排名趋势`}
+        maxWidth="880px"
+        headerExtra={
+          <div className="dex-rank-modal-header-extra" style={themeStyle}>
+            <div className="dex-rank-modal-controls">
+              {renderScopeTabs(false)}
+              {renderRangeTabs(false)}
+            </div>
+            <span className="dex-rank-modal-season-pill">{scopeTag}</span>
+          </div>
+        }
+      >
+        <div className="dex-rank-modal-body" style={themeStyle}>
+          {summary && visibleHistory.length > 0 && (
+            <div className="dex-rank-modal-stats">
+              <div className="dex-rank-stat-card">
+                <span className="dex-rank-stat-label">最新排名</span>
+                <div className="dex-rank-stat-val-row">
+                  <strong>#{activeFetched?.currentRank ?? usage.rank}</strong>
+                  {(activeFetched?.rankChange ?? usage.rankChange) != null && (
+                    <span
+                      className={`dex-hero-rank-delta ${deltaToneClass((activeFetched?.rankChange ?? usage.rankChange) as number)}`}
+                    >
+                      {formatDeltaText((activeFetched?.rankChange ?? usage.rankChange) as number)}
+                    </span>
+                  )}
+                </div>
+                <span className="dex-rank-stat-sub">
+                  {visibleHistory[visibleHistory.length - 1]?.date}
+                  {scope !== "season" && visibleHistory[visibleHistory.length - 1]?.seasonCode
+                    ? ` · ${visibleHistory[visibleHistory.length - 1].seasonCode}`
+                    : ""}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={`dex-rank-stat-card is-clickable${pinnedIndex === summary.bestIndex ? " is-active" : ""}`}
+                onMouseEnter={() => setExtremeHighlight(summary.bestIndex)}
+                onMouseLeave={() => setExtremeHighlight(null)}
+                onClick={() =>
+                  setPinnedIndex((prev) => (prev === summary.bestIndex ? null : summary.bestIndex))
+                }
+              >
+                <span className="dex-rank-stat-label">区间最高</span>
+                <div className="dex-rank-stat-val-row">
+                  <strong>#{summary.bestRank}</strong>
+                </div>
+                <span className="dex-rank-stat-sub">
+                  {visibleHistory[summary.bestIndex]?.date}
+                  {scope !== "season" && visibleHistory[summary.bestIndex]?.seasonCode
+                    ? ` · ${visibleHistory[summary.bestIndex].seasonCode}`
+                    : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`dex-rank-stat-card is-clickable${pinnedIndex === summary.worstIndex ? " is-active" : ""}`}
+                onMouseEnter={() => setExtremeHighlight(summary.worstIndex)}
+                onMouseLeave={() => setExtremeHighlight(null)}
+                onClick={() =>
+                  setPinnedIndex((prev) => (prev === summary.worstIndex ? null : summary.worstIndex))
+                }
+              >
+                <span className="dex-rank-stat-label">区间最低</span>
+                <div className="dex-rank-stat-val-row">
+                  <strong>#{summary.worstRank}</strong>
+                </div>
+                <span className="dex-rank-stat-sub">
+                  {visibleHistory[summary.worstIndex]?.date}
+                  {scope !== "season" && visibleHistory[summary.worstIndex]?.seasonCode
+                    ? ` · ${visibleHistory[summary.worstIndex].seasonCode}`
+                    : ""}
+                </span>
+              </button>
+              <div className="dex-rank-stat-card">
+                <span className="dex-rank-stat-label">区间均值 · 净变化</span>
+                <div className="dex-rank-stat-val-row">
+                  <strong>#{summary.avgRank}</strong>
+                  <span className={`dex-hero-rank-delta ${deltaToneClass(summary.netChange)}`}>
+                    {formatDeltaText(summary.netChange)}
+                  </span>
+                </div>
+                <span className="dex-rank-stat-sub">
+                  共 {visibleHistory.length} 个统计日
+                  {seasonSegments.length > 1 ? ` · ${seasonSegments.length} 赛季` : ""}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="dex-rank-modal-hint-bar">
+            <span>
+              移动鼠标或滑动查看每日排名，点击任意日期可锁定为基准点对比区间变化
+            </span>
+            {historyLoading && <span className="dex-rank-loading-hint">正在载入历史数据…</span>}
+            {historyError && <span className="dex-rank-error-hint">{historyError}</span>}
+            {pinnedPoint && (
+              <button
+                type="button"
+                className="dex-rank-unpin-btn"
+                onClick={() => setPinnedIndex(null)}
+              >
+                已锁定基准：{pinnedPoint.date}
+                {pinnedPoint.seasonCode && scope !== "season" ? ` (${pinnedPoint.seasonCode})` : ""}
+                （#{pinnedPoint.rank}）× 清除
+              </button>
+            )}
+          </div>
+
+          <div className="dex-rank-modal-chart-wrap">
+            {hasChart ? (
               <RankTrendChart
                 history={visibleHistory}
                 variant="expanded"
                 pinnedIndex={pinnedIndex}
                 onPinnedIndexChange={setPinnedIndex}
                 externalHighlightIndex={extremeHighlight}
+                highlightSeasonId={effectiveHighlightSeasonId}
               />
-            </div>
-
-            <div className="dex-rank-modal-footer">
-              <span>
-                数据范围：{visibleHistory[0]?.date} ～ {visibleHistory[visibleHistory.length - 1]?.date}
-                （当前赛季 {usage.seasonCode} · {usage.regulationCode}）
-              </span>
-              {isFallback && <span>当前形态无独立使用率，已回退展示默认形态</span>}
-            </div>
+            ) : historyLoading ? (
+              <div className="dex-rank-empty-chart is-modal">
+                <Loading variant="inline" text="正在载入排名趋势…" />
+              </div>
+            ) : (
+              <div className="dex-rank-empty-chart is-modal">
+                <span>
+                  {historyError ||
+                    `当前维度仅有 ${visibleHistory.length} 个统计日，暂不足以绘制连续折线`}
+                </span>
+              </div>
+            )}
           </div>
-        </Modal>
-      )}
+
+          {showMultiSeasonStrip && (
+            <div className="dex-rank-season-strip" aria-label="各赛季真实汇总">
+              <div className="dex-rank-season-strip-head">
+                <span>各赛季完整表现（悬停或点击高亮对应区间）</span>
+                {pinnedSeasonId != null && (
+                  <button
+                    type="button"
+                    className="dex-rank-unpin-btn"
+                    onClick={() => setPinnedSeasonId(null)}
+                  >
+                    取消赛季高亮 ×
+                  </button>
+                )}
+              </div>
+              <div className="dex-rank-season-cards">
+                {seasonSegments.map((seg) => {
+                  const active = pinnedSeasonId === seg.seasonId;
+                  return (
+                    <button
+                      key={seg.seasonId}
+                      type="button"
+                      className={`dex-rank-season-card${active ? " is-active" : ""}`}
+                      onMouseEnter={() => setHighlightSeasonId(seg.seasonId)}
+                      onMouseLeave={() => setHighlightSeasonId(null)}
+                      onFocus={() => setHighlightSeasonId(seg.seasonId)}
+                      onBlur={() => setHighlightSeasonId(null)}
+                      onClick={() =>
+                        setPinnedSeasonId((prev) => (prev === seg.seasonId ? null : seg.seasonId))
+                      }
+                    >
+                      <div className="dex-rank-season-card-head">
+                        <strong>{seg.seasonCode}</strong>
+                        <span className="dex-rank-season-card-reg">{seg.regulationCode}</span>
+                        <span className="dex-rank-season-card-days">{seg.pointCount} 天</span>
+                      </div>
+                      <div className="dex-rank-season-card-metrics">
+                        <span>高 <b>#{seg.bestRank}</b></span>
+                        <span>低 <b>#{seg.worstRank}</b></span>
+                        <span>末 <b>#{seg.latestRank}</b></span>
+                      </div>
+                      {seg.startDate && seg.endDate && (
+                        <div className="dex-rank-season-card-dates">
+                          {seg.startDate} ～ {seg.endDate}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="dex-rank-modal-footer">
+            <span>
+              {visibleHistory.length > 0
+                ? `折线窗口：${visibleHistory[0].date} ～ ${visibleHistory[visibleHistory.length - 1].date}`
+                : "暂无折线窗口数据"}
+              {singleSeasonTruth && singleSeasonTruth.pointCount > visibleHistory.length
+                ? ` · 全赛季真实极值：高 #${singleSeasonTruth.bestRank} / 低 #${singleSeasonTruth.worstRank}（共 ${singleSeasonTruth.pointCount} 天）`
+                : seasonSegments.length > 1
+                  ? ` · 涵盖 ${seasonSegments.length} 个赛季（${seasonSegments[0].seasonCode} ～ ${seasonSegments[seasonSegments.length - 1].seasonCode}）`
+                  : `（${usage.seasonCode} · ${usage.regulationCode}）`}
+            </span>
+            {isFallback && <span>当前形态无独立使用率，已回退展示默认形态</span>}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
