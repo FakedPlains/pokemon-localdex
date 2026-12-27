@@ -156,13 +156,14 @@ Go API Server (Gin, :3030, 内嵌 goja 伤害引擎 + 图片代理)
 ### 4.2 生产部署拓扑
 
 ```text
-Cloudflare Pages (frontend/dist/, 通过 runtime-config.js 注入 PUBLIC_API_BASE_URL)
-  └── HTTPS /api/* ──► VPS Edge / Tunnel (cloudflared 等)
-                         └── api 容器 (pokemon-localdex-api, Go Gin, :3030)
-                               ├── DATABASE_URL ──► db 容器 (postgres:16-alpine, pg_data 卷)
-                               └── /app/data    ──► api_cache 卷（图片代理与爬虫缓存）
+Cloudflare Pages (pokechampdex.win / pokemon-localdex.pages.dev, runtime-config.js 注入 https://api.pokechampdex.win)
+  └── HTTPS /api/* ──► Cloudflare Edge (Cache Rule 边缘缓存 /api/image-proxy 30 天)
+                         └── Cloudflare Named Tunnel (api.pokechampdex.win, cloudflared 容器 --oom-score-adj=-500)
+                               └── api 容器 (pokemon-localdex-api, Go Gin, :3030, mem_limit 300m / GOMEMLIMIT 210MiB)
+                                     ├── DATABASE_URL ──► db 容器 (postgres:16-alpine, mem_limit 256m, pg_data 卷)
+                                     └── /app/data    ──► api_cache 卷（图片代理磁盘缓存，默认上限 256 MiB）
 VPS 后台定时任务
-  └── worker 容器 (pokemon-localdex-worker, :3031) ──► db 容器 (postgres:16-alpine)
+  └── worker 容器 (pokemon-localdex-worker, :3031, mem_limit 200m / GOMEMLIMIT 140MiB) ──► db 容器 (postgres:16-alpine)
 ```
 
 ### 4.3 环境变量一览
@@ -171,8 +172,11 @@ VPS 后台定时任务
 | --- | --- | --- |
 | **Go API (`backend/cmd/api`)** | `DATABASE_URL` | PostgreSQL 连接串（必填） |
 | | `HOST` / `PORT` | 监听地址与端口，默认 `0.0.0.0:3030` |
-| | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*`（生产建议设为 `https://pokemon-localdex.pages.dev`） |
-| | `IMAGE_CACHE_DIR` | 图片代理磁盘缓存目录，默认 `data/cache/images` |
+| | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*`（生产建议设为 `https://pokechampdex.win,https://pokemon-localdex.pages.dev`） |
+| | `IMAGE_CACHE_DIR` / `IMAGE_CACHE_MAX_MB` | 图片代理磁盘缓存目录（默认 `data/cache/images`）与容量上限（默认 `256` MiB，超限自动按最久修改时间淘汰） |
+| | `IMAGE_PROXY_MAX_CONCURRENCY` / `IMAGE_PROXY_RATE_LIMIT` | 图片代理全局上游并发信号量（默认 `6`）与按 IP 限流阈值（默认 `30` req/s） |
+| | `BATTLE_VM_POOL_SIZE` | 有界 `goja` 伤害引擎热 VM 池容量，默认 `1`（范围 `1..8`，1C1G 建议保持 `1`） |
+| | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | PostgreSQL 连接池大小，默认 `10` / `5`（Worker 模板覆盖为 `4` / `2`） |
 | **Go Crawler (`backend/cmd/crawler`)** | `DATABASE_URL` | 目标 PostgreSQL 数据库连接串（必填） |
 | | `RAW_DIR` | 原始页面缓存目录，默认 `../../backend/data/raw` |
 | **Web 构建 (`frontend/web`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（本地走 Vite dev proxy 时留空；Cloudflare Pages 部署期通过 `runtime-config.js` 注入） |
