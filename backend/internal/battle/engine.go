@@ -178,17 +178,29 @@ func newVM() (*vmInstance, error) {
 }
 
 // execCalcInVM runs __localdexCalc inside a single VM with ctx cancellation wired to rt.Interrupt
-// and panic recovery. Any JS error, interrupt, or panic marks the VM as poisoned so the caller
-// discards it instead of returning potentially mutated JS state to the pool.
+// and panic recovery.
+// Why: runCalc is stateless and read-only, so a normal JS *goja.Exception (e.g. unsupported
+// species in Gen 0 / Champions) does not corrupt globalThis and must keep the warm VM alive;
+// destroying the VM on input errors would turn bad requests into a ~2s rebuild CPU DoS on 1C1G.
+// Only cancellation/interruption, Go panics, or unexpected non-JS runtime errors mark the VM
+// as poisoned so it is discarded and lazily recreated.
 func execCalcInVM(ctx context.Context, inst *vmInstance, payloadBytes []byte) (jsResp *jsCalcResponse, poisoned bool, err error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, false, ctxErr
 	}
 
-	stopInterrupt := context.AfterFunc(ctx, func() {
-		inst.rt.Interrupt("calculation cancelled")
-	})
-	defer stopInterrupt()
+	if ctx.Done() != nil {
+		stopInterrupt := context.AfterFunc(ctx, func() {
+			inst.rt.Interrupt("calculation cancelled")
+		})
+		defer func() {
+			// If stopInterrupt returns false, the interrupt callback already ran or is in flight;
+			// discard this VM so a late Interrupt call can never bleed into the next borrower.
+			if !stopInterrupt() {
+				poisoned = true
+			}
+		}()
+	}
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -199,7 +211,6 @@ func execCalcInVM(ctx context.Context, inst *vmInstance, payloadBytes []byte) (j
 
 	val, callErr := inst.calc(goja.Undefined(), inst.rt.ToValue(string(payloadBytes)))
 	if callErr != nil {
-		poisoned = true
 		var interrupted *goja.InterruptedError
 		if errors.As(callErr, &interrupted) {
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -207,8 +218,9 @@ func execCalcInVM(ctx context.Context, inst *vmInstance, payloadBytes []byte) (j
 			}
 			return nil, true, fmt.Errorf("伤害计算已中断")
 		}
-		if jsErr, ok := callErr.(*goja.Exception); ok {
-			return nil, true, fmt.Errorf("%s", jsErr.Value().String())
+		var jsErr *goja.Exception
+		if errors.As(callErr, &jsErr) && ctx.Err() == nil {
+			return nil, false, fmt.Errorf("%s", jsErr.Value().String())
 		}
 		return nil, true, callErr
 	}

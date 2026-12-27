@@ -112,7 +112,27 @@ jobs:
               console.error("Error: vars.PUBLIC_API_BASE_URL is required for Cloudflare Pages deployment.");
               process.exit(1);
             }
-            fs.writeFileSync("dist/runtime-config.js", `window.__LOCALDEX_CONFIG__ = ${JSON.stringify({ apiBaseUrl })};\n`);
+            if (!/^https?:\/\//i.test(apiBaseUrl)) {
+              console.error("Error: vars.PUBLIC_API_BASE_URL must start with http:// or https://.");
+              process.exit(1);
+            }
+            // Escape `<` so the serialized JSON can never break out of an inline <script> tag.
+            const serialized = JSON.stringify({ apiBaseUrl }).replace(/</g, "\\u003c");
+            const configJs = `window.__LOCALDEX_CONFIG__ = ${serialized};`;
+
+            // Keep standalone runtime-config.js for diagnostics / compatibility.
+            fs.writeFileSync("dist/runtime-config.js", `${configJs}\n`);
+
+            // Inline into dist/index.html to eliminate an extra render-blocking RTT and
+            // guarantee the runtime API base URL stays atomically synced with index.html.
+            const indexPath = "dist/index.html";
+            const html = fs.readFileSync(indexPath, "utf8");
+            const scriptRe = /<script\s+src=["\x27]\.\/runtime-config\.js["\x27]\s*><\/script>/;
+            if (!scriptRe.test(html)) {
+              console.error("Error: expected <script src=\"./runtime-config.js\"></script> tag in dist/index.html.");
+              process.exit(1);
+            }
+            fs.writeFileSync(indexPath, html.replace(scriptRe, `<script>${configJs}</script>`));
           '
 
       - name: Deploy to Cloudflare Pages

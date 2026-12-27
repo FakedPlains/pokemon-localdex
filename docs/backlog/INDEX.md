@@ -66,7 +66,7 @@
 | 状态 | ID | 优先级 | 任务描述 | 涉及路径 | 验证命令 |
 | :---: | :---: | :---: | --- | --- | --- |
 | `[ ]` | **ARCH-01** | P2 | **消除跨语言重复常量**：参照 `form_name_rules.json` 抽出性格/世代/游戏版本共享 JSON 单源，由 Go `//go:embed` 与 `frontend/shared-types` 共用 | `backend/internal/`, `frontend/shared-types/` | `make test-go && make test-web` |
-| `[x]` | **ARCH-02** | P2 | **Goja VM 池有界化、异常安全与超时保护**：已将 `sync.Pool` 替换为可配容量有界槽位池（默认 1，`BATTLE_VM_POOL_SIZE`）并启动预热；`inst.calc` 异常/panic 或 `ctx.Done()` 中断时销毁污染 VM 并归还空槽位 | `backend/internal/battle/engine.go`, `backend/cmd/api/main.go` | `cd backend && go test -v ./internal/battle/...` |
+| `[x]` | **ARCH-02** | P2 | **Goja VM 池有界化、异常安全与超时保护**：已将 `sync.Pool` 替换为可配容量有界槽位池（默认 1，`BATTLE_VM_POOL_SIZE`）并启动预热；仅 `ctx.Done()` 超时中断、`panic` 或非 JS 运行时错误销毁污染 VM 并归还空槽位，普通无状态 JS 业务异常复用热 VM | `backend/internal/battle/engine.go`, `backend/cmd/api/main.go` | `cd backend && go test -v ./internal/battle/...` |
 | `[ ]` | **ARCH-03** | P2 | **检索体验与写库性能增强**：~~API 轻量只读内存缓存（名称/修正/使用率/搜索/ResolveNames 索引）已完成~~；剩余：图鉴属性筛选明确 AND/OR 与异形态匹配、`GetPokemonByMove` 支持形态展示、`GlobalSearch` 精确>前缀>包含排序、`UpsertPokemonMoves` 事务内预缓存 | `backend/internal/{store,service,api,crawler}/` | `make test-go` |
 | `[ ]` | **ARCH-04** | P3 | **数据库增量 Schema 迁移机制**：引入 `backend/schema/migrations/` 编号迁移（配合 `schema_migrations` 表），支撑生产 PostgreSQL 安全执行 `ALTER TABLE` | `backend/schema/`, `backend/cmd/migrate/` | 本地 PG 迁移演练 |
 | `[ ]` | **ARCH-05** | P3 | **前端与 CI 工程优化**：`unifiedApi` 轻量请求缓存与并发去重；评估 `helpers.ts` 与 `shared-types` 去重；在保持 Linux native binding 兼容的前提下评估 CI lockfile 锁定方案 | `frontend/web/src/utils/`, `.github/workflows/build-and-deploy.yml` | `make build-web && make test-web` |
