@@ -69,6 +69,15 @@ func (s *Store) ListChampionsSeasons(ctx context.Context) ([]ChampionsSeasonMode
 	return rows, err
 }
 
+func (s *Store) ListChampionsSeasonsByRegulationCode(ctx context.Context, regulationCode string) ([]ChampionsSeasonModel, error) {
+	var rows []ChampionsSeasonModel
+	err := s.gdb.WithContext(ctx).
+		Where("regulation_code = ?", regulationCode).
+		Order("start_at ASC NULLS LAST, id ASC").
+		Find(&rows).Error
+	return rows, err
+}
+
 func (s *Store) ListAllChampionsRegulations(ctx context.Context) ([]ChampionsRegulationModel, error) {
 	var rows []ChampionsRegulationModel
 	err := s.gdb.WithContext(ctx).Order("start_at DESC NULLS LAST, id DESC").Find(&rows).Error

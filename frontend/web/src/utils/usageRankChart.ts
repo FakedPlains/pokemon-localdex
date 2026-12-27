@@ -8,12 +8,32 @@ export interface UsageRankChartDomain {
 export interface UsageRankPoint {
   date: string;
   rank: number;
-  /** 预留给后续跨赛季 / 规则维度接口的逐点元信息 */
+  /** 逐点赛季与规则元信息（单赛季及跨赛季/规则聚合均由后端填充） */
+  seasonId?: number;
   seasonCode?: string;
   regulationCode?: string;
 }
 
 export type UsageRankRangeKey = "7d" | "14d" | "30d" | "season";
+
+export interface UsageRankSeasonBand {
+  key: string;
+  seasonId?: number;
+  seasonCode: string;
+  regulationCode: string;
+  startIndex: number;
+  endIndex: number;
+  pointCount: number;
+  /** True when this band starts a different regulation from the preceding band */
+  regulationChanged: boolean;
+}
+
+export interface UsageRankLineSegments {
+  /** Contiguous index ranges drawn with solid line and area fill */
+  solidRanges: Array<{ startIndex: number; endIndex: number }>;
+  /** Cross-season absence gaps bridged with a dashed connector */
+  gapBridges: Array<{ fromIndex: number; toIndex: number }>;
+}
 
 export interface UsageRankSummary {
   bestRank: number;
@@ -199,4 +219,95 @@ export function computeRankTooltipPosition(
   const top = Math.max(edgePad, Math.min(pointY - tooltipHeight / 2, maxTop));
 
   return { left: Math.round(left), top: Math.round(top), placement };
+}
+
+function getPointSeasonKey(point: UsageRankPoint): string {
+  if (point.seasonId != null && point.seasonId > 0) return `id:${point.seasonId}`;
+  if (point.seasonCode) return `code:${point.seasonCode}`;
+  return "";
+}
+
+function parseIsoCalendarDay(dateStr: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!m) return null;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Math.floor(ms / 86_400_000);
+}
+
+/**
+ * Group chronologically ordered rank points into contiguous per-season bands so the SVG chart
+ * can draw alternating season backgrounds, rollover dividers, and regulation-change markers.
+ */
+export function buildUsageRankSeasonBands(history: UsageRankPoint[]): UsageRankSeasonBand[] {
+  if (history.length === 0) return [];
+  const bands: UsageRankSeasonBand[] = [];
+
+  for (let i = 0; i < history.length; i++) {
+    const pt = history[i];
+    const key = getPointSeasonKey(pt);
+    if (!key) continue;
+
+    const prev = bands[bands.length - 1];
+    if (prev && prev.key === key && prev.endIndex === i - 1) {
+      prev.endIndex = i;
+      prev.pointCount += 1;
+      continue;
+    }
+
+    const regCode = pt.regulationCode || "";
+    const regulationChanged = Boolean(
+      prev && prev.regulationCode && regCode && prev.regulationCode !== regCode,
+    );
+    bands.push({
+      key,
+      seasonId: pt.seasonId,
+      seasonCode: pt.seasonCode || (pt.seasonId != null ? `S${pt.seasonId}` : ""),
+      regulationCode: regCode,
+      startIndex: i,
+      endIndex: i,
+      pointCount: 1,
+      regulationChanged,
+    });
+  }
+
+  return bands;
+}
+
+/**
+ * Split a rank series into solid contiguous ranges and dashed cross-season gap bridges.
+ * When a Pokemon is absent across a season/regulation boundary (calendar gap > maxContinuousGapDays),
+ * bridging with a dashed line prevents implying continuous presence during excluded seasons.
+ */
+export function splitUsageRankSegments(
+  history: UsageRankPoint[],
+  maxContinuousGapDays = 2,
+): UsageRankLineSegments {
+  if (history.length === 0) {
+    return { solidRanges: [], gapBridges: [] };
+  }
+
+  const solidRanges: Array<{ startIndex: number; endIndex: number }> = [];
+  const gapBridges: Array<{ fromIndex: number; toIndex: number }> = [];
+  let rangeStart = 0;
+
+  for (let i = 1; i < history.length; i++) {
+    const prev = history[i - 1];
+    const curr = history[i];
+    const prevKey = getPointSeasonKey(prev);
+    const currKey = getPointSeasonKey(curr);
+    const isSeasonSwitch = Boolean(prevKey && currKey && prevKey !== currKey);
+
+    if (isSeasonSwitch) {
+      const prevDay = parseIsoCalendarDay(prev.date);
+      const currDay = parseIsoCalendarDay(curr.date);
+      if (prevDay != null && currDay != null && currDay - prevDay > maxContinuousGapDays) {
+        solidRanges.push({ startIndex: rangeStart, endIndex: i - 1 });
+        gapBridges.push({ fromIndex: i - 1, toIndex: i });
+        rangeStart = i;
+      }
+    }
+  }
+
+  solidRanges.push({ startIndex: rangeStart, endIndex: history.length - 1 });
+  return { solidRanges, gapBridges };
 }

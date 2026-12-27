@@ -344,26 +344,93 @@ func (s *Server) handleGetPokemonUsage(c *gin.Context) {
 }
 
 func (s *Server) handleGetPokemonUsageHistory(c *gin.Context) {
+	rawScope := strings.TrimSpace(c.Query("scope"))
+	regCode := strings.TrimSpace(c.Query("regulationCode"))
+	if len(regCode) > 32 {
+		respondFail(c, CodeInvalidParam, "regulationCode 长度不能超过 32")
+		return
+	}
+
+	var scope string
+	switch rawScope {
+	case "":
+		if regCode != "" {
+			scope = service.UsageHistoryScopeRegulation
+		} else {
+			scope = service.UsageHistoryScopeSeason
+		}
+	case service.UsageHistoryScopeSeason, service.UsageHistoryScopeRegulation, service.UsageHistoryScopeAll:
+		scope = rawScope
+	default:
+		respondFail(c, CodeInvalidParam, "scope 仅支持 season、regulation 或 all")
+		return
+	}
+
+	format := strings.TrimSpace(c.DefaultQuery("format", "double"))
+	if format != "double" && format != "single" {
+		respondFail(c, CodeInvalidParam, "format 仅支持 double 或 single")
+		return
+	}
+
+	var seasonID *int
+	if rawSeasonID := strings.TrimSpace(c.Query("seasonId")); rawSeasonID != "" {
+		n, err := strconv.Atoi(rawSeasonID)
+		if err != nil || n <= 0 {
+			respondFail(c, CodeInvalidParam, "seasonId 须为正整数")
+			return
+		}
+		seasonID = &n
+	}
+
+	var formID *int
+	if rawFormID := strings.TrimSpace(c.Query("formId")); rawFormID != "" {
+		n, err := strconv.Atoi(rawFormID)
+		if err != nil || n <= 0 {
+			respondFail(c, CodeInvalidParam, "formId 须为正整数")
+			return
+		}
+		formID = &n
+	}
+
+	days := 0
+	if rawDays := strings.TrimSpace(c.Query("days")); rawDays != "" {
+		n, err := strconv.Atoi(rawDays)
+		if err != nil || n <= 0 {
+			respondFail(c, CodeInvalidParam, "days 须为正整数")
+			return
+		}
+		days = n
+	}
+
+	if scope == service.UsageHistoryScopeSeason && seasonID == nil {
+		respondFail(c, CodeInvalidParam, "seasonId 参数必填且须为正整数")
+		return
+	}
+	if scope == service.UsageHistoryScopeRegulation && regCode == "" && seasonID == nil {
+		respondFail(c, CodeInvalidParam, "按规则查询时需提供 regulationCode 或 seasonId")
+		return
+	}
+
 	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		respondInternalError(c, "GetPokemonIdentity", err)
-		return
-	}
-	seasonID := queryInt(c, "seasonId")
-	if seasonID == nil || *seasonID <= 0 {
-		respondFail(c, CodeInvalidParam, "seasonId 参数必填且须为正整数")
 		return
 	}
 	if ident == nil {
 		respondReadOK(c, nil)
 		return
 	}
-	formID := queryInt(c, "formId")
-	format := c.DefaultQuery("format", "double")
-	days := queryIntDefault(c, "days", 30)
-	data, err := s.svc.GetPokemonUsageRankHistory(c.Request.Context(), ident.ID, *seasonID, format, formID, days)
+
+	data, err := s.svc.GetPokemonUsageRankHistoryByQuery(c.Request.Context(), ident.ID, service.UsageRankHistoryQuery{
+		Scope:          scope,
+		SeasonID:       seasonID,
+		RegulationCode: regCode,
+		Format:         format,
+		FormID:         formID,
+		Days:           days,
+	})
 	if err != nil {
-		respondInternalError(c, "GetPokemonUsageRankHistory", err)
+		respondInternalError(c, "GetPokemonUsageRankHistoryByQuery", err)
 		return
 	}
 	respondReadOK(c, data)

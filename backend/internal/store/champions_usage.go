@@ -36,6 +36,15 @@ type ChampionsUsageRankDailyModel struct {
 
 func (ChampionsUsageRankDailyModel) TableName() string { return "champions_usage_rank_daily" }
 
+type ChampionsUsageRankDailySummary struct {
+	UsagePokemonID int       `gorm:"column:usage_pokemon_id"`
+	StartDate      time.Time `gorm:"column:start_date"`
+	EndDate        time.Time `gorm:"column:end_date"`
+	PointCount     int       `gorm:"column:point_count"`
+	BestRank       int       `gorm:"column:best_rank"`
+	WorstRank      int       `gorm:"column:worst_rank"`
+}
+
 type ChampionsUsageAbilityModel struct {
 	ID             int     `gorm:"column:id;primaryKey"`
 	UsagePokemonID int     `gorm:"column:usage_pokemon_id"`
@@ -131,6 +140,29 @@ func (s *Store) FindChampionsUsagePokemon(ctx context.Context, seasonID int, for
 	return &usage, nil
 }
 
+func (s *Store) ListChampionsUsagePokemonBySeasons(ctx context.Context, seasonIDs []int, format string, pokemonID int, formID *int) ([]ChampionsUsagePokemonModel, error) {
+	ids := uniqueInts(seasonIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var out []ChampionsUsagePokemonModel
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		tx := s.gdb.WithContext(ctx).
+			Where("season_id IN ? AND format = ? AND event_id = ?", chunk, format, "")
+		if formID != nil && *formID > 0 {
+			tx = tx.Where("form_id = ?", *formID)
+		} else {
+			tx = tx.Where("pokemon_id = ?", pokemonID)
+		}
+		var part []ChampionsUsagePokemonModel
+		if err := tx.Order("season_id ASC, rank ASC, form_id ASC").Find(&part).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, part...)
+	}
+	return out, nil
+}
+
 func (s *Store) ListChampionsUsageAbilities(ctx context.Context, usagePokemonID int) ([]ChampionsUsageAbilityModel, error) {
 	var rows []ChampionsUsageAbilityModel
 	err := s.gdb.WithContext(ctx).Where("usage_pokemon_id = ?", usagePokemonID).Order("rank ASC").Find(&rows).Error
@@ -177,6 +209,67 @@ func (s *Store) ListChampionsUsageRankDailyByUsageID(ctx context.Context, usageP
 	}
 	err := tx.Find(&rows).Error
 	return rows, err
+}
+
+// ListChampionsUsageRankDailyByUsageIDs fetches recent daily rank snapshots across multiple
+// usage_pokemon_id rows ordered by snapshot_date DESC, pushing LIMIT down to SQL so unbounded
+// multi-season history is never pulled into memory.
+func (s *Store) ListChampionsUsageRankDailyByUsageIDs(ctx context.Context, usagePokemonIDs []int, limit int) ([]ChampionsUsageRankDailyModel, error) {
+	ids := uniqueInts(usagePokemonIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var out []ChampionsUsageRankDailyModel
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		tx := s.gdb.WithContext(ctx).
+			Where("usage_pokemon_id IN ?", chunk).
+			Order("snapshot_date DESC, usage_pokemon_id DESC")
+		if limit > 0 {
+			tx = tx.Limit(limit)
+		}
+		var part []ChampionsUsageRankDailyModel
+		if err := tx.Find(&part).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, part...)
+	}
+	if len(ids) > inChunkSize {
+		sort.Slice(out, func(i, j int) bool {
+			if !out[i].SnapshotDate.Equal(out[j].SnapshotDate) {
+				return out[i].SnapshotDate.After(out[j].SnapshotDate)
+			}
+			return out[i].UsagePokemonID > out[j].UsagePokemonID
+		})
+		if limit > 0 && len(out) > limit {
+			out = out[:limit]
+		}
+	}
+	return out, nil
+}
+
+// SummarizeChampionsUsageRankDailyByUsageIDs computes true full-season rank bounds and snapshot
+// counts directly in PostgreSQL via a single-table GROUP BY on the primary key prefix,
+// independent of any days window truncation on the daily series.
+func (s *Store) SummarizeChampionsUsageRankDailyByUsageIDs(ctx context.Context, usagePokemonIDs []int) ([]ChampionsUsageRankDailySummary, error) {
+	ids := uniqueInts(usagePokemonIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var out []ChampionsUsageRankDailySummary
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		var part []ChampionsUsageRankDailySummary
+		err := s.gdb.WithContext(ctx).
+			Model(&ChampionsUsageRankDailyModel{}).
+			Select("usage_pokemon_id, MIN(snapshot_date) AS start_date, MAX(snapshot_date) AS end_date, COUNT(*) AS point_count, MIN(rank) AS best_rank, MAX(rank) AS worst_rank").
+			Where("usage_pokemon_id IN ?", chunk).
+			Group("usage_pokemon_id").
+			Scan(&part).Error
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, part...)
+	}
+	return out, nil
 }
 
 func (s *Store) FindLatestUsageRankDates(ctx context.Context, usagePokemonIDs []int, limit int) ([]time.Time, error) {

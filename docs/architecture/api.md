@@ -383,7 +383,7 @@
 | `rank` | number | 当前名次 |
 | `previousRank` | number? | 上一快照名次 |
 | `rankChange` | number? | `previousRank - rank`，大于 0 表示上升 |
-| `rankHistory` | `{ date, rank }[]?` | 近期每日名次 |
+| `rankHistory` | `PokemonUsageRankHistoryPoint[]?` | 近期每日名次（含 `date` / `rank` / `seasonId` / `seasonCode` / `regulationCode`） |
 | `updatedAt` | string? | |
 | `seasonId` | number | |
 | `seasonCode` | string | |
@@ -405,11 +405,34 @@
 
 ### 3.9 `GET /pokemon/:id/usage/history`
 
-Query：`seasonId`（必填）、`format`（默认 `double`）、`formId`、`days`（默认 `30`）。
+支持按**单赛季**、**同规则跨赛季**、**全部历史赛季**三个维度查询每日排名折线及各赛季真实完整摘要。
 
-`data` 为 **PokemonUsageRankHistoryData**：`currentRank`、`previousRank?`、`rankChange?`、`seasonId`、`seasonCode`、`regulationCode`、`format`、`updatedAt?`、`history: { date, rank }[]`。
+**Query**
 
-错误码与 §3.8 相同。
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `scope` | string | | `season`（传入 `regulationCode` 时推导为 `regulation`） | `season` \| `regulation` \| `all` |
+| `seasonId` | number | 条件必填 | | `scope=season` 时必填正整数；`scope=regulation` 且未传 `regulationCode` 时必填正整数（自动反查所属规则）；`scope=all` 可省略 |
+| `regulationCode` | string | | | `scope=regulation` 时按规则代码筛选，长度 ≤ 32 |
+| `format` | string | | `double` | `double` 或 `single` |
+| `formId` | number | | | 可选正整数，建议始终传入以区分形态 |
+| `days` | number | | `season`: `30`；跨赛季: `365` | 可选正整数；单赛季钳制 `1..365`，跨赛季钳制 `1..1095`（SQL 层 `LIMIT` 裁剪） |
+
+`data` 为 **PokemonUsageRankHistoryData**（查无宝可梦或无记录时 `code: 0, data: null`）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `scope` | string | `season` \| `regulation` \| `all` |
+| `currentRank` | number | 最新有数据赛季的当前排名 |
+| `previousRank` | number? | 倒数第二个统计日排名 |
+| `rankChange` | number? | `previousRank - latestRank`，大于 0 表示上升 |
+| `seasonId` / `seasonCode` / `regulationCode` | number / string | 最新有数据赛季的标识 |
+| `format` | string | `double` 或 `single` |
+| `updatedAt` | string? | 最新抓取时间（上海时区 RFC3339） |
+| `history` | `PokemonUsageRankHistoryPoint[]` | 窗口内按日升序点位（`date`、`rank`、`seasonId?`、`seasonCode?`、`regulationCode?`）；换季同日重叠保留较新赛季 |
+| `seasons` | `PokemonUsageRankSeasonSegment[]?` | 按时间升序的**真实全赛季摘要**（SQL 单表 `GROUP BY` 聚合，不受 `days` 窗口截断影响）：`seasonId`、`seasonCode`、`regulationCode`、`startDate?`、`endDate?`、`pointCount`、`latestRank`、`bestRank`、`worstRank` |
+
+入参校验失败（非法 `scope`/`format`/`seasonId`/`formId`/`days`、超长 `regulationCode` 或缺少必填条件）统一返回 HTTP `200` + `code: 40000`。
 
 ### 3.10 `GET /champions/seasons`
 
