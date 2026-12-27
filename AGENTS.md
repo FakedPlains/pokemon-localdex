@@ -8,7 +8,7 @@
 
 ## 一、任务路由（先查再改）
 
-开始开发或代码修改前，先按下方第三节第 7 条核对 backlog、按第 8 条查阅公共方法登记，并根据改动范围阅读对应权威文档（**禁止将 `docs/archive/` 下的旧文档当作当前架构依据**），完成调研后严格遵守**第三节第 0 条（方案先行红线）**，先输出技术方案经用户确认后再动手编码：
+开始代码检索、开发或代码修改前，先按第五节检测 `gitnexus` MCP 连通性（未连接时须先提示并向用户确认是否继续），再按下方第三节第 7 条核对 backlog、按第 8 条查阅公共方法登记，并根据改动范围阅读对应权威文档（**禁止将 `docs/archive/` 下的旧文档当作当前架构依据**），完成调研后严格遵守**第三节第 0 条（方案先行红线）**，先输出技术方案经用户确认后再动手编码：
 
 | 任务场景 | 必读文档 | 改动范围 | 必需验证 |
 | --- | --- | --- | --- |
@@ -166,9 +166,10 @@ gitnexus status
 
 ## 五、代码知识图谱（GitNexus）协作指引
 
-本仓库已接入本地 GitNexus 知识图谱索引（索引存于 `.gitnexus/`，已忽略不入库；排除规则见 `.gitnexusignore`；项目级 MCP 配置见 `.mcp.json`）。当会话已连接 `gitnexus` MCP 服务时，**优先结合图谱工具提升修改准确度**：
+本仓库已接入本地 GitNexus 知识图谱索引（索引存于 `.gitnexus/`，已忽略不入库；排除规则见 `.gitnexusignore`；项目级 MCP 配置见 `.mcp.json`）。
 
-- **先查影响面再动手**：修改跨层函数、Store/Service 方法或 API 路由前，先调用 `context`（查看完整调用方与引用）与 `impact` / `api_impact`（评估上游影响面与响应结构契约）。
+- **前置连通性检查（必检）**：开始任何代码检索、影响面分析或开发任务前，**必须先检测当前会话是否已连接 `gitnexus` MCP 服务**（核对会话可用 MCP 列表，必要时通过轻量调用如 `list_repos` 或读取 `gitnexus://repo/pokemon-localdex/context` 确认连通）。**若未连接或调用不可用，必须先暂停后续检索与开发，明确向用户提示 `gitnexus` MCP 未连接（可提示检查 MCP 配置或运行 `make setup-gitnexus`），并请用户确认是否继续以常规方式推进**；未经确认不得静默跳过。
+- **先查影响面再动手**：已连接 `gitnexus` MCP 时，优先结合图谱工具提升修改准确度；修改跨层函数、Store/Service 方法或 API 路由前，先调用 `context`（查看完整调用方与引用）与 `impact` / `api_impact`（评估上游影响面与响应结构契约）。
 - **链路追踪与变更核验**：排查跨模块调用链用 `trace` / `route_map`；提交前用 `detect_changes` 核对当前 git diff 影响的执行流；跨文件符号重命名优先借助 `rename`。
 - **保持索引新鲜度**：运行 `node scripts/setup-gitnexus.mjs` 后，Git Hooks（`post-commit` / `post-merge` / `post-checkout`）会在后台异步刷新索引；若 `gitnexus://repo/pokemon-localdex/context` 提示索引过时，可执行 `node scripts/gitnexus-refresh.mjs --reason manual` 或 `gitnexus analyze --skip-agents-md` 刷新（切勿省略 `--skip-agents-md`，避免改写本文件规范）。
 
