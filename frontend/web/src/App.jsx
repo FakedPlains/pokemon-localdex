@@ -7,6 +7,13 @@ import { BoxWorkspaceProvider } from "./contexts/BoxWorkspaceContext.tsx";
 import HamburgerButton from "./components/layout/HamburgerButton.tsx";
 import SideDrawer from "./components/layout/SideDrawer.tsx";
 import { useIsNarrow } from "./hooks/useIsNarrow.ts";
+import {
+  applyRouteSeoMeta,
+  getCurrentLocationState,
+  handleSpaLinkClick,
+  migrateLegacyUrl,
+  subscribeRouteChange,
+} from "./utils/router.ts";
 
 const PokedexPage = lazy(() => import("./pages/PokedexPage.tsx"));
 const ItemsPage = lazy(() => import("./pages/ItemsPage.jsx"));
@@ -18,18 +25,18 @@ const FieldEffectsPage = lazy(() => import("./pages/FieldEffectsPage.jsx"));
 
 /* "资料库" 下拉子项 */
 const DATABASE_ITEMS = [
-  { key: "pokedex", label: "图鉴", hash: "#/pokedex", icon: "📖" },
-  { key: "moves", label: "招式", hash: "#/moves", icon: "⚔️" },
-  { key: "abilities", label: "特性", hash: "#/abilities", icon: "✨" },
-  { key: "items", label: "道具", hash: "#/items", icon: "🎒" },
-  { key: "field-effects", label: "场地", hash: "#/field-effects", icon: "🌊" },
+  { key: "pokedex", label: "图鉴", path: "/pokedex", icon: "📖" },
+  { key: "moves", label: "招式", path: "/moves", icon: "⚔️" },
+  { key: "abilities", label: "特性", path: "/abilities", icon: "✨" },
+  { key: "items", label: "道具", path: "/items", icon: "🎒" },
+  { key: "field-effects", label: "场地", path: "/field-effects", icon: "🌊" },
 ];
 const DATABASE_KEYS = new Set(DATABASE_ITEMS.map((i) => i.key));
 
 const NAV_ITEMS = [
   { key: "database", label: "资料库", children: DATABASE_ITEMS, icon: "book" },
-  { key: "teams", label: "队伍", hash: "#/teams", icon: "users" },
-  { key: "damage", label: "对战", hash: "#/damage", icon: "swords" },
+  { key: "teams", label: "队伍", path: "/teams", icon: "users" },
+  { key: "damage", label: "对战", path: "/damage", icon: "swords" },
 ];
 
 /* Nav icon SVGs (inline, lightweight) */
@@ -66,41 +73,11 @@ const PAGE_LABELS = {
   damage: "对战",
 };
 
-function isLegacyTypeChartHash() {
-  const hash = window.location.hash || "";
-  const key = hash.replace("#/", "").split(/[/?]/)[0];
-  return key === "typechart";
-}
-
-function parseRoute() {
-  const hash = window.location.hash || "#/pokedex";
-  const key = hash.replace("#/", "").split(/[/?]/)[0];
-  if (key === "pokemon" || key === "typechart") return "pokedex";
-  // 历史 #/ko 链接重定向到 damage 伤害计算器
-  if (key === "ko") return "damage";
-  if (DATABASE_KEYS.has(key)) return key;
-  const topLevel = NAV_ITEMS.find((n) => n.key === key && !n.children);
-  return topLevel?.key || "pokedex";
-}
-
-function parsePokemonTargetFromHash() {
-  const hash = window.location.hash || "";
-  if (!hash.startsWith("#/pokemon")) return { id: null, formId: null };
-  const qIdx = hash.indexOf("?");
-  if (qIdx < 0) return { id: null, formId: null };
-  const params = new URLSearchParams(hash.slice(qIdx));
-  const id = params.get("id") || null;
-  const rawFormId = params.get("formId");
-  const formId = rawFormId && /^\d+$/.test(rawFormId) ? Number(rawFormId) : null;
-  return { id, formId };
-}
-
 export default function App() {
-  const [route, setRoute] = useState(parseRoute);
-  const initialTarget = parsePokemonTargetFromHash();
-  const [initialPokemonId, setInitialPokemonId] = useState(initialTarget.id);
-  const initialPokemonIdRef = useRef(initialPokemonId);
-  const initialPokemonFormIdRef = useRef(initialTarget.formId);
+  const [locationState, setLocationState] = useState(getCurrentLocationState);
+  const route = locationState.route;
+  const initialPokemonIdRef = useRef(locationState.pokemonTarget.id);
+  const initialPokemonFormIdRef = useRef(locationState.pokemonTarget.formId);
 
   const [navMenuOpen, setNavMenuOpen] = useState(false);
   const [dbMenuOpen, setDbMenuOpen] = useState(false);
@@ -109,7 +86,7 @@ export default function App() {
 
   // ── Type Chart hover preview + click-to-pin drawer state ──
   const [typeChartHovered, setTypeChartHovered] = useState(false);
-  const [typeChartPinned, setTypeChartPinned] = useState(() => isLegacyTypeChartHash());
+  const [typeChartPinned, setTypeChartPinned] = useState(() => locationState.legacyTypeChart);
   const [typeChartTop, setTypeChartTop] = useState(74);
   const typeChartLeaveTimerRef = useRef(null);
   const navRef = useRef(null);
@@ -168,28 +145,38 @@ export default function App() {
   useEffect(() => () => clearTypeChartTimer(), [clearTypeChartTimer]);
 
   useEffect(() => {
-    if (isLegacyTypeChartHash()) {
+    const { legacyTypeChart } = migrateLegacyUrl();
+    if (legacyTypeChart) {
       updateTypeChartTop();
-      window.history.replaceState(null, "", "#/pokedex");
+      setTypeChartPinned(true);
     }
+    const next = getCurrentLocationState();
+    initialPokemonIdRef.current = next.pokemonTarget.id;
+    initialPokemonFormIdRef.current = next.pokemonTarget.formId;
+    setLocationState(next);
   }, [updateTypeChartTop]);
 
   useEffect(() => {
-    const onHashChange = () => {
-      if (isLegacyTypeChartHash()) {
+    const onRouteChange = () => {
+      const { legacyTypeChart } = migrateLegacyUrl();
+      if (legacyTypeChart) {
         updateTypeChartTop();
         setTypeChartPinned(true);
-        window.history.replaceState(null, "", "#/pokedex");
       }
-      const target = parsePokemonTargetFromHash();
-      setRoute(parseRoute());
-      setInitialPokemonId(target.id);
-      initialPokemonIdRef.current = target.id;
-      initialPokemonFormIdRef.current = target.formId;
+      const next = getCurrentLocationState();
+      initialPokemonIdRef.current = next.pokemonTarget.id;
+      initialPokemonFormIdRef.current = next.pokemonTarget.formId;
+      setLocationState(next);
     };
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
+    return subscribeRouteChange(onRouteChange);
   }, [updateTypeChartTop]);
+
+  useEffect(() => {
+    applyRouteSeoMeta(locationState.route, {
+      isRoot: locationState.isRoot,
+      isUnknownPath: locationState.isUnknownPath,
+    });
+  }, [locationState.route, locationState.isRoot, locationState.isUnknownPath]);
 
   useEffect(() => {
     setNavMenuOpen(false);
@@ -218,7 +205,6 @@ export default function App() {
   }, [dbMenuOpen]);
 
   const consumeInitialPokemonId = useCallback(() => {
-    setInitialPokemonId(null);
     initialPokemonIdRef.current = null;
     initialPokemonFormIdRef.current = null;
   }, []);
@@ -264,7 +250,7 @@ export default function App() {
   return (
     <ToastProvider>
     <BoxWorkspaceProvider route={route}>
-    <div className="app-shell">
+    <div className="app-shell" onClick={handleSpaLinkClick}>
       <nav className="top-nav" ref={navRef}>
         {isNarrow && (
           <HamburgerButton
@@ -274,7 +260,7 @@ export default function App() {
           />
         )}
 
-        <a className="top-nav-brand" href="#/pokedex">
+        <a className="top-nav-brand" href="/pokedex">
           <img className="top-nav-logo-img" src={siteIconUrl} alt="PokeChampDex" />
           <span className="top-nav-title">PokeChampDex</span>
         </a>
@@ -311,7 +297,7 @@ export default function App() {
                     {item.children.map((child) => (
                       <a
                         key={child.key}
-                        href={child.hash}
+                        href={child.path}
                         role="menuitem"
                         className={`top-nav-dropdown-item${route === child.key ? " top-nav-dropdown-item-active" : ""}`}
                         onClick={() => setDbMenuOpen(false)}
@@ -327,7 +313,7 @@ export default function App() {
             return (
               <a
                 key={item.key}
-                href={item.hash}
+                href={item.path}
                 className={`top-nav-link${route === item.key ? " top-nav-link-active" : ""}`}
               >
                 {item.icon && NAV_ICONS[item.icon]}
@@ -410,7 +396,7 @@ export default function App() {
           {DATABASE_ITEMS.map((item) => (
             <a
               key={item.key}
-              href={item.hash}
+              href={item.path}
               className={`mobile-nav-link${route === item.key ? " mobile-nav-link-active" : ""}`}
               onClick={() => setNavMenuOpen(false)}
             >
@@ -424,7 +410,7 @@ export default function App() {
           {NAV_ITEMS.filter((item) => !item.children).map((item) => (
             <a
               key={item.key}
-              href={item.hash}
+              href={item.path}
               className={`mobile-nav-link${route === item.key ? " mobile-nav-link-active" : ""}`}
               onClick={() => setNavMenuOpen(false)}
             >

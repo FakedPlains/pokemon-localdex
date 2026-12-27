@@ -4,6 +4,11 @@ import type { PokemonCardSummary, PokemonTableSummary, ChampionsSeasonSummary } 
 import type { PokemonDetail } from "../components/pokedex/types";
 import { unifiedApi, type ListData } from "../utils/api.js";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
+import {
+  parsePokemonTargetFromLocation,
+  replaceLocationPath,
+  subscribeRouteChange,
+} from "../utils/router.ts";
 import { useApi } from "../hooks/useApi.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import Loading from "../components/Loading.jsx";
@@ -270,35 +275,26 @@ export default function PokedexPage({
       });
   }, [query, types, generation, championsSeasonId, battleFormat, effectiveSortBy, sortOrder]);
 
-  // 从 URL 参数 (#/pokemon?id=X&formId=Y) 自动选中宝可梦（跨页导航）
+  // 从 URL 参数 (/pokemon?id=X&formId=Y) 自动选中宝可梦（跨页导航）
   useEffect(() => {
     if (!initialPokemonId) return;
     // 跨页导航：过滤条件即将被 route reset effect 清空，不带过滤参数查 position
     navigateToPokemon(String(initialPokemonId), false, initialFormId ?? undefined);
     if (onInitialPokemonConsumed) onInitialPokemonConsumed();
-    const hash = window.location.hash || "";
-    if (hash.startsWith("#/pokemon")) {
-      window.history.replaceState(null, "", "#/pokedex");
+    if (window.location.pathname === "/pokemon" || window.location.hash.startsWith("#/pokemon")) {
+      replaceLocationPath("/pokedex");
     }
   }, [initialPokemonId, initialFormId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 页面内 hashchange 监听：处理已在 pokedex 页面时点击 #/pokemon?id=X(&formId=Y) 的场景
+  // 页面内路由监听：处理已在 pokedex 页面时点击 /pokemon?id=X(&formId=Y) 的场景
   useEffect(() => {
-    const handleHashNav = () => {
-      const hash = window.location.hash || "";
-      if (!hash.startsWith("#/pokemon")) return;
-      const qIdx = hash.indexOf("?");
-      if (qIdx < 0) return;
-      const params = new URLSearchParams(hash.slice(qIdx));
-      const id = params.get("id");
-      if (!id) return;
-      const rawFormId = params.get("formId");
-      const formId = rawFormId && /^\d+$/.test(rawFormId) ? Number(rawFormId) : undefined;
-      navigateToPokemon(id, true, formId);
-      window.history.replaceState(null, "", "#/pokedex");
+    const handleRouteNav = () => {
+      const target = parsePokemonTargetFromLocation();
+      if (!target.id) return;
+      navigateToPokemon(target.id, true, target.formId ?? undefined);
+      replaceLocationPath("/pokedex");
     };
-    window.addEventListener("hashchange", handleHashNav);
-    return () => window.removeEventListener("hashchange", handleHashNav);
+    return subscribeRouteChange(handleRouteNav);
   }, [navigateToPokemon]);
 
   // 列表加载完成后定位到导航目标（仅一次）

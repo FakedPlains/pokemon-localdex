@@ -88,7 +88,7 @@
     - **列表必须包装对象**：所有列表接口统一返回 `data: { list: [...] }`（**严禁 `data` 直接返回裸数组 `[]`**）；仅传入 `limit` 时将分页字段收口进 `data` 内部（`{ list, offset, limit, hasMore, total? }`），接口附加元字段（如 `pokemonId`）同样收口在 `data` 对象内。
     - **查无数据属于正常成功**：数据库查询为空或查不到记录时统一返回 `code: 0, msg: "success"`——列表返回 `data: { list: [] }`（Go 端须显式初始化非 `nil` 切片），单条记录返回 `data: null`。只有在内部真实发生入参校验失败、业务异常或系统异常时，才返回非 `0` `code` 与失败 `msg`。
   - *迁移过渡约束*：存量接口统一改造已登记为 [`docs/backlog/INDEX.md`](docs/backlog/INDEX.md) 中的 `ARCH-08`；完成迁移前不得让同一接口混出新旧格式，新增/改造接口需以本规范为准。
-- Web 保持 **Hash 路由**（`#/pokedex` 等），CSS 全部放在 `frontend/web/src/styles/` 并经 `index.css` 导入，禁止放 `public/`；复用现有 hooks（`useApi`、`useInfiniteApi`）和公共组件。
+- Web 使用轻量 **History 路由**（`/pokedex`、`/damage`、`/teams` 等，经 `frontend/web/src/utils/router.ts` 统一管理并兼容历史 `#/...` 链接自动重定向；核心页面由 `scripts/prerender-seo.mjs` 在构建期生成静态 SEO 入口页），CSS 全部放在 `frontend/web/src/styles/` 并经 `index.css` 导入，禁止放 `public/`；复用现有 hooks（`useApi`、`useInfiniteApi`）和公共组件。
 - 小程序外部图片必须使用 `SafeImage`（`wsrv.nl` 代理），严禁引入 Node.js 专有模块；共享常量需与 Web 端同步。
 
 ### 6. 文件与密钥安全红线
@@ -169,6 +169,11 @@ gitnexus status
 本仓库已接入本地 GitNexus 知识图谱索引（索引存于 `.gitnexus/`，已忽略不入库；排除规则见 `.gitnexusignore`；项目级 MCP 配置见 `.mcp.json`）。
 
 - **前置连通性检查（必检）**：开始任何代码检索、影响面分析或开发任务前，**必须先检测当前会话是否已连接 `gitnexus` MCP 服务**（核对会话可用 MCP 列表，必要时通过轻量调用如 `list_repos` 或读取 `gitnexus://repo/pokemon-localdex/context` 确认连通）。**若未连接或调用不可用，必须先暂停后续检索与开发，明确向用户提示 `gitnexus` MCP 未连接（可提示检查 MCP 配置或运行 `make setup-gitnexus`），并请用户确认是否继续以常规方式推进**；未经确认不得静默跳过。
+- **检索分工与 Token 控本原则**：按检索目标选择最准且最省 Token 的工具组合，避免盲目整文件读取或冗余全量图谱扫描：
+  1. **关系与影响面查图谱**：查函数调用方、跨模块执行流与修改影响面，优先使用 `gitnexus` 的 `query` / `context`（默认保持 `include_content: false` 仅取坐标） / `impact` / `api_impact` / `trace`；
+  2. **字面量与配置查精准文本**：查字符串字面量、JSX/HTML 属性、CSS 类名、路由片段及静态/配置文件，优先使用 `gitnexus.grep`（自动跳过忽略目录且无需启子进程），按需限定目录或文件范围；
+  3. **按坐标局部读源码**：通过上述检索拿到精确文件路径与行号后，再调用 `read_file` 指定 `StartLine`/`EndLine` 局部阅读，避免整文件反复通读；
+  4. **按需触发重型扫描**：`detect_changes` 与深层 `impact` 仅在跨层核心重构或提交前核验时调用，日常小范围改动不反复全量触发。
 - **先查影响面再动手**：已连接 `gitnexus` MCP 时，优先结合图谱工具提升修改准确度；修改跨层函数、Store/Service 方法或 API 路由前，先调用 `context`（查看完整调用方与引用）与 `impact` / `api_impact`（评估上游影响面与响应结构契约）。
 - **链路追踪与变更核验**：排查跨模块调用链用 `trace` / `route_map`；提交前用 `detect_changes` 核对当前 git diff 影响的执行流；跨文件符号重命名优先借助 `rename`。
 - **保持索引新鲜度**：运行 `node scripts/setup-gitnexus.mjs` 后，Git Hooks（`post-commit` / `post-merge` / `post-checkout`）会在后台异步刷新索引；若 `gitnexus://repo/pokemon-localdex/context` 提示索引过时，可执行 `node scripts/gitnexus-refresh.mjs --reason manual` 或 `gitnexus analyze --skip-agents-md` 刷新（切勿省略 `--skip-agents-md`，避免改写本文件规范）。

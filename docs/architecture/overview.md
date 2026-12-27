@@ -49,14 +49,16 @@ pokemon-localdex/
 │
 ├── frontend/                            前端独立 npm workspace（Node.js 22+）
 │   ├── web/                             React 18.3.1 + Vite Web SPA（输出 frontend/dist/，部署至 Cloudflare Pages）
-│   │   ├── public/                      静态资源、Cloudflare Pages `_headers` 与 `runtime-config.js`
+│   │   ├── public/                      静态资源、`robots.txt`、`sitemap.xml`、Cloudflare Pages `_headers` 与 `runtime-config.js`
+│   │   ├── scripts/                     构建后脚本（`prerender-seo.mjs` 静态入口页预渲染）
 │   │   └── src/
-│   │       ├── App.jsx                  Hash 路由入口（React.lazy 按页分拆）
+│   │       ├── App.jsx                  History 路由入口（React.lazy 按页分拆 + 动态 SEO meta）
 │   │       ├── main.jsx                 挂载点 + 启动异步 localStorage 迁移
+│   │       ├── seo/                     SEO 路由单源配置（`routes.js`）与 HTML/Sitemap 预渲染纯函数
 │   │       ├── pages/                   页面组件
 │   │       ├── components/              公共 UI 与业务组件（pokedex/damage/teams/box 等）
 │   │       ├── hooks/                   useApi / useInfiniteApi / useBoxStore 等
-│   │       ├── utils/                   api / runtimeConfig / helpers / statCalcModel / teamStorage / migrateStorage / showdownFormat / teamAnalysis / usagePreset / imageProxy
+│   │       ├── utils/                   api / router / runtimeConfig / helpers / statCalcModel / teamStorage / migrateStorage / showdownFormat / teamAnalysis / usagePreset / imageProxy
 │   │       └── styles/                  模块化 CSS（经 index.css 统一导入 Vite 打包）
 │   ├── miniprogram/                     Taro 4.2.0 + React 18.3.1 微信小程序
 │   │   ├── config/                      Taro Webpack 5 配置（defineConstants 注入 API_BASE_URL）
@@ -112,7 +114,7 @@ pokemon-localdex/
 
 ### 3.5 Web 展示层（`frontend/web`）
 
-- **技术栈**：React 18.3.1 + Vite + TypeScript/JSX，采用 **Hash 路由**（`#/pokedex`、`#/moves`、`#/abilities`、`#/items`、`#/field-effects`、`#/teams`、`#/damage`、`#/ko`、`#/typechart`），全部页面采用 `React.lazy` 分包加载。
+- **技术栈**：React 18.3.1 + Vite + TypeScript/JSX，采用轻量 **History 路由**（`/pokedex`、`/moves`、`/abilities`、`/items`、`/field-effects`、`/teams`、`/damage`，经 `utils/router.ts` 兼容历史 `#/...` 链接自动重定向并动态更新 TDK/Canonical，构建期通过 `scripts/prerender-seo.mjs` 产出核心页静态入口 HTML），全部页面采用 `React.lazy` 分包加载。
 - **9 个页面模块**：
   - 资料库下拉：`PokedexPage`（列表/表格/详情抽屉/使用率排行）、`MovesPage`、`AbilitiesPage`、`ItemsPage`、`FieldEffectsPage`。
   - 对战与工具：`TeamsPage`（盒子/6 槽队伍/综合分析面板/Showdown 导入导出/分享长图）、`DamagePage`（伤害计算器 + 内嵌 `KoAnalysisPage` Tab）、`TypeChartPage`。

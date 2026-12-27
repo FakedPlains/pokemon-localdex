@@ -108,7 +108,7 @@ export default function UsagePresetsSection({
                   </button>
                   <a
                     className="dex-usage-pill-ext"
-                    href={item.id ? `#/items?expand=${item.id}` : "#/items"}
+                    href={item.id ? `/items?expand=${item.id}` : "/items"}
                     title={`查看「${item.nameZh}」详情`}
                   >
                     ↗
@@ -206,7 +206,7 @@ export default function UsagePresetsSection({
               <a
                 key={`${tm.pokemonId}-${tm.formId || "d"}-${tm.rank}`}
                 className="dex-teammate-chip"
-                href={tm.pokemonId ? `#/pokemon?id=${tm.pokemonId}${tm.formId ? `&formId=${tm.formId}` : ""}` : "#/pokedex"}
+                href={tm.pokemonId ? `/pokemon?id=${tm.pokemonId}${tm.formId ? `&formId=${tm.formId}` : ""}` : "/pokedex"}
                 onClick={(e) => {
                   if (tm.pokemonId && onSelectPokemon) {
                     e.preventDefault();

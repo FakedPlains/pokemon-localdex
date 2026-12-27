@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import { parseExpandParam } from "../utils/helpers.js";
+import { clearLocationSearch } from "../utils/router.ts";
 import ExternalImage from "../components/ExternalImage.tsx";
 import Loading from "../components/Loading.tsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
@@ -120,11 +121,7 @@ export default function ItemsPage() {
         const el = document.querySelector(`[data-item-id="${key}"]`);
         if (el) el.scrollIntoView({ block: "center", behavior: "instant" });
       });
-      const hash = window.location.hash || "";
-      const qIdx = hash.indexOf("?");
-      if (qIdx >= 0) {
-        window.history.replaceState(null, "", hash.slice(0, qIdx));
-      }
+      clearLocationSearch();
     }
   }, [items, loading, loadItemDetail]);
 

@@ -217,7 +217,9 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `resolvePokemonDisplayVariant` | `utils/helpers.ts` | 按形态和世代选出属性、种族值、特性、图片。页面不要自己挑 variant |
 | `buildPokemonFormOptions` / `buildPokemonGenerationOptions` | `utils/helpers.ts` | 详情页形态、世代下拉选项 |
 | `formatGenerationLabel` / `formatIntroducedGeneration` | `utils/helpers.ts` | 世代数字 →「第×世代」；99 为 Champions |
-| `parseExpandParam` | `utils/helpers.ts` | 读 Hash 路由上的展开参数 |
+| `parseExpandParam` | `utils/helpers.ts` | 读当前路由 query string 中的 `expand` 参数（转调 `utils/router.ts`，兼容历史 `#/...`） |
+| `navigate` / `handleSpaLinkClick` / `subscribeRouteChange` / `getCurrentLocationState` / `migrateLegacyUrl` / `parsePokemonTargetFromLocation` / `replaceLocationPath` / `clearLocationSearch` / `buildPokemonPath` / `buildExpandPath` / `applyRouteSeoMeta` | `utils/router.ts` | 轻量 History 路由、站内 `<a>` 无刷新拦截、旧 `#/...` 兼容重定向、query 清理与路由级动态 TDK/Canonical/robots 管理 |
+| `HOME_SEO` / `SEO_ROUTES` / `getSeoEntry` / `buildCanonicalUrl` / `renderRouteHtml` / `buildSitemapXml` | `seo/{routes.js,prerenderHtml.js}` | 核心路由 SEO 元信息单源配置与构建期静态入口 HTML / `sitemap.xml` 生成纯函数 |
 | `normalizeTypeName` / `splitTypeNames` / `getTypeChips` | `utils/helpers.ts` | 属性清洗与芯片列表。归一优先用 shared-types 的同名函数 |
 | `getPokemonPreviewImage` | `utils/helpers.ts` | 列表或卡片用的官图 |
 | `describeLearnsetEntry` | `utils/helpers.ts` | 招式学习方式的一行说明（等级、招式机编号） |

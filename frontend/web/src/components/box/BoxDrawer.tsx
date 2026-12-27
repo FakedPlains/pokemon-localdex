@@ -8,6 +8,7 @@ import { BOX_SORT_OPTIONS, getDisplayedBoxConfigs } from "../teams/boxSort.ts";
 import { calcMemberDefenseMultiplier } from "../../utils/teamAnalysis.ts";
 import { deleteBoxConfig, duplicateBoxConfig, saveBoxConfig } from "../../utils/teamStorage.js";
 import { saveDamageTransfer } from "../../utils/usagePreset.ts";
+import { navigate } from "../../utils/router.ts";
 import { useToast } from "../Toast.jsx";
 import type { BoxConfigItem } from "../../hooks/useBoxStore";
 import type { ActiveTeamBridge } from "../../contexts/BoxWorkspaceContext";
@@ -96,7 +97,7 @@ export default function BoxDrawer({
     });
     setOpenMenuId(null);
     if (mode === "overlay") onClose();
-    window.location.hash = "#/damage";
+    navigate("/damage");
   };
 
   const handleDelete = (config: BoxConfigItem) => {
@@ -159,7 +160,7 @@ export default function BoxDrawer({
         </div>
       )}
       footer={!isTeamsLinked ? (
-        <a className="box-drawer-teams-link" href="#/teams" onClick={onClose}>
+        <a className="box-drawer-teams-link" href="/teams" onClick={onClose}>
           打开队伍工作台
         </a>
       ) : (

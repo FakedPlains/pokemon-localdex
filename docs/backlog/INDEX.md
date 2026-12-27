@@ -48,6 +48,7 @@
 | `[ ]` | **FEAT-09** | P2 | **微信小程序功能对齐**：优先同步 Champions 对战数据（BattleTab）、速度线列表与队伍属性联防概览 | `frontend/miniprogram/` | `cd frontend && npm run build:weapp` |
 | `[x]` | **FEAT-10** | P2 | **详情页排名趋势支持跨赛季与规则维度**：已扩展 `GET /pokemon/:id/usage/history` 支持 `scope=season\|regulation\|all`（SQL `LIMIT` 窗口裁剪 + 单表 `GROUP BY` 真实全赛季摘要 `seasons`，逐点返回 `seasonId`/`seasonCode`/`regulationCode`），前端 `UsageRankPanel` 已接入本季/同规则/全部赛季切换、跨赛季分段底色与边界线、缺席空窗虚线桥接及各赛季完整表现摘要条 | `backend/internal/{store,service,api}/`, `frontend/shared-types/`, `frontend/web/src/components/pokedex/UsageRankPanel.tsx` | `make test-go && make build-web && make test-web` |
 | `[ ]` | **FEAT-11** | P3 | **顶栏右侧工具区扩展主题与多语言切换**：基于顶栏重构预留的 `.top-nav-utilities` 右侧工具位，后续接入浅色/深色主题切换与中/英/日多语言切换功能 | `frontend/web/src/App.jsx`, `frontend/web/src/styles/{base.css,nav.css}` | `make build-web && make test-web` + 浏览器视觉回归 |
+| `[ ]` | **FEAT-12** | P3 | **SEO 进阶：单宝可梦/单条目持久详情 URL、动态 Sitemap 与横版 OG 封面图**（来源：2026-12-27 Web SEO 挡位 A 改造约定后续项）：(1) 为宝可梦详情（如 `/pokedex/:id`）及招式/特性/道具提供持久可分享 URL 与实体级动态 TDK/Canonical，不再选中后抹回列表路径；(2) 补充生成覆盖全图鉴条目的动态 `sitemap.xml` 及按需边缘 meta 注入方案；(3) 制作 `1200×630` 专属横版社交分享封面图（`og-cover.png`）替代正方形 `site-icon.png` | `frontend/web/src/{utils/router.ts,pages/,seo/}`, `frontend/web/public/assets/` | `cd frontend && npm run check:web && npm run build:web` + 浏览器实测 |
 
 ### 2.3 数据模型与爬虫演进（`DATA-*`）
 

@@ -3,9 +3,9 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
-  // Default to relative "./" so static assets resolve consistently across
-  // Cloudflare Pages deployments and local static previews.
-  base: process.env.VITE_BASE_PATH || "./",
+  // Default to root-absolute "/" so History routes and prerendered subpages
+  // resolve /assets/* and /runtime-config.js consistently across nested paths.
+  base: process.env.VITE_BASE_PATH || "/",
   publicDir: "public",
   build: {
     outDir: "../dist",

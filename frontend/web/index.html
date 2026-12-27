@@ -3,13 +3,63 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PokeChampDex</title>
-    <link rel="icon" type="image/png" href="./assets/site-icon.png" />
-    <link rel="apple-touch-icon" href="./assets/site-icon.png" />
-    <script src="./runtime-config.js"></script>
+    <meta name="theme-color" content="#f5f7fb" />
+    <title>PokeChampDex - 宝可梦全世代图鉴、Champions使用率、伤害计算器与队伍联防</title>
+    <meta name="description" content="PokeChampDex 是免费纯中文宝可梦对战排位助手，提供全世代图鉴、Champions 每日使用率排行、TOP10 攻防速算、全世代伤害计算器、18属性联防热力表与 Showdown 一键导入导出，免登录打开即用。" />
+    <meta name="keywords" content="宝可梦图鉴,宝可梦伤害计算器,宝可梦排位,宝可梦Champions,使用率排行,属性联防,VGC,Showdown中文,PokeChampDex" />
+    <link rel="canonical" href="https://pokechampdex.win/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PokeChampDex" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="PokeChampDex - 免费中文宝可梦排位与对战助手" />
+    <meta property="og:description" content="全世代图鉴、Champions 每日使用率、TOP10 攻防速算、伤害计算器与 18 属性联防热力表。" />
+    <meta property="og:url" content="https://pokechampdex.win/" />
+    <meta property="og:image" content="https://pokechampdex.win/assets/site-icon.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="PokeChampDex - 免费中文宝可梦排位与对战助手" />
+    <meta name="twitter:description" content="全世代图鉴、Champions 每日使用率、TOP10 攻防速算、伤害计算器与 18 属性联防热力表。" />
+    <meta name="twitter:image" content="https://pokechampdex.win/assets/site-icon.png" />
+    <link rel="icon" type="image/png" href="/assets/site-icon.png" />
+    <link rel="apple-touch-icon" href="/assets/site-icon.png" />
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "PokeChampDex",
+  "url": "https://pokechampdex.win/",
+  "applicationCategory": "GameApplication",
+  "operatingSystem": "Web",
+  "inLanguage": "zh-CN",
+  "description": "PokeChampDex 是免费纯中文宝可梦对战排位助手，提供全世代图鉴、Champions 每日使用率排行、TOP10 攻防速算、全世代伤害计算器、18属性联防热力表与 Showdown 一键导入导出，免登录打开即用。",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "CNY"
+  }
+}
+    </script>
+    <script src="/runtime-config.js"></script>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:760px;margin:40px auto;padding:0 20px;font-family:system-ui,-apple-system,sans-serif;line-height:1.7;color:#1e293b;">
+        <h1>PokeChampDex — 免费中文宝可梦全世代图鉴与排位对战助手</h1>
+        <p>PokeChampDex 提供全世代宝可梦图鉴（含形态与世代种族值/属性/特性差异）、Champions 排位单双打每日使用率与跨赛季排名趋势、TOP10 主流对手攻防速算、全世代伤害计算器、18 属性联防热力表以及 Showdown / Pokepaste 一键导入导出。</p>
+        <nav aria-label="核心功能入口">
+          <ul>
+            <li><a href="/pokedex">图鉴</a></li>
+            <li><a href="/damage">伤害计算器</a></li>
+            <li><a href="/teams">队伍构筑</a></li>
+            <li><a href="/moves">招式图鉴</a></li>
+            <li><a href="/abilities">特性图鉴</a></li>
+            <li><a href="/items">道具图鉴</a></li>
+            <li><a href="/field-effects">场地效果</a></li>
+          </ul>
+        </nav>
+        <p>请启用浏览器的 JavaScript 以使用完整交互式图鉴、伤害计算器与队伍工作台。</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
