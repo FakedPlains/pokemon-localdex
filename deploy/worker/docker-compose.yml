@@ -19,6 +19,9 @@ services:
     image: "ghcr.io/${GHCR_OWNER:-fakedplains}/pokemon-localdex-worker:${IMAGE_TAG:-latest}"
     container_name: pokemon-localdex-worker
     restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
     mem_limit: "${WORKER_MEM_LIMIT:-200m}"
     cpus: ${WORKER_CPUS:-0.5}
     ports:
@@ -45,6 +48,11 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   localdex-net:

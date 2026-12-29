@@ -1,0 +1,59 @@
+# ==============================================================================
+# Standalone Cloudflare Named Tunnel (`cloudflared`)
+#
+# Network isolation (dual-network topology):
+#   - Attached ONLY to `localdex-edge-net` (cannot reach PostgreSQL or Worker).
+#   - Zero host ports exposed; outbound-only connection to Cloudflare Edge.
+#   - In Cloudflare Zero Trust dashboard, point Public Hostname
+#     `api.pokechampdex.win` service URL to `http://pokemon-localdex-api:3030`.
+#
+# Prerequisite:
+#   - Edge Docker network `localdex-edge-net` exists (auto-created by
+#     `deploy/deploy.sh` or `deploy/tunnel-ops.sh`, or `docker network create localdex-edge-net`)
+#   - `pokemon-localdex-api` container is attached to `localdex-edge-net`
+#
+# Independent deployment:
+#   cd deploy/tunnel
+#   cp .env.example .env   # fill in TUNNEL_TOKEN from Cloudflare Zero Trust
+#   docker compose up -d
+# ==============================================================================
+
+name: localdex-tunnel
+
+services:
+  tunnel:
+    image: "cloudflare/cloudflared:${TUNNEL_IMAGE_TAG:-latest}"
+    container_name: pokemon-localdex-tunnel
+    restart: unless-stopped
+    oom_score_adj: ${TUNNEL_OOM_SCORE_ADJ:--500}
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "${TUNNEL_MEM_LIMIT:-96m}"
+    cpus: ${TUNNEL_CPUS:-0.3}
+    command:
+      - "tunnel"
+      - "--no-autoupdate"
+      - "run"
+    environment:
+      TUNNEL_TOKEN: "${TUNNEL_TOKEN:?TUNNEL_TOKEN is required in deploy/tunnel/.env}"
+      TUNNEL_METRICS: "127.0.0.1:20241"
+      TUNNEL_TRANSPORT_PROTOCOL: "${TUNNEL_TRANSPORT_PROTOCOL:-auto}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    networks:
+      - edge-net
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  edge-net:
+    name: "${EDGE_DOCKER_NETWORK:-localdex-edge-net}"
+    external: true

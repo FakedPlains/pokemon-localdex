@@ -21,7 +21,7 @@ set -euo pipefail
 #
 # Usage:
 #   SSH_HOST=... SSH_USER=... SSH_KEY=... [SSH_PORT=22] [APP_DIR=/opt/pokemon-localdex] \
-#     bash .github/scripts/sync-vps-deploy.sh --scope <api|worker|db|all> [--scripts <name.sh,...|all|none>] [--force]
+#     bash .github/scripts/sync-vps-deploy.sh --scope <api|worker|db|caddy|tunnel|all> [--scripts <name.sh,...|all|none>] [--force]
 
 SCOPE="all"
 SCRIPTS="all"
@@ -60,9 +60,9 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$SCOPE" in
-  api|worker|db|all) ;;
+  api|worker|db|caddy|tunnel|all) ;;
   *)
-    echo "[sync-vps-deploy] Error: Invalid --scope '${SCOPE}' (expected: api|worker|db|all)" >&2
+    echo "[sync-vps-deploy] Error: Invalid --scope '${SCOPE}' (expected: api|worker|db|caddy|tunnel|all)" >&2
     exit 1
     ;;
 esac
@@ -202,7 +202,7 @@ fi
 
 # 2. Stage non-secret config files for the requested scope(s)
 if [ "$SCOPE" = "all" ]; then
-  SUBDIRS=(api worker db)
+  SUBDIRS=(api worker db caddy tunnel)
 else
   SUBDIRS=("$SCOPE")
 fi

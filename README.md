@@ -8,16 +8,16 @@
 
 ## 在线访问
 
-前端打 `frontend-v*`（或全量 `release-v*`）Tag 后，Web SPA 静态产物会经审批发布至 **Cloudflare Pages**，后端经 **Cloudflare Named Tunnel**（`https://api.pokechampdex.win`，`/api/image-proxy` 已开启 Cloudflare 边缘缓存）对接 VPS 上的 Go API + PostgreSQL 16（每日定时同步最新 Champions 赛季使用率数据）：
+前端打 `frontend-v*`（或全量 `release-v*`）Tag 后，Web SPA 静态产物会经审批同步发布至 **Cloudflare Pages**（海外主站）与 **EdgeOne Makers**（国内访问优化线）；VPS 后端采用双网络隔离架构，API 容器不暴露宿主机端口，仅在 `localdex-edge-net` 内网供 Cloudflare Named Tunnel 与 Caddy（回源密钥头鉴权）访问：
 
 | 站点 | 访问地址 | 部署方式与说明 |
 | --- | --- | --- |
-| **官方主站** | [https://pokechampdex.win/](https://pokechampdex.win/) | **推荐主站** — Cloudflare Pages 绑定自定义主域名，后端接入 `https://api.pokechampdex.win` |
-| **Cloudflare Pages 默认域** | [https://pokemon-localdex.pages.dev/](https://pokemon-localdex.pages.dev/) | 同源静态产物默认域名（功能与数据与主站完全一致） |
+| **官方主站（全球）** | [https://pokechampdex.win/](https://pokechampdex.win/) | **推荐入口** — Cloudflare Pages 托管，后端经 Cloudflare Tunnel 接入 `https://api.pokechampdex.win`；中国大陆 IP 访问会自动 302 跳转至国内优化线 |
+| **国内优化线** | [https://cn.pokechampdex.win/](https://cn.pokechampdex.win/) | **国内加速镜像** — EdgeOne Makers 托管，后端经 EdgeOne + Caddy 接入 `https://api-cn.pokechampdex.win` |
 
 > 使用提示：
 > 
-> - 您的**宝可梦盒子与队伍数据保存在浏览器的 `localStorage` 中**，与访问域名绑定。如从 `pokemon-localdex.pages.dev` 切换至 `pokechampdex.win` 或备份数据，可在旧地址「队伍」页使用 **JSON 导出 / Showdown 导出**，再到新地址一键导入。
+> - 您的**宝可梦盒子与队伍数据保存在浏览器的 `localStorage` 中**，与访问域名绑定。如在 `pokechampdex.win` 与 `cn.pokechampdex.win` 之间切换或备份数据，可在「队伍」页使用 **JSON 导出 / Showdown 导出**，再到目标地址一键导入。
 
 ---
 
@@ -121,19 +121,23 @@ pokemon-localdex/
 │   ├── miniprogram/                  Taro 4.2.0 + React 18 微信小程序
 │   └── shared-types/                 前后端/多端共享 TypeScript 类型与常量
 │
-├── deploy/                           VPS 后端分组件独立生产部署配置（GHCR 镜像拉取）
+├── deploy/                           VPS 后端与边缘网关分组件独立部署配置（双网络隔离）
 │   ├── db/                           统一单实例 PG 16 模板（按环境隔离多实例运行）
-│   ├── api/                          Go API compose / .env.example / systemd unit
+│   ├── api/                          Go API compose / .env.example / systemd unit（仅内网暴露 :3030）
 │   ├── worker/                       后台定时任务 worker compose / .env.example / systemd unit
-│   ├── deploy.sh                     后端统一或单组件部署/回滚脚本（db / api / worker）
+│   ├── caddy/                        EdgeOne HTTPS 回源反代（Caddyfile / compose / .env.example，仅连 edge 网）
+│   ├── tunnel/                       Cloudflare Named Tunnel（cloudflared compose / .env.example，仅连 edge 网）
+│   ├── deploy.sh                     统一或单组件部署/回滚脚本（db / api / worker / caddy / tunnel）
 │   ├── db-ops.sh                     PostgreSQL 热备份 / 列表 / 原子回滚脚本（VPS 直跑与 CI 复用）
-│   └── worker-ops.sh                 Worker 定时任务状态查询与手动触发脚本（VPS 直跑与 CI 复用）
+│   ├── worker-ops.sh                 Worker 定时任务状态查询与手动触发脚本（VPS 直跑与 CI 复用）
+│   ├── caddy-ops.sh                  Caddy 语法校验 / 零停机热重载 / 状态与日志运维脚本
+│   └── tunnel-ops.sh                 Cloudflare Tunnel 状态 / 日志 / 重启与重建运维脚本
 │
 ├── scripts/                          辅助工具（ensure-db-tunnel.sh / build-smogon-bundle.mjs）
 ├── docs/                             结构化项目文档（architecture / rules / backlog / archive）
 ├── Makefile                          本地开发、构建、测试、隧道与 GHCR 推送快捷入口
 ├── docker-compose.yml                本地后端多服务 Docker 联调编排（db + api + worker）
-└── .github/workflows/                按 Tag 前缀分流的 CI/CD 工作流（api/worker/backend/frontend/release + rollback + db-ops/worker-trigger）
+└── .github/workflows/                按 Tag 前缀分流的 CI/CD 工作流（api/worker/frontend + rollback + db/worker/caddy/tunnel 运维）
 ```
 
 ---
@@ -252,22 +256,24 @@ node scripts/setup-gitnexus.mjs   # 或 make setup-gitnexus
 
 ## 生产部署与 CI/CD
 
-后端与数据层采用 **VPS 分组件独立配置 + GHCR 镜像拉取**（`db` + `api` + `worker`，零服务端编译）；Web 前端静态站统一部署至 **Cloudflare Pages**（历史 VPS Web 容器与 GitHub Pages 部署方式已归档至 `archive/frontend-vps-ghpages-deploy` 分支）。
+后端与边缘网关采用 **VPS 分组件独立配置 + 双网络隔离 + 镜像拉取**（`db` + `api` + `worker` + `caddy` + `tunnel`，零服务端编译）；Web 前端静态站双线部署至 **Cloudflare Pages** 与 **EdgeOne Makers**（历史 VPS Web 容器与 GitHub Pages 部署方式已归档至 `archive/frontend-vps-ghpages-deploy` 分支）。
 
 ### CI/CD 自动构建与发布（GitHub Actions）
 
-工作流位于 `.github/workflows/`，**仅在推送 Git Tag 时**按前缀分流触发（普通分支提交、PR 均不触发自动构建）。后端工作流构建并推送 `linux/amd64` 镜像至 GHCR（同时生成 `<tag>`、`latest` 与 `sha-<7位哈希>` 标签），配置 `SERVER_HOST` 后经 `prd-publish` 审批自动 SSH 登录 VPS 拉取新镜像重启对应服务；前端工作流经 `prd-publish` 审批直接部署至 Cloudflare Pages：
+工作流位于 `.github/workflows/`，**仅在推送 Git Tag 时**按前缀分流触发（普通分支提交、PR 均不触发自动构建）。后端工作流构建并推送 `linux/amd64` 镜像至 GHCR（同时生成 `<tag>`、`latest` 与 `sha-<7位哈希>` 标签），配置 `SERVER_HOST` 后经 `prd-publish` 审批自动 SSH 登录 VPS 拉取新镜像重启对应服务；前端工作流单次构建后经 `prd-publish` 审批并行部署至 Cloudflare Pages 与 EdgeOne Makers：
 
 | 工作流 | 触发条件（Git Tag） | 产出与部署目标 |
 | --- | --- | --- |
 | `.github/workflows/api.yml` | 推送 `api-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR API 镜像 + `prd-publish` 审批后按差异增量同步 `deploy/deploy.sh` 与 `deploy/api/`（无变动跳过、不覆盖 `.env`）并部署 VPS |
 | `.github/workflows/worker.yml` | 推送 `worker-v*` / `backend-v*` / `release-v*` 或手动触发 | 测试/编译 GHCR Worker 镜像 + `prd-publish` 审批后按差异增量同步 `deploy/deploy.sh` 与 `deploy/worker/`（含 `jobs.json`，无变动跳过、不覆盖 `.env`）并部署 VPS |
-| `.github/workflows/frontend.yml` | 推送 `frontend-v*` / `release-v*` 或手动触发 | 类型检查/单测 + 构建静态产物 + `prd-publish` 审批后注入 `PUBLIC_API_BASE_URL` 并部署至 Cloudflare Pages（`pokechampdex.win` / `pokemon-localdex.pages.dev`） |
+| `.github/workflows/frontend.yml` | 推送 `frontend-v*` / `release-v*` 或手动触发（支持选 `all` / `cloudflare` / `edgeone`） | 类型检查/单测 + 单次构建静态产物 + `prd-publish` 审批后分别注入 `PUBLIC_API_BASE_URL` / `EDGEONE_API_BASE_URL` 并部署至 Cloudflare Pages 与 EdgeOne Makers |
 | `.github/workflows/rollback.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 按差异增量同步 `deploy/deploy.sh` 与对应服务配置（无变动跳过、不覆盖 `.env`）并将 VPS 指定后端服务（`api` / `worker` / `all`）回滚至指定 GHCR 标签 |
 | `.github/workflows/db-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 统一数据库运维：按差异增量同步 `deploy/db-ops.sh` 与 `deploy/db/` 后，支持 `list` / `backup` / `restore`（输 `RESTORE`）/ `exec-sql` & `exec-file`（输 `EXEC`）/ `restart`（输 `RESTART`，重启现有容器）/ `redeploy`（输 `REDEPLOY`，删旧容器启新容器并保留持久化卷），变更与生命周期操作均默认先留校验通过的安全快照 |
 | `.github/workflows/worker-trigger.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 按差异增量同步 `deploy/worker-ops.sh` 与 `deploy/worker/` 后查看 VPS Worker 任务状态或手动触发指定定时任务（`usage-sync` / `champions-season-sync` / `champions-regulation-sync`，支持传入 JSON 参数、异步触发或等待结果） |
+| `.github/workflows/caddy-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 增量同步 `deploy/caddy-ops.sh` 与 `deploy/caddy/`（含 `Caddyfile`，不覆盖 `.env`）并支持 `status` / `logs` / `validate` / `reload`（零停机热重载）/ `restart` / `redeploy` |
+| `.github/workflows/tunnel-ops.yml` | 手动 `workflow_dispatch`（需 `prd-publish` 审批） | 增量同步 `deploy/tunnel-ops.sh` 与 `deploy/tunnel/`（不覆盖 `.env`）并支持 `status` / `logs` / `restart` / `redeploy`（含可选拉取最新 `cloudflared` 镜像） |
 
-> **Cloudflare Pages 运行时后端注入与边缘缓存**：前端构建产物保持环境无关，部署阶段由 CI 读取必填 GitHub Repository Variable `PUBLIC_API_BASE_URL`（线上固定为 `https://api.pokechampdex.win`，经 Cloudflare Named Tunnel 转发至 VPS `http://api:3030`，并在 Cloudflare 面板为 `/api/image-proxy` 配置边缘 Cache Rule 复用 30 天 immutable 缓存）写入 `dist/runtime-config.js`（`window.__LOCALDEX_CONFIG__.apiBaseUrl`）；响应头规则由 `frontend/web/public/_headers` 统一维护。
+> **双线前端运行时注入与静态规则**：前端构建产物保持环境无关，部署阶段由 `.github/scripts/inject-web-runtime-config.mjs` 分别将 `PUBLIC_API_BASE_URL`（`https://api.pokechampdex.win`）和 `EDGEONE_API_BASE_URL`（`https://api-cn.pokechampdex.win`）内联写入 HTML 入口页与 `dist/runtime-config.js`。Cloudflare Pages 使用 `frontend/web/public/_headers` + `_redirects`，EdgeOne Makers 使用 `frontend/web/public/edgeone.json`（CI 部署时自动剔除另一平台的专属配置文件）。
 
 本地也可直接交叉构建并推送后端镜像（需先 `docker login ghcr.io`）：
 
@@ -275,9 +281,9 @@ node scripts/setup-gitnexus.mjs   # 或 make setup-gitnexus
 make ghcr-push          # 推送 api / worker 两个 linux/amd64 镜像
 ```
 
-### 方式一：VPS 后端分组件容器部署（推荐）
+### 方式一：VPS 后端与边缘网关分组件容器部署（推荐）
 
-`deploy/` 下三个后端组件各自独立，可单机编排，也可跨服务器单独部署与回滚：
+`deploy/` 下五个组件各自独立，并采用**双网络隔离**：`localdex-net`（数据网：`db` + `api` + `worker`）与 `localdex-edge-net`（边缘接入网：`api` + `caddy` + `tunnel`），`api` 不暴露宿主机端口，网关层无法直连数据库与 Worker：
 
 #### 1. 启动 PostgreSQL 16 实例（支持 prd / test 多环境隔离）
 
@@ -289,14 +295,20 @@ cp deploy/db/.env.example deploy/db/.env.test  # 测试库（可选）：127.0.0
 ./deploy/deploy.sh db --name localdex-db-test --env-file deploy/db/.env.test
 ```
 
-#### 2. 配置并部署后端应用服务
+#### 2. 配置并部署后端应用服务与边缘网关
 
 ```bash
-cp deploy/api/.env.example     deploy/api/.env          # DATABASE_URL / ALLOWED_ORIGINS
+cp deploy/api/.env.example     deploy/api/.env          # DATABASE_URL / ALLOWED_ORIGINS（含 cn.pokechampdex.win）
 cp deploy/worker/.env.example  deploy/worker/.env       # DATABASE_URL / WORKER_TRIGGER_TOKEN（任务调度已在 deploy/worker/jobs.json 纳管）
+cp deploy/caddy/.env.example   deploy/caddy/.env        # ORIGIN_SECRET（与 EdgeOne 规则引擎保持一致）
+cp deploy/tunnel/.env.example  deploy/tunnel/.env       # TUNNEL_TOKEN（Zero Trust 指向 http://pokemon-localdex-api:3030）
 
-# 全量部署后端应用服务（api + worker）
+# 全量部署后端应用服务（api + worker；自动创建 localdex-edge-net）
 ./deploy/deploy.sh
+
+# 单独部署边缘网关（不随业务发布误重启）
+./deploy/deploy.sh caddy
+./deploy/deploy.sh tunnel
 
 # 按组件单独更新或回滚至指定 Tag
 ./deploy/deploy.sh api
@@ -360,6 +372,6 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 完整文档地图与阅读路由见 [`docs/README.md`](docs/README.md)：
 
 - **AI Agent 总入口**：[`AGENTS.md`](AGENTS.md)
-- **系统架构参考**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`worker.md`](docs/architecture/worker.md) · [`crawler.md`](docs/architecture/crawler.md)
+- **系统架构参考**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`deployment.md`](docs/architecture/deployment.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`worker.md`](docs/architecture/worker.md) · [`crawler.md`](docs/architecture/crawler.md)
 - **工程开发规则**：[`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) · [`.claude/mvp/design-guide.md`](.claude/mvp/design-guide.md)
 - **待办与路线图**：[`docs/backlog/INDEX.md`](docs/backlog/INDEX.md) · [`feature-roadmap.md`](docs/backlog/feature-roadmap.md) · [`review-db-and-logic.md`](docs/backlog/review-db-and-logic.md) · [`effects-extraction-plan.md`](docs/backlog/effects-extraction-plan.md)

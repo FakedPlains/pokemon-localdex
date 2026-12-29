@@ -20,6 +20,8 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     mem_limit: "${PG_MEM_LIMIT:-256m}"
     cpus: ${PG_CPUS:-0.6}
     environment:
@@ -55,6 +57,11 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   db-net:
