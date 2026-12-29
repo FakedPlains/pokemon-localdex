@@ -28,7 +28,7 @@
 | `backend/internal/store/` | 纯单表 GORM 表模型与原子查询（含分批 `IN`、`positionByID`） | 不得跨模型调用、不含业务 DTO 或依赖 `internal/battle`；避免复杂 `JOIN` / `EXISTS` 子查询与 N+1 |
 | `backend/internal/service/` | 业务逻辑、跨表内存组装、DTO 映射、`NameLookup` 适配与伤害计算编排 | 不得依赖 `internal/api` 或直接操作 GORM DB |
 | `backend/internal/battle/` | 纯 Go 伤害计算引擎（`goja` + 嵌入式 `smogon_bundle.js`） | 不得依赖 SQL、HTTP 或磁盘 I/O |
-| `backend/internal/api/` | Gin HTTP 路由、参数校验、CORS/Gzip/图片代理 | 仅依赖 `internal/service`；不得导入 `internal/store`/`internal/battle`、编写 SQL 或嵌入前端静态托管 |
+| `backend/internal/api/` | Gin HTTP 路由、参数校验、CORS/Gzip/限流与薄 Handler | 仅依赖 `internal/service` 及无领域/无 DB 独立基础设施包（如 `internal/imageproxy`）；不得导入 `internal/store`/`internal/battle`、编写 SQL 或嵌入前端静态托管 |
 | `backend/internal/crawler/` | 52Poké & pokechamdb 四层爬虫 | Parser 不写库；Upsert 不解析 HTML；严禁 DDL 或清表 |
 | `frontend/shared-types/` | Web 与小程序共享 TS 类型、常量、纯函数 | 不得含 I/O 或运行时专有 API |
 | `frontend/web/` | React 18 SPA UI 展示 | 不得直连数据库；项目数据请求必须经 `unifiedApi` |
@@ -73,7 +73,14 @@
 
 ## 四、代码规模、克制抽象与 Go 工程设计规范
 
-> 本节是 [`AGENTS.md`](../../AGENTS.md) 第三节第 12 条的详细执行细则，在**设计方案阶段**与**编码实现阶段**均须遵守。
+> 本节是 [`AGENTS.md`](../../AGENTS.md) 第三节第 0、12 条的详细执行细则，在**设计方案阶段**与**编码实现阶段**均须遵守。
+
+### 4.0 第一性原理审视与规范演进（拒绝死板教条）
+- **先思考架构合理性，再对照文档**：面对新功能架构、模块拆分或重大重构时，先抛开既有规则文本的束缚，基于当前代码库的真实体量、依赖边界、职责内聚与长期可维护性做第一性原理判断，**严禁为了机械迎合一条已过时的规范而强行做出扭曲设计**（例如把零 DB/零领域的独立基础设施引擎硬塞进领域 `service` 或堆死在薄 `api` 层）。
+- **区分「不可妥协的硬底线」与「可演进的工程约定」**：
+  - **硬底线（始终坚守）**：密钥与环境隔离、防 SQL 注入/SSRF/XSS 安全要求、依赖版本锁定（React 18 / Taro 4.2.0）、爬虫 DML-only 写库、方案先行确认机制。
+  - **可演进约定（须批判性审视）**：包边界划分、目录归属、文件拆分方式、缓存与中间件组织方式等架构约定会随项目演进而过时。
+- **发现不合理即提出并同步更新**：当现有规范与更优架构冲突时，应在技术方案中明确指出旧规范的局限、对比备选方案并给出推荐理由；获得用户确认后，**在同一改动内同步修订 `AGENTS.md` 与 `docs/rules/`**，确保规范始终反映真实最佳架构，避免新旧脱节。
 
 ### 4.1 文件与函数规模控制（杜绝超级大文件）
 - **单文件上限目标**：逻辑源码文件（`.go` / `.ts` / `.tsx` / `.js` / `.jsx`）尽量控制在 **500–600 行以内**；当预计超过 600 行或已承载两类以上独立子职责时，在方案设计阶段就应按自然业务边界拆分为同包/同目录下的高内聚文件（如 `*_types.go` / `*_format.go` / `*_quick.go`），不放任单文件膨胀至 1,000 行以上再事后返工。

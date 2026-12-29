@@ -32,7 +32,7 @@
   - `backend/cmd/api`：纯 Go HTTP API 入口（Cobra，通过 `DATABASE_URL` 连接 PostgreSQL 16；**不托管前端静态资源**）。
   - `backend/cmd/worker`：独立后台定时任务服务薄入口（Cobra，解析全局配置并调用 `internal/worker.New`）。
   - `backend/cmd/crawler`：一次性 Go 爬虫 CLI（Cobra + Colly + goquery，用于手动或按需采集 52Poké Wiki 与 pokechamdb.com）。
-  - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、图片代理与中间件（仅依赖 `internal/service`，严禁导入 `internal/store` 或 `internal/battle`）。
+  - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、限流与 HTTP 入口转发（仅依赖 `internal/service` 及无领域/无 DB 的独立基础设施包如 `internal/imageproxy`，严禁导入 `internal/store` 或 `internal/battle`）。
   - `backend/internal/worker`：定时任务应用装配与插件注册层（`worker.go`、`module.go`、`job_*.go`，支持 `jobs.json` 声明式配置，与 `internal/api` 对称）。
   - `backend/internal/scheduler`：通用多任务 Cron 调度器与运维探针 HTTP 层（`robfig/cron/v3`，按任务独立单飞锁、`/healthz` `/status` `POST /trigger[/{job}]`、优雅停机，零业务耦合）。
   - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步与 `battle.NameLookup` 适配器（单向依赖 `internal/store` 与 `internal/battle`）。
@@ -54,9 +54,10 @@
 - **先出方案、再动手**：每次需要进行功能开发、Bug 修复、重构或任何代码修改之前，必须先完成必要调研（含相关文档、backlog、公共方法登记与 GitNexus 影响面分析），针对要更改或实现的内容输出一份清晰的**技术方案**并向用户确认，获得明确同意后方可开始修改代码。
 - **严禁直接改代码**：在用户确认技术方案之前，严禁直接编辑源码或执行实质性代码变更。
 - **技术方案要点**：应涵盖改动目标与范围、涉及的文件/模块与关键设计、数据/接口兼容性与影响面，以及验证方式；如存在多种实现方案或权衡点，需同步说明并给出推荐选项。
+- **第一性原理思考，拒绝教条套用旧规范**：制定架构与代码设计方案时，须**先跳出既有文档的惯性束缚，结合当前项目真实体量、依赖方向与工程合理性独立判断**，不得死板套用已过时或不适用于现状的约定。除安全、正确性与依赖锁定等硬底线（如密钥安全、参数化查询、爬虫 DML-only、React 18 锁定、先确认后改代码）不可突破外，若发现 `AGENTS.md` 或 `docs/rules/` 中的结构/分层约定已落后于架构演进，应在技术方案中**主动指出问题并给出更优方案**，经用户确认后在同一改动内同步更新规范文档，让规则随代码架构持续演进（细则见 [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) 第四节）。
 
 ### 1. 职责边界红线
-- 后端严格遵守单向分层：`cmd/api → internal/api → internal/service → internal/store & internal/battle`。不得把 SQL 查询或 `internal/store` 引入 `backend/internal/api`；不得在 `backend/internal/store` 中做跨模型组装或引入 `internal/battle` / `internal/service`。
+- 后端严格遵守单向分层：入口组合根（`cmd/api` / `cmd/worker`）→ 传输/运行时壳（`internal/api` / `internal/worker`）→ 领域服务层（`internal/service`）与无领域/无 DB 的独立基础设施引擎（如 `internal/imageproxy`、`internal/scheduler`）→ 持久化与纯计算层（`internal/store` & `internal/battle`）。不得把 SQL 查询、`internal/store` 或 `internal/battle` 引入 `backend/internal/api`；不得在 `backend/internal/store` 中做跨模型组装或引入 `internal/battle` / `internal/service`。
 - 不得让 `backend/internal/battle` 直接依赖 SQL、HTTP 或磁盘 I/O；唯一入口为 `battle.CalculateDamage(ctx, input, lookup)`。
 - 不得让前端直接访问数据库；Web 请求必须走 `frontend/web/src/utils/api.ts`（`unifiedApi`），小程序必须走 `frontend/miniprogram/src/utils/api.js`。
 - 爬虫严格保持四层隔离：Parser 不写库，Upsert 不解析 HTML，CLI 负责串联管道。
