@@ -71,7 +71,38 @@
 
 ---
 
-## 四、Battle 引擎规范
+## 四、代码规模、克制抽象与 Go 工程设计规范
+
+> 本节是 [`AGENTS.md`](../../AGENTS.md) 第三节第 12 条的详细执行细则，在**设计方案阶段**与**编码实现阶段**均须遵守。
+
+### 4.1 文件与函数规模控制（杜绝超级大文件）
+- **单文件上限目标**：逻辑源码文件（`.go` / `.ts` / `.tsx` / `.js` / `.jsx`）尽量控制在 **500–600 行以内**；当预计超过 600 行或已承载两类以上独立子职责时，在方案设计阶段就应按自然业务边界拆分为同包/同目录下的高内聚文件（如 `*_types.go` / `*_format.go` / `*_quick.go`），不放任单文件膨胀至 1,000 行以上再事后返工。
+- **函数粒度与浅层嵌套**：单个函数聚焦单一职责，优先通过早返回（guard clause）与子步骤拆解把缩进层级控制在 **2–3 层以内**；避免把数据加载、规则转换、结果拼装全部塞进同一个 200+ 行函数。
+- **存量文件渐进治理**：触碰既有超大文件时，优先将新增逻辑拆入职责清晰的新文件或顺手抽出边界干净的子模块，不继续向超级大文件追加代码。
+
+### 4.2 合并重复与「克制抽象」原则
+- **何时该抽取**：同一规则或同构逻辑（如批量查库转 Map、缓存命中/未命中分流、字段多级回退、参数校验）在多处重复出现且容易同步漂移时，应合并抽取为内聚的纯函数或同包方法，确保单源真相。
+- **何时严禁抽象（不要为了抽象而抽象）**：
+  - 禁止为仅有单一实现的组件预建空壳 `interface` 或 `BaseXxx` / `AbstractXxx` 包装层；
+  - 禁止用晦涩的泛型、反射或回调链把原本 10 行直白线性代码变成难以追踪的间接调用；
+  - 禁止把紧密耦合的逻辑强行拆成大量 20–30 行的碎片文件导致阅读来回跳转；
+  - 牢记 Go 工程谚语：**"Clear is better than clever"**、**"A little copying is better than a little dependency"**。
+
+### 4.3 Google Go Style 与大厂后端架构实践
+所有 Go 代码（`backend/`）须以 [Google Go Style Guide](https://google.github.io/styleguide/go/)、[Effective Go](https://go.dev/doc/effective_go) 与 Go Code Review Comments 为基准：
+- **包与文件组织**：按业务领域与职责边界划分包和文件，严禁出现 `common/` / `util/` 垃圾桶包；同包内按子职责分文件（如 `*_types.go` / `*_format.go` / `*_quick.go`），对外导出面最小化。
+- **接口设计（Accept interfaces, return structs）**：接口由**消费方**按需定义且保持小巧（1–3 个方法），具体类型直接返回结构体指针而非接口；无多态或解耦测试需求时直接使用具体类型。
+- **命名与接收者**：遵循 Go 惯用短小清晰命名（避免 `Get` 前缀冗余、避免包名重复如 `battle.BattleEngine`）；同一类型的所有方法使用统一的 1–2 字母接收者名（如 `s *Service`），不混用值接收者与指针接收者。
+- **错误处理与上下文**：
+  - 绝不无故吞错；若某次非关键旁路查询允许降级忽略错误，须用简洁英文注释说明设计意图（Why）。
+  - 包装错误统一使用 `fmt.Errorf("%w: ...", sentinelErr, err)` 附带操作上下文，便于上层 `errors.Is` / `errors.As` 精确分流（业务错误 vs 内部脱敏错误 vs 超时取消）。
+  - 涉及 DB、HTTP、外部进程或重计算的链路必须显式透传 `ctx context.Context` 作为第一参数，严禁在结构体中持久化 `context.Context`。
+- **并发与资源边界**：禁止无界 goroutine 派生与无界内存增长；池化/并发受控资源（如 `boundedVMPool`、图片代理信号量、TTL 缓存）必须显式设上限、防泄漏并支持 `ctx` 取消与优雅退出。
+- **依赖方向与可测试性**：严格执行单向依赖与构造函数显式注入（`cmd → api → service → store & battle`），避免包级隐式可变全局状态影响并发与测试隔离；纯计算/格式化逻辑尽量保持无状态纯函数，便于脱离数据库快速单测。
+
+---
+
+## 五、Battle 引擎规范
 
 - 唯一业务入口：`battle.CalculateDamage(ctx, input, lookup)`（`backend/internal/battle`）。
 - 通过注入的 `NameLookup` 接口解析中→英名称与对战修正；`DamageCalcInput` 保留 ID 优先字段。
@@ -79,18 +110,18 @@
 
 ---
 
-## 五、Web 端开发规范（`frontend/web`）
+## 六、Web 端开发规范（`frontend/web`）
 
-### 5.1 请求与状态 Hooks
+### 6.1 请求与状态 Hooks
 - 所有项目数据请求必须走 `frontend/web/src/utils/api.ts` 中的 `unifiedApi` / `api`，路径以 `/...` 传入（自动拼 `/api` 与 `VITE_API_BASE_URL`）。
 - 优先使用现有 hooks：`useApi(fetchFn, deps)`（单次请求）、`useInfiniteApi(fetchFn, deps)`（无限滚动分页）。
 
-### 5.2 路由与性能
+### 6.2 路由与性能
 - 采用轻量 **History 路由**（`/pokedex`、`/moves`、`/teams`、`/damage` 等），路由跳转、query 参数与动态 TDK/Canonical 统一走 `frontend/web/src/utils/router.ts`（兼容历史 `#/...` 链接自动重定向）；`vite.config.js` 默认 `base` 为 `"/"`，`index.html` 中 `public/` 资源须使用根绝对路径（如 `/runtime-config.js`），构建期通过 `scripts/prerender-seo.mjs` 为核心路由生成静态 SEO 入口页。
 - 页面级组件在 `App.jsx` 中保持 `React.lazy` + `Suspense` 按需分包加载。
 - 能力值与 EV/SP 计算统一从 `frontend/web/src/utils/statCalcModel.ts` 导入（`convertEvsToSps`、`convertSpsToEvs`、`calculateFinalStat` 等），禁止在其他组件重复实现。
 
-### 5.3 CSS 模块化与防坑规范
+### 6.3 CSS 模块化与防坑规范
 - 全部 CSS 放在 `frontend/web/src/styles/`，通过 `index.css` 汇总导入 Vite 打包，**禁止把应用 CSS 放进 `public/`**。
 - 遵循模块前缀命名空间：`shared-`、`nav-`、`pokedex-`、`stat-calc-`、`move-`、`ability-`、`item-`、`team-`、`box-`、`modal-`、`editor-`、`btd-`、`dc-`、`ko-`、`type-chart-`。
 - 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；响应式 `@media` 集中放进 `responsive.css`。
@@ -99,7 +130,7 @@
 - **滚动/裁剪容器内的浮层必须 Portal 固定定位**：位于 `overflow: hidden / auto / scroll` 容器（如侧栏列表、表格行、可滚卡片）内的下拉菜单或气泡，严禁直接用容器内 `position: absolute`（0–1 条数据或首尾项必被裁切并撑出滚动条）；必须使用 `createPortal(..., document.body)` + `position: fixed` 按触发按钮 `getBoundingClientRect()` 定位（含贴底自动向上翻折，以及点击外部 / `Esc` / 滚动关闭）。
 - **UI 改动四态核验要求**：涉及页面/组件视觉改动时，须覆盖 **空态（0 条）**、**极少数据态（1 条）**、**常规满载态** 与 **窄屏态（≤900px）** 核验；重点检查按钮是否命中全局旧样式、图标是否居中、浮层是否被容器裁切。
 
-### 5.4 必须复用的公共组件与工具
+### 6.4 必须复用的公共组件与工具
 
 完整登记与新增要求见 [`shared.md`](./shared.md)。实现前先查该表。
 
@@ -107,7 +138,7 @@
 - 业务组件：`CustomSelect`、`SearchSelect`、`PokemonConfigCard`、`PokemonEditor`、`PokemonPickerList`、`StatCalculator`。
 - 共享工具：`parseExpandParam()`、`TYPE_BG_COLORS`、`TYPE_BG_COLORS_CARD`、`typeIconSrc()`、`categoryIconSrc()`。
 
-### 5.5 复杂交互模块的特别约定
+### 6.5 复杂交互模块的特别约定
 - **图鉴详情 Bento 工作台（`PokedexDetailPanel` + `DrawerContent`）**：
   - 选中宝可梦后桌面一次展开为「左紧凑列表（280px）+ 右单滚动 Bento 工作台」两栏结构，无 Tab 切换。
   - 工作台顶部 Hero 卡片承载基础资料、形态、可点选装配的特性及（选赛季时）右侧紧凑排名趋势卡；主体双列网格左列为 `StatsTab`（种族值/能力值计算、道具/性格/SP 快捷配装、当前配装条、存盒子/入队/攻守速算），右列为 `SideMovesPanel`（带属性与分类图标，选赛季时按使用率排序，支持点 `+` 装配到当前 4 招）；底部双列展示属性克制、进化链与（选赛季时）常见队友卡片网格。
@@ -120,7 +151,7 @@
 
 ---
 
-## 六、微信小程序规范（`frontend/miniprogram`）
+## 七、微信小程序规范（`frontend/miniprogram`）
 
 - 请求统一通过 `frontend/miniprogram/src/utils/api.js`（`Taro.request`），API 基址经 Taro `defineConstants` 注入 `API_BASE_URL`。
 - 外部图片必须使用 `SafeImage` 组件（自动代理到 `https://wsrv.nl/?url=...` 以满足微信 `downloadFile` 合法域名白名单）。
@@ -130,7 +161,7 @@
 
 ---
 
-## 七、爬虫与数据安全规范
+## 八、爬虫与数据安全规范
 
 - 详细采集规范见 [`../architecture/crawler.md`](../architecture/crawler.md)。
 - 核心底线：仅限 52Poké Wiki 与 pokechamdb.com；缓存优先、保留限速与自定义 UA；简体 `variant=zh-hans` + OpenCC 兜底；NFKC 标准化；增量 upsert 且保护非空 `name_en`；严禁 DDL 或清表；开发先用 `--dry-run` / `--limit` / `--pokemon` 小范围验证。
@@ -138,7 +169,7 @@
 
 ---
 
-## 八、验证与发布前检查清单
+## 九、验证与发布前检查清单
 
 按改动范围执行对应验证：
 
@@ -151,3 +182,4 @@
 - [ ] **公共方法**：已查 [`shared.md`](./shared.md)；新写的跨调用方通用方法已登记，已删除的已从表中移除
 - [ ] **复杂代码注释**：复杂逻辑已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 9 条补充必要注释（英文为主、关键中文领域词括注），且已同步更新或清理过时注释
 - [ ] **性能、安全、入参校验与响应信封**：前后端改动已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 5、10 条兼顾性能与安全，后端接口入参已做必要校验，响应符合统一 `{"code", "msg", "data"}`（列表 `data.list` / 空结果返回成功）约定
+- [ ] **代码规模、克制抽象与 Go 规范**：新增/重构源码文件尽量控制在 500–600 行以内，已合并实质重复且无为了抽象而抽象的冗余层，Go 代码符合 Google Go Style 与本规范第四节要求
