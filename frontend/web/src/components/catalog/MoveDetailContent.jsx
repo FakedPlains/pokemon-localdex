@@ -1,5 +1,5 @@
 import { formatIntroducedGeneration } from "../../utils/helpers.js";
-import Loading from "../Loading.tsx";
+import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import PokemonGrid from "../PokemonGrid.jsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
 import WikiLink from "../WikiLink.jsx";
@@ -56,7 +56,7 @@ export default function MoveDetailContent({ detail, error, onRetry, moveId, poke
       </div>
     );
   }
-  if (!detail) return <Loading variant="inline" text="加载中…" />;
+  if (!detail) return <CatalogDetailSkeleton variant="move" />;
   return (
     <>
       <div className="mv-detail-names">

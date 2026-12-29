@@ -6,6 +6,7 @@ import { getPokemonPreviewImage } from "../../utils/helpers.js";
 import ExternalImage from "../ExternalImage.tsx";
 import TypeChip from "../TypeChip.jsx";
 import Loading from "../Loading.tsx";
+import { CompactListSkeleton } from "../Skeleton.tsx";
 
 const PAGE_SIZE = 40;
 
@@ -215,7 +216,7 @@ export default function SimplePokemonList({
         );
       })}
 
-      {isInitialLoading && <Loading variant="inline" text="加载中…" minHeight={216} className="dc-simple-list-hint" />}
+      {isInitialLoading && <CompactListSkeleton variant="simple" rows={6} />}
       {!loading && data.length === 0 && <div className="dc-simple-list-hint">没有找到匹配的宝可梦</div>}
       {loadingMore && !loading && <Loading variant="text" text="加载更多…" className="dc-simple-list-hint" />}
     </div>

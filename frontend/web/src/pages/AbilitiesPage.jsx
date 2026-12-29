@@ -4,7 +4,7 @@ import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import { GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
 import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.js";
 import { clearLocationSearch } from "../utils/router.ts";
-import Loading from "../components/Loading.tsx";
+import { CatalogListSkeleton } from "../components/Skeleton.tsx";
 import CustomSelect from "../components/CustomSelect.jsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
 import AbilityDetailContent from "../components/catalog/AbilityDetailContent.jsx";
@@ -247,7 +247,7 @@ export default function AbilitiesPage() {
             <span>更新特性列表…</span>
           </div>
         )}
-        {isInitialLoading && <Loading variant="surface" text="正在加载特性…" />}
+        {isInitialLoading && <CatalogListSkeleton variant="abilities" />}
 
         {!isInitialLoading && abilities.length === 0 && (
           <div className="ab-empty">没有找到匹配的特性。</div>

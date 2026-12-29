@@ -12,7 +12,7 @@ import {
 } from "../utils/router.ts";
 import { useApi } from "../hooks/useApi.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import Loading from "../components/Loading.jsx";
+import { PokedexListSkeleton } from "../components/Skeleton.tsx";
 import PokedexCardList from "../components/pokedex/PokedexCardList";
 import PokedexDetailPanel from "../components/pokedex/PokedexDetailPanel";
 import PokedexTableList from "../components/pokedex/PokedexTableList";
@@ -582,7 +582,7 @@ export default function PokedexPage({
       />
 
       {isInitialLoading ? (
-        <Loading />
+        <PokedexListSkeleton viewMode={effectiveViewMode} />
       ) : mobileDetail ? (
         <MobileDetailShell
           title={detail?.nameZh || "宝可梦详情"}

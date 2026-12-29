@@ -6,7 +6,7 @@ import type {
   PokemonUsageRankSeasonSegment,
   UsageRankHistoryScope,
 } from "@pokemon-localdex/store-types";
-import Loading from "../Loading.tsx";
+import { UsageRankSkeleton } from "../Skeleton.tsx";
 import Modal from "../Modal.tsx";
 import { unifiedApi } from "../../utils/api.ts";
 import { createLatestRequestGuard, isAbortError } from "../../utils/latestRequest.ts";
@@ -794,11 +794,7 @@ export default function UsageRankPanel({
   const summary = useMemo(() => getUsageRankSummary(visibleHistory), [visibleHistory]);
 
   if (loading) {
-    return (
-      <div className="dex-hero-rank dex-hero-rank-loading">
-        <Loading variant="inline" text="加载排名…" />
-      </div>
-    );
+    return <UsageRankSkeleton variant="card" />;
   }
 
   if (error || !usage) {
@@ -946,9 +942,7 @@ export default function UsageRankPanel({
             highlightSeasonId={effectiveHighlightSeasonId}
           />
         ) : historyLoading ? (
-          <div className="dex-rank-empty-chart">
-            <Loading variant="inline" text="载入历史趋势…" />
-          </div>
+          <UsageRankSkeleton variant="chart-compact" />
         ) : (
           <div className="dex-rank-empty-chart">
             <span>
@@ -1141,9 +1135,7 @@ export default function UsageRankPanel({
                 highlightSeasonId={effectiveHighlightSeasonId}
               />
             ) : historyLoading ? (
-              <div className="dex-rank-empty-chart is-modal">
-                <Loading variant="inline" text="正在载入排名趋势…" />
-              </div>
+              <UsageRankSkeleton variant="chart-modal" />
             ) : (
               <div className="dex-rank-empty-chart is-modal">
                 <span>

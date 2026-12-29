@@ -4,7 +4,7 @@ import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import { parseExpandParam } from "../utils/helpers.js";
 import { clearLocationSearch } from "../utils/router.ts";
 import ExternalImage from "../components/ExternalImage.tsx";
-import Loading from "../components/Loading.tsx";
+import { CatalogListSkeleton } from "../components/Skeleton.tsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
 import ItemDetailContent from "../components/catalog/ItemDetailContent.jsx";
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
@@ -207,7 +207,7 @@ export default function ItemsPage() {
             <span>更新道具列表…</span>
           </div>
         )}
-        {isInitialLoading && <Loading variant="surface" text="正在加载道具…" />}
+        {isInitialLoading && <CatalogListSkeleton variant="items" />}
 
         {!isInitialLoading && items.length === 0 && (
           <div className="it-empty">没有找到匹配的道具。</div>

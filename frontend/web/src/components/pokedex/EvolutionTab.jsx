@@ -1,5 +1,5 @@
 import TypeChip from "../TypeChip.jsx";
-import Loading from "../Loading.tsx";
+import { EvolutionSkeleton } from "../Skeleton.tsx";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
 
 /**
@@ -267,11 +267,7 @@ function TreeNode({ node, detail, isRoot, currentFormId, onSelectForm }) {
 /* ─── Evolution Tab ─── */
 export default function EvolutionTab({ detail, evolutionChain, loading, currentFormId, onSelectForm }) {
   if (loading) {
-    return (
-      <div className="tab-evolution">
-        <Loading variant="inline" text="加载进化链…" minHeight={108} />
-      </div>
-    );
+    return <EvolutionSkeleton />;
   }
 
   if (!evolutionChain || evolutionChain.length === 0) {

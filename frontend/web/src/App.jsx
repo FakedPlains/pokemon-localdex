@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef, useTransition, lazy, Suspense } from "react";
 import { ToastProvider } from "./components/Toast.jsx";
-import Loading from "./components/Loading.tsx";
+import { PageRouteSkeleton } from "./components/Skeleton.tsx";
 import TypeChartDropdown from "./components/TypeChartDropdown.tsx";
 import BoxHost from "./components/box/BoxHost.tsx";
 import { BoxWorkspaceProvider } from "./contexts/BoxWorkspaceContext.tsx";
@@ -490,7 +490,7 @@ export default function App() {
       </SideDrawer>
 
       <main className="main-panel">
-        <Suspense fallback={<Loading text="资料加载中…" />}>
+        <Suspense fallback={<PageRouteSkeleton route={activeNavRoute} />}>
           <div key={route} className="route-stage">
             {pageElement}
           </div>

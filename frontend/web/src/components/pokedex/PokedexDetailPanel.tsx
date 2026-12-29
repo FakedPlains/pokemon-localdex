@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import type { RefObject } from "react";
 import type { PokemonUsageData } from "@pokemon-localdex/store-types";
 import DrawerContent from "./DrawerContent.tsx";
-import Loading from "../Loading.tsx";
+import { PokedexDetailSkeleton } from "../Skeleton.tsx";
 import { useDelayedLoading } from "../../hooks/useDelayedLoading.ts";
 import type { PokemonDetail } from "./types";
 
@@ -111,7 +111,7 @@ export default function PokedexDetailPanel({
               )}
             </div>
           ) : detailLoading ? (
-            <Loading variant="surface" text="加载详情…" minHeight={480} />
+            <PokedexDetailSkeleton hasSeason={Boolean(championsSeasonId)} />
           ) : (
             <div className="detail-error-state">
               <p className="detail-error-text">暂无宝可梦详情数据</p>

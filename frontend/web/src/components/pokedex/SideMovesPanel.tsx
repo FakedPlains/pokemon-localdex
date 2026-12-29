@@ -14,7 +14,7 @@ import {
 import TypeChip from "../TypeChip.jsx";
 import CategoryChip from "../CategoryChip.tsx";
 import CustomSelect from "../CustomSelect.jsx";
-import Loading from "../Loading.tsx";
+import { SideMovesSkeleton } from "../Skeleton.tsx";
 
 export interface SideMoveEquipPayload {
   id?: number | null;
@@ -255,7 +255,7 @@ export default function SideMovesPanel({
       )}
 
       {isInitialMovesLoading ? (
-        <Loading variant="inline" text="加载招式…" minHeight={220} />
+        <SideMovesSkeleton />
       ) : visibleMoves.length === 0 ? (
         <p className="muted dex-side-moves-empty">没有匹配的招式。</p>
       ) : (

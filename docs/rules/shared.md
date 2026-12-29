@@ -267,7 +267,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `TypeChip` | `components/TypeChip.tsx` | 属性芯片，`iconOnly` 只显示图标 |
 | `CategoryChip` | `components/CategoryChip.tsx` | 物理 / 特殊 / 变化芯片 |
 | `ExternalImage` | `components/ExternalImage.tsx` | 外链图，自动走 `/image-proxy`、默认 `loading="lazy" decoding="async"` 与失败占位 |
-| `Loading` | `components/Loading.tsx` | 加载占位（支持 `full`/`surface`/`inline`/`text` 变体、`minHeight` 防塌陷与默认 `120ms` 延迟防闪） |
+| `Loading` | `components/Loading.tsx` | 极简加载占位（保留用于追加分页/兜底，支持 `full`/`surface`/`inline`/`text` 变体、`minHeight` 防塌陷与延迟防闪） |
+| `SkeletonBlock` / `PageRouteSkeleton` / `PokedexListSkeleton` / `PokedexDetailSkeleton` / `UsageRankSkeleton` / `SideMovesSkeleton` / `EvolutionSkeleton` / `CatalogListSkeleton` / `CatalogDetailSkeleton` / `PokemonGridSkeleton` / `CompactListSkeleton` | `components/Skeleton.tsx` | 玻璃拟态结构化骨架屏组件族（与真实页面/列表/详情栅格 1:1 对齐，含 `useDelayedLoading` 防闪与 `prefers-reduced-motion` 适配） |
 | `Toast` | `components/Toast.jsx` | 短提示 |
 | `PageSearchInput` | `components/PageSearchInput.tsx` | 资料库页内防抖搜索框，支持清除按钮与右侧筛选触发按钮 |
 | `TypeChartDropdown` | `components/TypeChartDropdown.tsx` | 顶栏属性克制表悬浮下拉抽屉（桌面端悬停预览、点击固定，窄屏端带遮罩展开） |

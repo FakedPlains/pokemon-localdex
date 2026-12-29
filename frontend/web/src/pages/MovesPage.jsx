@@ -10,7 +10,7 @@ import {
 import { typeIconSrc, categoryIconSrc } from "../utils/iconPaths.js";
 import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.js";
 import { clearLocationSearch } from "../utils/router.ts";
-import Loading from "../components/Loading.tsx";
+import { CatalogListSkeleton } from "../components/Skeleton.tsx";
 import CustomSelect from "../components/CustomSelect.jsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
 import MoveDetailContent from "../components/catalog/MoveDetailContent.jsx";
@@ -325,7 +325,7 @@ export default function MovesPage() {
           <span className="mv-col-arrow" />
         </div>
 
-        {isInitialLoading && <Loading variant="surface" text="正在加载招式…" />}
+        {isInitialLoading && <CatalogListSkeleton variant="moves" />}
 
         {!isInitialLoading && moves.length === 0 && (
           <div className="mv-empty">没有找到匹配的招式。</div>

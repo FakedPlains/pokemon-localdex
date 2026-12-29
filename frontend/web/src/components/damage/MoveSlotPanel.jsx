@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { unifiedApi } from "../../utils/api.js";
 import { isAbortError } from "../../utils/latestRequest.ts";
-import Loading from "../Loading.tsx";
+import { CompactListSkeleton } from "../Skeleton.tsx";
 
 //  子组件：2×2 招式槽位面板（对齐队伍/编辑器风格）
 // ══════════════════════════════════════════════════════════════
@@ -262,7 +262,7 @@ export default function MoveSlotPanel({ moves, movesInfo, selectedIndex, onSelec
             </button>
           </div>
           <div className="dc-move-panel-list">
-            {loading && <Loading variant="text" text="加载中…" className="dc-move-panel-hint" />}
+            {loading && <CompactListSkeleton variant="moves-dropdown" rows={5} />}
             {!loading && displayedMoves.length === 0 && <div className="dc-move-panel-hint">{query.trim() ? "无匹配结果" : "暂无招式数据"}</div>}
             {!loading && displayedMoves.map((opt) => (
               <button

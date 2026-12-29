@@ -6,7 +6,7 @@ import { TYPE_BG_COLORS_CARD } from "@pokemon-localdex/store-types/constants";
 import { typeIconSrc } from "../utils/iconPaths.js";
 import { proxyImageUrl } from "../utils/imageProxy.js";
 import { getShortFormName } from "./pokedex/formUtils.ts";
-import Loading from "./Loading.tsx";
+import { PokemonGridSkeleton } from "./Skeleton.tsx";
 
 const POKEMON_PAGE_SIZE = 20;
 
@@ -74,7 +74,7 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
   const showPageRefreshPill = useDelayedLoading(loading && pokemon.length > 0, 140);
 
   if (loading && pokemon.length === 0) {
-    return <Loading variant="inline" text="加载中…" minHeight={120} />;
+    return <PokemonGridSkeleton />;
   }
 
   if (error && pokemon.length === 0) {
