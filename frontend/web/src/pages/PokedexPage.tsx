@@ -2,7 +2,8 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { PokemonCardSummary, PokemonTableSummary, ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
 import type { PokemonDetail } from "../components/pokedex/types";
-import { unifiedApi, type ListData } from "../utils/api.js";
+import { getCachedApiData, unifiedApi, type ListData } from "../utils/api.js";
+import { useDelayedLoading } from "../hooks/useDelayedLoading.ts";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import {
   parsePokemonTargetFromLocation,
@@ -11,7 +12,7 @@ import {
 } from "../utils/router.ts";
 import { useApi } from "../hooks/useApi.js";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import Loading from "../components/Loading.jsx";
+import { PokedexListSkeleton } from "../components/Skeleton.tsx";
 import PokedexCardList from "../components/pokedex/PokedexCardList";
 import PokedexDetailPanel from "../components/pokedex/PokedexDetailPanel";
 import PokedexTableList from "../components/pokedex/PokedexTableList";
@@ -62,6 +63,7 @@ export default function PokedexPage({
   const [detailRetryTick, setDetailRetryTick] = useState(0);
   const [detailGeneration, setDetailGeneration] = useState("");
   const [dexViewMode, setDexViewMode] = useState<ViewMode>("card");
+  const [committedViewMode, setCommittedViewMode] = useState<ViewMode>("card");
   const [championsSeasonId, setChampionsSeasonId] = useState("");
   const [battleFormat, setBattleFormat] = useState<"double" | "single">("double");
   const [sortBy, setSortBy] = useState<PokedexSortBy>("dex");
@@ -201,14 +203,16 @@ export default function PokedexPage({
     sentinelRef: React.RefObject<HTMLDivElement | null>;
     topSentinelRef: React.RefObject<HTMLDivElement | null>;
   };
-  const isRefreshingList = loading && hasLoadedList;
+  const isRefreshingList = loading && (hasLoadedList || list.length > 0);
+  const showListRefreshPill = useDelayedLoading(isRefreshingList, 160);
   const displayList = isRefreshingList && list.length === 0 ? lastList : list;
 
   useEffect(() => {
     if (loading) return;
     setHasLoadedList(true);
     setLastList(list);
-  }, [list, loading]);
+    setCommittedViewMode(dexViewMode);
+  }, [list, loading, dexViewMode]);
 
   // After list reloads due to filter change while detail is open:
   // - has results → auto-select the first pokemon
@@ -333,18 +337,33 @@ export default function PokedexPage({
       setDetailError(null);
       return;
     }
-    let cancelled = false;
-    const controller = new AbortController();
-    setDetail(null);
-    setDetailError(null);
-    setDetailLoading(true);
     // slug 格式可能是 "123-f456"（形态级卡片）或 "123"（普通卡片），提取 pokemonId
     const pokemonId = selectedSlug.includes("-f") ? selectedSlug.split("-f")[0] : selectedSlug;
     const params = new URLSearchParams();
     if (championsSeasonId) params.set("seasonId", championsSeasonId);
     const qs = params.toString();
-    unifiedApi<PokemonDetail>(`/pokemon/${pokemonId}/summary${qs ? `?${qs}` : ""}`, {
+    const summaryPath = `/pokemon/${pokemonId}/summary${qs ? `?${qs}` : ""}`;
+
+    // Revisit hit: swap detail synchronously without clearing or flashing a loading placeholder.
+    if (detailRetryTick === 0) {
+      const cached = getCachedApiData<PokemonDetail>(summaryPath);
+      if (cached) {
+        setDetail(cached);
+        setDetailGeneration("");
+        setDetailLoading(false);
+        setDetailError(null);
+        return;
+      }
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    // Keep previous detail mounted while fetching the next pokemon to prevent panel height collapse.
+    setDetailError(null);
+    setDetailLoading(true);
+    unifiedApi<PokemonDetail>(summaryPath, {
       signal: controller.signal,
+      bypassCache: detailRetryTick > 0,
     })
       .then((r) => {
         if (!cancelled) {
@@ -514,8 +533,11 @@ export default function PokedexPage({
   // 是否处于使用率排行模式：有赛季且当前排序方式为使用率
   const isUsageRanking = Boolean(championsSeasonId) && effectiveSortBy === "usage";
 
-  // 选中详情时强制使用卡片模式（紧凑列表）
+  // 选中详情时强制使用卡片模式（紧凑列表）；切表格视图时等数据落定再切渲染组件，避免首帧缺 baseStats 闪烁
   const effectiveViewMode: ViewMode = hasSelection ? "card" : dexViewMode;
+  const renderedViewMode: ViewMode = hasSelection
+    ? "card"
+    : (isRefreshingList ? committedViewMode : dexViewMode);
 
   const bodyClassName = [
     "dex-body",
@@ -560,7 +582,7 @@ export default function PokedexPage({
       />
 
       {isInitialLoading ? (
-        <Loading />
+        <PokedexListSkeleton viewMode={effectiveViewMode} />
       ) : mobileDetail ? (
         <MobileDetailShell
           title={detail?.nameZh || "宝可梦详情"}
@@ -608,8 +630,15 @@ export default function PokedexPage({
       ) : (
       <div className={bodyClassName}>
         {/* Left: Pokemon list — scrolls naturally with the page */}
-        <div className={`dex-list-panel${hasSelection ? " dex-list-panel-narrow" : ""}`}>
-          {effectiveViewMode === "card" ? (
+        <div className={`dex-list-panel shared-refresh-wrap${hasSelection ? " dex-list-panel-narrow" : ""}${isRefreshingList ? " is-refreshing" : ""}`}>
+          {showListRefreshPill && (
+            <div className="shared-refresh-pill" role="status" aria-live="polite">
+              <span className="pulse-dot" />
+              <span>更新列表…</span>
+            </div>
+          )}
+          <div className="shared-refresh-body">
+          {renderedViewMode === "card" ? (
             <PokedexCardList
               displayList={displayList as PokemonCardSummary[]}
               loading={loading}
@@ -634,6 +663,7 @@ export default function PokedexPage({
               sentinelRef={sentinelRef}
             />
           )}
+          </div>
         </div>
 
         {/* Right: Bento Detail Workbench — single sticky scroll container */}

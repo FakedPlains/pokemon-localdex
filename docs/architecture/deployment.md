@@ -160,7 +160,7 @@
 | --- | --- | --- |
 | **VPS SSH & GHCR** | `vars.SERVER_HOST` / `vars.SERVER_USER` / `vars.SERVER_PORT` / `vars.SERVER_APP_DIR` / `secrets.SERVER_SSH_KEY` / `secrets.GHCR_PULL_TOKEN` | VPS 部署与运维脚本同步、拉取 GHCR 镜像 |
 | **Cloudflare Pages** | `vars.PUBLIC_API_BASE_URL`（`https://api.pokechampdex.win`）/ `vars.CF_PAGES_PROJECT` / `secrets.CLOUDFLARE_API_TOKEN` / `secrets.CLOUDFLARE_ACCOUNT_ID` | 主站静态产物注入与 Pages 发布 |
-| **EdgeOne Makers** | `vars.EDGEONE_API_BASE_URL`（`https://api-cn.pokechampdex.win`）/ `vars.EDGEONE_PROJECT_NAME` / `secrets.EDGEONE_API_TOKEN` | 国内优化线静态产物注入与 `@edgeone/makers` CLI 发布 |
+| **EdgeOne Makers** | `vars.EDGEONE_API_BASE_URL`（`https://api-cn.pokechampdex.win`）/ `vars.EDGEONE_PROJECT_NAME` / 可选 `vars.EDGEONE_SITE`（`global`\|`china`，默认 `global`）/ `secrets.EDGEONE_API_TOKEN` | 国内优化线静态产物注入，CI 先经 `makers login -t ... --site` 锁定站点后再执行 `makers deploy`（兼容站点级与新版 `mkt_` Token） |
 
 ---
 

@@ -530,7 +530,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+.dc-picker-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dc-picker-pane[hidden] {
+  display: none;
+}
+
 .dc-simple-list {
+  min-height: 240px;
   max-height: 310px;
   overflow-y: auto;
   border-radius: 12px;

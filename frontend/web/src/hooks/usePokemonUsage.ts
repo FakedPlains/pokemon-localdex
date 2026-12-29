@@ -76,6 +76,11 @@ export function usePokemonUsage(
     }
 
     let cancelled = false;
+    const canFallback =
+      fallbackFormId != null &&
+      Number(fallbackFormId) !== Number(formId);
+
+    // Resolve synchronously from cache (including cached null -> cached fallback form) to avoid a 1-frame loading flash.
     if (usageCache.has(key)) {
       const cached = usageCache.get(key) ?? null;
       if (cached) {
@@ -86,9 +91,26 @@ export function usePokemonUsage(
         setIsFallback(false);
         return;
       }
+      if (!canFallback) {
+        setUsage(null);
+        setError(NO_USAGE_MSG);
+        setLoading(false);
+        setSettledKey(key);
+        setIsFallback(false);
+        return;
+      }
+      const fallbackKey = buildUsageKey(pokemonId, fallbackFormId, seasonId, format);
+      if (fallbackKey && usageCache.has(fallbackKey)) {
+        const cachedFallback = usageCache.get(fallbackKey) ?? null;
+        setUsage(cachedFallback);
+        setError(cachedFallback ? null : NO_USAGE_MSG);
+        setLoading(false);
+        setSettledKey(key);
+        setIsFallback(Boolean(cachedFallback));
+        return;
+      }
     }
 
-    setUsage(null);
     setError(null);
     setLoading(true);
     setIsFallback(false);
@@ -106,10 +128,6 @@ export function usePokemonUsage(
           }
           return;
         }
-
-        const canFallback =
-          fallbackFormId != null &&
-          Number(fallbackFormId) !== Number(formId);
 
         if (canFallback) {
           const fallbackData = await fetchUsage(pokemonId, fallbackFormId, seasonId, format);

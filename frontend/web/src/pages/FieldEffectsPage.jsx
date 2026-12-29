@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { useApi } from "../hooks/useApi.js";
-import Loading from "../components/Loading.tsx";
+import { CatalogListSkeleton } from "../components/Skeleton.tsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
 import FieldEffectDetailContent from "../components/catalog/FieldEffectDetailContent.jsx";
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
@@ -213,14 +213,14 @@ export default function FieldEffectsPage() {
       </div>
 
       <div className="panel fe-panel catalog-list-surface">
-        {loading && <Loading variant="inline" text="正在加载场地效果…" />}
+        {loading && <CatalogListSkeleton variant="field-effects" />}
 
         {!loading && filteredEffects.length === 0 && (
           <div className="fe-empty">没有找到匹配的场地效果。</div>
         )}
 
         {!loading && filteredEffects.length > 0 && (
-          <div className="fe-list">
+          <div key={activeKind} className="fe-list shared-tab-pane">
             {filteredEffects.map((effect) => {
               const isExpanded = expanded === effect.id;
               const detail = detailCache[effect.id];

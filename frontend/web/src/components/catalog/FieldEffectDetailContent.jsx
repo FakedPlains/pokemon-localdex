@@ -1,5 +1,5 @@
 import { formatIntroducedGeneration } from "../../utils/helpers.js";
-import Loading from "../Loading.tsx";
+import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
 import WikiLink from "../WikiLink.jsx";
 import {
@@ -25,7 +25,7 @@ export default function FieldEffectDetailContent({ detail, error, onRetry }) {
       </div>
     );
   }
-  if (!detail) return <Loading variant="inline" text="加载中…" />;
+  if (!detail) return <CatalogDetailSkeleton />;
   return (
     <>
       <div className="fe-detail-names">

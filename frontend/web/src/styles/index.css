@@ -5,6 +5,7 @@
 
 @import "./base.css";
 @import "./shared.css";
+@import "./skeleton.css";
 @import "./nav.css";
 @import "./pokedex.css";
 @import "./pokedex-side.css";

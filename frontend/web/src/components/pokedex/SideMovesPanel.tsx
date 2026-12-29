@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LEARN_METHOD_LABELS } from "@pokemon-localdex/store-types/constants";
 import type { LearnsetMeta, LearnsetRecord, PokemonUsageMove } from "@pokemon-localdex/store-types";
 import { describeLearnsetEntry } from "../../utils/helpers.js";
-import { unifiedApi, type ListData } from "../../utils/api.js";
+import { getCachedApiData, unifiedApi, type ListData } from "../../utils/api.js";
+import { useDelayedLoading } from "../../hooks/useDelayedLoading.ts";
 import {
   dedupeLearnsetByMove,
   formatUsagePercent,
@@ -13,7 +14,7 @@ import {
 import TypeChip from "../TypeChip.jsx";
 import CategoryChip from "../CategoryChip.tsx";
 import CustomSelect from "../CustomSelect.jsx";
-import Loading from "../Loading.tsx";
+import { SideMovesSkeleton } from "../Skeleton.tsx";
 
 export interface SideMoveEquipPayload {
   id?: number | null;
@@ -62,9 +63,15 @@ export default function SideMovesPanel({
   }, [pokemonId, formId]);
 
   useEffect(() => {
+    const metaPath = `/pokemon/${pokemonId}/learnset/meta`;
+    const cachedMeta = getCachedApiData<LearnsetMeta | null>(metaPath);
+    if (cachedMeta !== undefined) {
+      setMeta(cachedMeta || { generations: [], forms: [], versionsByGen: {} });
+      return;
+    }
     let cancelled = false;
     setMeta(null);
-    unifiedApi<LearnsetMeta | null>(`/pokemon/${pokemonId}/learnset/meta`).then((r) => {
+    unifiedApi<LearnsetMeta | null>(metaPath).then((r) => {
       if (!cancelled) setMeta(r.data || { generations: [], forms: [], versionsByGen: {} });
     }).catch(() => {
       if (!cancelled) setMeta({ generations: [], forms: [], versionsByGen: {} });
@@ -109,17 +116,24 @@ export default function SideMovesPanel({
 
   useEffect(() => {
     if (!activeGen || resolvedFormId == null) {
-      setMoves([]);
       return;
     }
-    let cancelled = false;
-    setLoading(true);
     const params = new URLSearchParams({
       generation: String(activeGen),
       formId: String(resolvedFormId),
     });
     if (selectedVersion) params.set("version", selectedVersion);
-    unifiedApi<(ListData<LearnsetRecord> & { usesDefaultLearnset?: boolean }) | null>(`/pokemon/${pokemonId}/learnset?${params.toString()}`)
+    const learnsetPath = `/pokemon/${pokemonId}/learnset?${params.toString()}`;
+    const cachedLearnset = getCachedApiData<(ListData<LearnsetRecord> & { usesDefaultLearnset?: boolean }) | null>(learnsetPath);
+    if (cachedLearnset !== undefined) {
+      setMoves(cachedLearnset?.list || []);
+      setFallback(Boolean(cachedLearnset?.usesDefaultLearnset));
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    unifiedApi<(ListData<LearnsetRecord> & { usesDefaultLearnset?: boolean }) | null>(learnsetPath)
       .then((r) => {
         const body = r.data;
         if (cancelled) return;
@@ -168,6 +182,9 @@ export default function SideMovesPanel({
   }));
 
   const canEquip = Boolean(onToggleEquipMove);
+  const isInitialMovesLoading = (loading || meta === null) && moves.length === 0;
+  const isRefreshingMoves = loading && moves.length > 0;
+  const showRefreshingPill = useDelayedLoading(isRefreshingMoves, 140);
 
   return (
     <div className="dex-side-moves">
@@ -237,12 +254,19 @@ export default function SideMovesPanel({
         <p className="muted dex-side-moves-fallback">当前形态无独立招式数据，显示的是默认形态的招式表。</p>
       )}
 
-      {loading ? (
-        <Loading variant="inline" text="加载招式…" />
+      {isInitialMovesLoading ? (
+        <SideMovesSkeleton />
       ) : visibleMoves.length === 0 ? (
         <p className="muted dex-side-moves-empty">没有匹配的招式。</p>
       ) : (
-        <>
+        <div className={`dex-side-moves-body shared-refresh-wrap${isRefreshingMoves ? " is-refreshing" : ""}`}>
+          {showRefreshingPill && (
+            <div className="shared-refresh-pill" role="status" aria-live="polite">
+              <span className="pulse-dot" />
+              <span>更新招式…</span>
+            </div>
+          )}
+          <div className="dex-side-moves-body-inner shared-refresh-body">
           <div className={`dex-side-move-head${canEquip ? " has-equip" : ""}`}>
             <span>招式</span>
             <span>威力</span>
@@ -327,7 +351,8 @@ export default function SideMovesPanel({
               );
             })}
           </ul>
-        </>
+          </div>
+        </div>
       )}
     </div>
   );

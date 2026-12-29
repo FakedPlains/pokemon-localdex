@@ -1,6 +1,6 @@
 import { formatIntroducedGeneration } from "../../utils/helpers.js";
 import { proxyImageUrl } from "../../utils/imageProxy.js";
-import Loading from "../Loading.tsx";
+import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
 import WikiLink from "../WikiLink.jsx";
 
@@ -17,7 +17,7 @@ export default function ItemDetailContent({ detail, error, onRetry }) {
       </div>
     );
   }
-  if (!detail) return <Loading variant="inline" text="加载中…" />;
+  if (!detail) return <CatalogDetailSkeleton />;
   return (
     <>
       {detail.imageUrl && (

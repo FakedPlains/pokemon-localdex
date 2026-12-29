@@ -271,7 +271,7 @@ export default function TeamAnalysisPanel({
 
       {/* ── 1. 属性联防热力表 ── */}
       {subTab === "defense" && (
-        <div className="team-analysis-body">
+        <div key="defense" className="team-analysis-body shared-tab-pane">
           {/* 摘要警示条 */}
           <div className="ta-summary-row">
             <div className="ta-summary-card ta-summary-warn">
@@ -370,7 +370,7 @@ export default function TeamAnalysisPanel({
 
       {/* ── 2. 打击面覆盖 ── */}
       {subTab === "offense" && (
-        <div className="team-analysis-body">
+        <div key="offense" className="team-analysis-body shared-tab-pane">
           {offense.totalAttackingMoves === 0 ? (
             <div className="team-analysis-empty">
               队伍成员尚未配置攻击招式（仅含变化招式或未配招），请先为成员添加招式。
@@ -438,7 +438,7 @@ export default function TeamAnalysisPanel({
 
       {/* ── 3. 速度轴 ── */}
       {subTab === "speed" && (
-        <div className="team-analysis-body">
+        <div key="speed" className="team-analysis-body shared-tab-pane">
           {speedAxis.length === 0 ? (
             <div className="team-analysis-empty">正在读取成员种族值以计算速度轴…</div>
           ) : (
@@ -493,7 +493,7 @@ export default function TeamAnalysisPanel({
 
       {/* ── 4. 赛制合规校验 ── */}
       {subTab === "compliance" && (
-        <div className="team-analysis-body">
+        <div key="compliance" className="team-analysis-body shared-tab-pane">
           <div className="ta-compliance-toolbar">
             <label className="ta-compliance-label" htmlFor="ta-season-select">校验赛制：</label>
             <CustomSelect
