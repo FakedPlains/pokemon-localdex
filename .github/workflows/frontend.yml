@@ -173,6 +173,7 @@ jobs:
           EDGEONE_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
           EDGEONE_PROJECT_NAME: ${{ vars.EDGEONE_PROJECT_NAME }}
           EDGEONE_API_BASE_URL: ${{ vars.EDGEONE_API_BASE_URL }}
+          EDGEONE_SITE: ${{ vars.EDGEONE_SITE || 'global' }}
         run: |
           set -euo pipefail
           if [ -z "${EDGEONE_API_TOKEN}" ]; then
@@ -185,6 +186,10 @@ jobs:
           fi
           if [ -z "${EDGEONE_API_BASE_URL}" ]; then
             echo "Error: vars.EDGEONE_API_BASE_URL is required (e.g. https://api-cn.pokechampdex.win)." >&2
+            exit 1
+          fi
+          if [ "${EDGEONE_SITE}" != "global" ] && [ "${EDGEONE_SITE}" != "china" ]; then
+            echo "Error: vars.EDGEONE_SITE must be 'global' or 'china' (got '${EDGEONE_SITE}')." >&2
             exit 1
           fi
 
@@ -200,9 +205,15 @@ jobs:
         env:
           EDGEONE_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
           EDGEONE_PROJECT_NAME: ${{ vars.EDGEONE_PROJECT_NAME }}
+          EDGEONE_SITE: ${{ vars.EDGEONE_SITE || 'global' }}
         run: |
           set -euo pipefail
-          npx --yes @edgeone/makers deploy dist \
-            -n "${EDGEONE_PROJECT_NAME}" \
+          # Explicitly persist the target site (default: global) via `makers login` before deploy;
+          # site-level Pages API tokens have no region prefix, so passing `-t` directly to `deploy`
+          # on a clean runner causes @edgeone/makers to fall back to the China endpoint (SITE_MISMATCH).
+          npx --yes @edgeone/makers login \
             -t "${EDGEONE_API_TOKEN}" \
+            --site "${EDGEONE_SITE}"
+          env -u EDGEONE_API_TOKEN npx --yes @edgeone/makers deploy dist \
+            -n "${EDGEONE_PROJECT_NAME}" \
             -e production
