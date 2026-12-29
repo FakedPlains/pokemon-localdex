@@ -85,7 +85,7 @@
    - 国内线域名（`cn`、`api-cn`）及对应 EdgeOne 证书验证 CNAME（`_dnsauth.*`）保持纯 DNS 解析（DNS only，不可开启代理、不可删除验证记录）。
 2. **边缘缓存与防串扰原则（双线对齐）**：
    - **静态前端资源**：入口 HTML（`/`、`/pokedex`、`/damage` 等）统一 `Cache-Control: no-cache, must-revalidate`，`runtime-config.js` 设 `no-store`，哈希静态资产 `/assets/*` 仅缓存 200 响应（错误状态不缓存）；
-   - **图片代理（`/api/image-proxy`）**：启用长周期边缘缓存（保留完整 Query String 参与缓存键），浏览器侧遵循源站 30 天 `immutable` 缓存；
+   - **图片代理（`/api/image-proxy`）**：启用长周期边缘缓存（保留完整 Query String 参与缓存键），`200` 响应浏览器侧遵循源站 30 天 `immutable` 缓存；上游确定性 `404` 由源站下发短周期 `Cache-Control`（边缘短缓、浏览器更短）并配合 Go 有界内存负缓存防穿透；`400`/`429`/`502`/`504` 一律由源站显式下发 `Cache-Control: no-store`，防止双线边缘缓存投毒；
    - **只读 JSON API**：仅对只读 `GET` 按源站 `Cache-Control` 短时边缘缓存，**严禁缓存** `POST` 计算/解析接口、`OPTIONS` 预检与健康检查端点；
    - **跨源安全隔离**：两条 API 域名分别在边缘将 `Access-Control-Allow-Origin` 锁定为各自对应的前端主域，图片代理响应头加 `Cross-Origin-Resource-Policy: same-site` 并清理多余 `Vary`，防止跨源缓存污染与第三方盗链。
 3. **传输协议与安全基线（双线对齐）**：
@@ -129,7 +129,7 @@
    - `admin 127.0.0.1:2019` 仅监听容器回环（不映射到宿主机），供容器健康检查与零停机 `caddy reload` 使用。
    - `tls internal` 生成内部自签证书，适用于边缘回源跳过源站证书校验场景；若后续开启源站证书严格校验，可替换为 DNS-01 证书或挂载有效证书文件。
    - 回源鉴权请求头名与密钥均由环境变量配置（`ORIGIN_SECRET_HEADER` 与 `ORIGIN_SECRET`，线上建议使用自定义头名与 256-bit 强随机密钥）；未通过校验的直连请求一律返回 `403`，通过后立即剥离鉴权头并隐藏 `Server` 指纹头。
-   - 当存在边缘透传的真实客户端 IP 头（`EO-Connecting-IP`）时，覆写 `X-Forwarded-For` 与 `X-Real-IP` 传给 Go API，确保后端图片代理按端用户真实 IP 限流而非误杀共享回源节点。
+   - 当存在边缘透传的真实客户端 IP 头（`EO-Connecting-IP`）时，覆写 `X-Forwarded-For` 与 `X-Real-IP` 并剥离 `CF-Connecting-IP` 后传给 Go API；Go API 侧通过 `TRUSTED_PROXIES` 仅信任 Docker 内网代理网段（代码默认不信任任何代理头），双线均从 `X-Forwarded-For` 右起剥离可信内网跳以获取真实客户端 IP，防止伪造头绕过图片代理限流。
 2. **CORS 白名单（`deploy/api/.env`）**：
    - `ALLOWED_ORIGINS` 仅列出允许的海外与国内前端主域（`https://pokechampdex.win,https://cn.pokechampdex.win`）。
 3. **密钥与环境文件隔离**：

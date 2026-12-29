@@ -183,7 +183,8 @@ Go API Server (Gin, :3030, 内嵌 goja 伤害引擎 + 图片代理)
 | **Go API (`backend/cmd/api`)** | `DATABASE_URL` | PostgreSQL 连接串（必填） |
 | | `HOST` / `PORT` | 监听地址与端口，默认 `0.0.0.0:3030` |
 | | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*`（生产建议设为 `https://pokechampdex.win,https://cn.pokechampdex.win,https://pokemon-localdex.pages.dev`） |
-| | `IMAGE_CACHE_DIR` / `IMAGE_CACHE_MAX_MB` | 图片代理磁盘缓存目录（默认 `data/cache/images`）与容量上限（默认 `256` MiB，超限自动按最久修改时间淘汰） |
+| | `TRUSTED_PROXIES` | 逗号分隔可信反向代理 IP/CIDR（代码默认留空即不信任任何代理头，生产 Compose 默认填 Docker 内网段以仅信任 `localdex-edge-net` 中的 Tunnel 与 Caddy） |
+| | `IMAGE_CACHE_DIR` / `IMAGE_CACHE_MAX_MB` | 图片代理磁盘缓存目录（默认 `data/cache/images`）与容量上限（默认 `256` MiB，命中节流刷新 `mtime`，超限按伪 LRU 淘汰至 80% 水位） |
 | | `IMAGE_PROXY_MAX_CONCURRENCY` / `IMAGE_PROXY_RATE_LIMIT` | 图片代理全局上游并发信号量（默认 `6`）与按 IP 限流阈值（默认 `30` req/s） |
 | | `BATTLE_VM_POOL_SIZE` | 有界 `goja` 伤害引擎热 VM 池容量，默认 `1`（范围 `1..8`，1C1G 建议保持 `1`） |
 | | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | PostgreSQL 连接池大小，默认 `10` / `5`（Worker 模板覆盖为 `4` / `2`） |

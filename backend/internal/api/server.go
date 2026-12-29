@@ -32,6 +32,19 @@ type Config struct {
 	ImageCacheMaxBytes       int64
 	ImageProxyRateLimit      int // requests/sec per IP; 0 uses env/default, <0 disables
 	AllowedOrigins           []string
+	TrustedProxies           []string // CIDR/IP list for Gin SetTrustedProxies; empty disables proxy header trust
+}
+
+func normalizeTrustedProxies(raw []string) []string {
+	var proxies []string
+	for _, item := range raw {
+		v := strings.TrimSpace(item)
+		if v == "" {
+			continue
+		}
+		proxies = append(proxies, v)
+	}
+	return proxies
 }
 
 func normalizeAllowedOrigins(raw []string) []string {
@@ -52,6 +65,17 @@ func normalizeAllowedOrigins(raw []string) []string {
 func NewServer(svc *service.Service, cfg Config) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.New()
+	trusted := normalizeTrustedProxies(cfg.TrustedProxies)
+	if len(trusted) == 0 {
+		// Default to trusting no proxies so spoofed X-Forwarded-For headers cannot
+		// bypass per-IP rate limiting when exposed directly or running locally.
+		if err := engine.SetTrustedProxies(nil); err != nil {
+			log.Printf("[API] Warning: failed to disable trusted proxies: %v", err)
+		}
+	} else if err := engine.SetTrustedProxies(trusted); err != nil {
+		log.Printf("[API] Warning: invalid TRUSTED_PROXIES %v (%v); falling back to trusting none", trusted, err)
+		_ = engine.SetTrustedProxies(nil)
+	}
 	engine.Use(gin.CustomRecovery(func(c *gin.Context, recovered any) {
 		log.Printf("[API] panic recovered (%s %s): %v", c.Request.Method, c.Request.URL.RequestURI(), recovered)
 		respondFail(c, CodeInternalError, msgInternalError)

@@ -28,7 +28,7 @@ func envOr(key, fallback string) string {
 func main() {
 	utils.InitShanghaiLocal()
 
-	var host, port, databaseURL, imageCacheDir, allowedOrigins string
+	var host, port, databaseURL, imageCacheDir, allowedOrigins, trustedProxies string
 
 	rootCmd := &cobra.Command{
 		Use:   "localdex-api",
@@ -56,6 +56,7 @@ func main() {
 			srv := api.NewServer(svc, api.Config{
 				ImageCacheDir:  imageCacheDir,
 				AllowedOrigins: strings.Split(allowedOrigins, ","),
+				TrustedProxies: strings.Split(trustedProxies, ","),
 			})
 
 			addr := host + ":" + port
@@ -70,8 +71,12 @@ func main() {
 
 			errCh := make(chan error, 1)
 			go func() {
-				log.Printf("[API] Pokemon LocalDex Go API server (Gin + GORM, driver=%s) listening on http://%s (db=%s, imageCache=%s, cors=%s)",
-					st.Driver(), addr, utils.RedactDSN(dbTarget), imageCacheDir, allowedOrigins)
+				trustedLabel := strings.TrimSpace(trustedProxies)
+				if trustedLabel == "" {
+					trustedLabel = "none"
+				}
+				log.Printf("[API] Pokemon LocalDex Go API server (Gin + GORM, driver=%s) listening on http://%s (db=%s, imageCache=%s, cors=%s, trustedProxies=%s)",
+					st.Driver(), addr, utils.RedactDSN(dbTarget), imageCacheDir, allowedOrigins, trustedLabel)
 				if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 					errCh <- err
 				}
@@ -97,6 +102,7 @@ func main() {
 	rootCmd.Flags().StringVar(&databaseURL, "database-url", envOr("DATABASE_URL", ""), "PostgreSQL connection URL (env DATABASE_URL)")
 	rootCmd.Flags().StringVar(&imageCacheDir, "image-cache", envOr("IMAGE_CACHE_DIR", "data/cache/images"), "Disk cache directory for proxied images")
 	rootCmd.Flags().StringVar(&allowedOrigins, "allowed-origins", envOr("ALLOWED_ORIGINS", "*"), "Comma-separated CORS allowed origins (or '*' for all)")
+	rootCmd.Flags().StringVar(&trustedProxies, "trusted-proxies", envOr("TRUSTED_PROXIES", ""), "Comma-separated trusted reverse proxy IPs/CIDRs for X-Forwarded-For (empty trusts none)")
 
 	if err := rootCmd.Execute(); err != nil {
 		log.Fatalf("[API] %v", err)

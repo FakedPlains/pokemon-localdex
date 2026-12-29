@@ -2,11 +2,14 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -330,5 +333,546 @@ func TestImageProxyConcurrencyLimitAndDiskPruning(t *testing.T) {
 	}
 	if binCount == 0 || totalBytes > int64(len(samplePNG)*2) {
 		t.Fatalf("after prune: binCount=%d totalBytes=%d, want 1..%d bytes", binCount, totalBytes, len(samplePNG)*2)
+	}
+}
+
+func TestImageProxySemaphoreCancelDoesNotPoisonWaiters(t *testing.T) {
+	blockerStarted := make(chan struct{})
+	releaseBlocker := make(chan struct{})
+	var sharedHits atomic.Int32
+
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/wiki/blocker.png" {
+				close(blockerStarted)
+				<-releaseBlocker
+			} else if req.URL.Path == "/wiki/shared.png" {
+				sharedHits.Add(1)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+			}, nil
+		}),
+	}
+
+	srv := NewServer(nil, Config{
+		ImageCacheDir:            t.TempDir(),
+		ImageProxyClient:         mockClient,
+		ImageProxyMaxConcurrency: 1,
+		ImageProxyRateLimit:      -1,
+	})
+	h := srv.Handler()
+
+	// Occupy the sole upstream semaphore slot.
+	blockerDone := make(chan struct{})
+	go func() {
+		defer close(blockerDone)
+		req := httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fblocker.png", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+	}()
+	<-blockerStarted
+
+	sharedURL := "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fshared.png"
+
+	// Caller A starts the shared flight and blocks waiting on upstreamSem.
+	ctxA, cancelA := context.WithCancel(context.Background())
+	recA := httptest.NewRecorder()
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		req := httptest.NewRequest(http.MethodGet, sharedURL, nil).WithContext(ctxA)
+		h.ServeHTTP(recA, req)
+	}()
+
+	// Wait until flight is registered for shared.png, then attach Caller B.
+	key, _ := imageCacheKey("https://s1.52poke.com/wiki/shared.png")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.imgProxy.mu.Lock()
+		_, ok := srv.imgProxy.inflight[key]
+		srv.imgProxy.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	recB := httptest.NewRecorder()
+	doneB := make(chan struct{})
+	go func() {
+		defer close(doneB)
+		req := httptest.NewRequest(http.MethodGet, sharedURL, nil)
+		h.ServeHTTP(recB, req)
+	}()
+
+	// Wait until Caller B increments waiters to 2.
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.imgProxy.mu.Lock()
+		f := srv.imgProxy.inflight[key]
+		w := 0
+		if f != nil {
+			w = f.waiters
+		}
+		srv.imgProxy.mu.Unlock()
+		if w >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Cancel Caller A while semaphore is still held; Caller A fails with 504 no-store.
+	cancelA()
+	<-doneA
+	if recA.Code != http.StatusGatewayTimeout {
+		t.Fatalf("cancelled caller A => %d, want 504", recA.Code)
+	}
+	if recA.Header().Get("Cache-Control") != imageProxyNoStoreCacheHdr {
+		t.Fatalf("cancelled caller A Cache-Control = %q, want %q", recA.Header().Get("Cache-Control"), imageProxyNoStoreCacheHdr)
+	}
+
+	// Release semaphore; Caller B must still succeed with 200 and only one upstream hit.
+	close(releaseBlocker)
+	<-blockerDone
+	<-doneB
+	if recB.Code != http.StatusOK || !bytes.Equal(recB.Body.Bytes(), samplePNG) {
+		t.Fatalf("waiter B => %d (len=%d), want 200 with samplePNG", recB.Code, recB.Body.Len())
+	}
+	if got := sharedHits.Load(); got != 1 {
+		t.Fatalf("shared upstream hits = %d, want 1", got)
+	}
+}
+
+func TestImageProxyTrustedProxiesAndLRURateLimiter(t *testing.T) {
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+			}, nil
+		}),
+	}
+	target := "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fratelimit.png"
+
+	// 1. Default (TrustedProxies empty): spoofed X-Forwarded-For must be ignored.
+	srvNoTrust := NewServer(nil, Config{
+		ImageCacheDir:       t.TempDir(),
+		ImageProxyClient:    mockClient,
+		ImageProxyRateLimit: 1, // burst=2
+	})
+	hNoTrust := srvNoTrust.Handler()
+	var saw429 bool
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.RemoteAddr = "198.51.100.7:54321"
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("1.2.3.%d", i+1))
+		rec := httptest.NewRecorder()
+		hNoTrust.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			saw429 = true
+			if got := rec.Header().Get("Cache-Control"); got != imageProxyNoStoreCacheHdr {
+				t.Fatalf("429 Cache-Control = %q, want %q", got, imageProxyNoStoreCacheHdr)
+			}
+			break
+		}
+	}
+	if !saw429 {
+		t.Fatalf("expected 429 when spoofing X-Forwarded-For with TrustedProxies disabled")
+	}
+
+	// 2. Trusted Docker bridge CIDR: right-most non-private XFF IP (real client) is used,
+	// ignoring attacker-forged leftmost XFF values.
+	srvTrusted := NewServer(nil, Config{
+		ImageCacheDir:       t.TempDir(),
+		ImageProxyClient:    mockClient,
+		ImageProxyRateLimit: 1, // burst=2
+		TrustedProxies:      []string{"172.16.0.0/12"},
+	})
+	hTrusted := srvTrusted.Handler()
+	saw429 = false
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.RemoteAddr = "172.18.0.2:44321"
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("9.9.9.%d, 203.0.113.55", i+1))
+		rec := httptest.NewRecorder()
+		hTrusted.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			saw429 = true
+			break
+		}
+	}
+	if !saw429 {
+		t.Fatalf("expected 429 for real client IP 203.0.113.55 even when leftmost XFF is rotated")
+	}
+
+	// Distinct client IP through trusted Caddy proxy still has its own bucket.
+	reqOther := httptest.NewRequest(http.MethodGet, target, nil)
+	reqOther.RemoteAddr = "172.18.0.3:44322"
+	reqOther.Header.Set("X-Forwarded-For", "203.0.113.88")
+	recOther := httptest.NewRecorder()
+	hTrusted.ServeHTTP(recOther, reqOther)
+	if recOther.Code != http.StatusOK {
+		t.Fatalf("distinct client through trusted proxy => %d, want 200", recOther.Code)
+	}
+
+	// 3. O(1) LRU eviction in ipRateLimiter keeps capacity bounded and evicts least recently used IP.
+	lim := newIPRateLimiterWithCap(1, 2)
+	lim.allow("10.0.0.1") // lru: [1]
+	lim.allow("10.0.0.2") // lru: [2, 1]
+	lim.allow("10.0.0.1") // touch 1 -> lru: [1, 2]
+	lim.allow("10.0.0.3") // evicts 2 -> lru: [3, 1]
+	if len(lim.buckets) != 2 {
+		t.Fatalf("limiter buckets len = %d, want 2", len(lim.buckets))
+	}
+	if _, ok := lim.buckets["10.0.0.2"]; ok {
+		t.Fatalf("expected least recently used IP 10.0.0.2 to be evicted")
+	}
+	if _, ok := lim.buckets["10.0.0.1"]; !ok {
+		t.Fatalf("expected recently used IP 10.0.0.1 to remain in limiter")
+	}
+}
+
+func TestImageProxyDiskCacheLRUEviction(t *testing.T) {
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+			}, nil
+		}),
+	}
+	cacheDir := t.TempDir()
+	srv := NewServer(nil, Config{
+		ImageCacheDir:       cacheDir,
+		ImageProxyClient:    mockClient,
+		ImageCacheMaxBytes:  int64(len(samplePNG) * 2),
+		ImageProxyRateLimit: -1,
+	})
+	srv.imgProxy.touchInterval = 10 * time.Millisecond
+	srv.imgProxy.recentProtectAge = 0
+	h := srv.Handler()
+
+	urls := []string{
+		"https://s1.52poke.com/wiki/hot_a.png",
+		"https://s1.52poke.com/wiki/cold_b.png",
+		"https://s1.52poke.com/wiki/fresh_c.png",
+	}
+	for _, raw := range urls {
+		req := httptest.NewRequest(http.MethodGet, "/api/image-proxy?url="+strings.ReplaceAll(raw, ":", "%3A"), nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s => %d, want 200", raw, rec.Code)
+		}
+	}
+
+	// Backdate hot_a (oldest) and cold_b (second oldest) so FIFO would evict hot_a first.
+	keyA, _ := imageCacheKey(urls[0])
+	keyB, _ := imageCacheKey(urls[1])
+	pathA, _ := srv.imgProxy.cachePaths(keyA)
+	pathB, _ := srv.imgProxy.cachePaths(keyB)
+	tOldest := time.Now().Add(-3 * time.Hour)
+	tOlder := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(pathA, tOldest, tOldest); err != nil {
+		t.Fatalf("chtimes A: %v", err)
+	}
+	if err := os.Chtimes(pathB, tOlder, tOlder); err != nil {
+		t.Fatalf("chtimes B: %v", err)
+	}
+
+	// Also plant a stale orphaned .tmp-* file to verify prune cleans it up.
+	staleTmp := filepath.Join(filepath.Dir(pathA), ".tmp-orphan")
+	if err := os.WriteFile(staleTmp, []byte("partial"), 0o644); err != nil {
+		t.Fatalf("write stale tmp: %v", err)
+	}
+	staleTime := time.Now().Add(-10 * time.Minute)
+	_ = os.Chtimes(staleTmp, staleTime, staleTime)
+
+	// Access hot_a to trigger asynchronous pseudo-LRU mtime touch.
+	reqHit := httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fhot_a.png", nil)
+	recHit := httptest.NewRecorder()
+	h.ServeHTTP(recHit, reqHit)
+	if recHit.Code != http.StatusOK {
+		t.Fatalf("hot_a hit => %d", recHit.Code)
+	}
+
+	// Wait for async touch goroutine to refresh hot_a mtime.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		info, err := os.Stat(pathA)
+		if err == nil && info.ModTime().After(tOlder) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	srv.imgProxy.pruneDiskCache()
+
+	if _, err := os.Stat(pathA); err != nil {
+		t.Fatalf("expected hot image hot_a to survive LRU prune, got err=%v", err)
+	}
+	if _, err := os.Stat(pathB); !os.IsNotExist(err) {
+		t.Fatalf("expected cold image cold_b to be evicted, stat err=%v", err)
+	}
+	if _, err := os.Stat(staleTmp); !os.IsNotExist(err) {
+		t.Fatalf("expected stale .tmp-orphan to be cleaned up, stat err=%v", err)
+	}
+}
+
+type countingReader struct {
+	r    io.Reader
+	read atomic.Int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.read.Add(int64(n))
+	return n, err
+}
+
+func TestImageProxyContentLengthAndStreamingGuards(t *testing.T) {
+	var clBody *countingReader
+	var htmlBody *countingReader
+
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/wiki/huge-cl.png":
+				clBody = &countingReader{r: bytes.NewReader(make([]byte, 1024))}
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					ContentLength: maxImageProxyBytes + 1,
+					Header:        http.Header{"Content-Type": []string{"image/png"}},
+					Body:          io.NopCloser(clBody),
+				}, nil
+			case "/wiki/huge-chunked.png":
+				// Valid PNG prefix followed by > maxImageProxyBytes payload with ContentLength = -1.
+				payload := make([]byte, maxImageProxyBytes+64)
+				copy(payload, samplePNG)
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					ContentLength: -1,
+					Header:        http.Header{"Content-Type": []string{"image/png"}},
+					Body:          io.NopCloser(bytes.NewReader(payload)),
+				}, nil
+			case "/wiki/big-html.png":
+				buf := append([]byte("<html><body>blocked"), make([]byte, 64<<10)...)
+				htmlBody = &countingReader{r: bytes.NewReader(buf)}
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					ContentLength: int64(len(buf)),
+					Header:        http.Header{"Content-Type": []string{"text/html"}},
+					Body:          io.NopCloser(htmlBody),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/png"}},
+					Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+				}, nil
+			}
+		}),
+	}
+
+	cacheDir := t.TempDir()
+	srv := NewServer(nil, Config{
+		ImageCacheDir:       cacheDir,
+		ImageProxyClient:    mockClient,
+		ImageProxyRateLimit: -1,
+	})
+	h := srv.Handler()
+
+	// 1. Oversized Content-Length is rejected before reading any body bytes.
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fhuge-cl.png", nil))
+	if rec1.Code != http.StatusBadGateway {
+		t.Fatalf("huge Content-Length => %d, want 502", rec1.Code)
+	}
+	if rec1.Header().Get("Cache-Control") != imageProxyNoStoreCacheHdr {
+		t.Fatalf("502 Cache-Control = %q, want %q", rec1.Header().Get("Cache-Control"), imageProxyNoStoreCacheHdr)
+	}
+	if clBody.read.Load() != 0 {
+		t.Fatalf("bytes read on oversized Content-Length = %d, want 0", clBody.read.Load())
+	}
+
+	// 2. Chunked oversized response is rejected during disk streaming without committing cache files.
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fhuge-chunked.png", nil))
+	if rec2.Code != http.StatusBadGateway {
+		t.Fatalf("huge chunked => %d, want 502", rec2.Code)
+	}
+	keyChunked, _ := imageCacheKey("https://s1.52poke.com/wiki/huge-chunked.png")
+	dataPath, _ := srv.imgProxy.cachePaths(keyChunked)
+	if _, err := os.Stat(dataPath); !os.IsNotExist(err) {
+		t.Fatalf("oversized streamed file should not be committed to disk")
+	}
+
+	// 3. Large HTML/WAF response is rejected after sniffing at most 512 bytes.
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fbig-html.png", nil))
+	if rec3.Code != http.StatusBadGateway {
+		t.Fatalf("big HTML => %d, want 502", rec3.Code)
+	}
+	if htmlBody.read.Load() > 512 {
+		t.Fatalf("non-image HTML read %d bytes, want <= 512", htmlBody.read.Load())
+	}
+}
+
+func TestImageProxyNegativeCacheAndErrorHeaders(t *testing.T) {
+	var hits404 atomic.Int32
+	var hits502 atomic.Int32
+
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/wiki/missing.png":
+				hits404.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     http.Header{"Content-Type": []string{"text/plain"}},
+					Body:       io.NopCloser(bytes.NewReader([]byte("404"))),
+				}, nil
+			case "/wiki/waf.png":
+				hits502.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/html"}},
+					Body:       io.NopCloser(bytes.NewReader([]byte("<html>challenge</html>"))),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/png"}},
+					Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+				}, nil
+			}
+		}),
+	}
+
+	srv := NewServer(nil, Config{
+		ImageCacheDir:       t.TempDir(),
+		ImageProxyClient:    mockClient,
+		ImageProxyRateLimit: -1,
+	})
+	h := srv.Handler()
+
+	// 1. 400 validation error emits Cache-Control: no-store.
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, "/api/image-proxy", nil))
+	if recBad.Code != http.StatusBadRequest || recBad.Header().Get("Cache-Control") != imageProxyNoStoreCacheHdr {
+		t.Fatalf("400 => code=%d cc=%q, want 400 + no-store", recBad.Code, recBad.Header().Get("Cache-Control"))
+	}
+
+	// 2. First 404 hits upstream and sets short edge/browser Cache-Control.
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fmissing.png", nil))
+	if rec1.Code != http.StatusNotFound {
+		t.Fatalf("first 404 => %d, want 404", rec1.Code)
+	}
+	if rec1.Header().Get("Cache-Control") != imageProxyNotFoundCacheHdr {
+		t.Fatalf("404 Cache-Control = %q, want %q", rec1.Header().Get("Cache-Control"), imageProxyNotFoundCacheHdr)
+	}
+	if hits404.Load() != 1 {
+		t.Fatalf("hits404 = %d, want 1", hits404.Load())
+	}
+
+	// 3. Subsequent 404 (including cache-busting query variant & HEAD) hits negative cache without upstream call.
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fmissing.png%3Fr%3D999", nil))
+	if rec2.Code != http.StatusNotFound || rec2.Header().Get("Cache-Control") != imageProxyNotFoundCacheHdr {
+		t.Fatalf("neg-cached 404 => code=%d cc=%q", rec2.Code, rec2.Header().Get("Cache-Control"))
+	}
+	recHead := httptest.NewRecorder()
+	h.ServeHTTP(recHead, httptest.NewRequest(http.MethodHead, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fmissing.png", nil))
+	if recHead.Code != http.StatusNotFound || recHead.Body.Len() != 0 {
+		t.Fatalf("HEAD neg-cached 404 => code=%d bodyLen=%d", recHead.Code, recHead.Body.Len())
+	}
+	if hits404.Load() != 1 {
+		t.Fatalf("hits404 after negative cache hits = %d, want 1", hits404.Load())
+	}
+
+	// 4. Non-image 502 (e.g. transient upstream WAF challenge) returns no-store and is NOT negatively cached.
+	for i := 0; i < 2; i++ {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fwaf.png", nil))
+		if rec.Code != http.StatusBadGateway || rec.Header().Get("Cache-Control") != imageProxyNoStoreCacheHdr {
+			t.Fatalf("502 attempt %d => code=%d cc=%q", i, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+	if hits502.Load() != 2 {
+		t.Fatalf("502 should not be negatively cached: hits502=%d, want 2", hits502.Load())
+	}
+}
+
+func TestImageProxyURLCanonicalizationAndMemoryFallback(t *testing.T) {
+	var upstreamHits atomic.Int32
+	var seenURL string
+
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			upstreamHits.Add(1)
+			seenURL = req.URL.String()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+			}, nil
+		}),
+	}
+
+	srv := NewServer(nil, Config{
+		ImageCacheDir:       t.TempDir(),
+		ImageProxyClient:    mockClient,
+		ImageProxyRateLimit: -1,
+	})
+	h := srv.Handler()
+
+	// http, uppercase host, explicit :80, query & fragment all normalize to canonical https URL.
+	variants := []string{
+		"/api/image-proxy?url=http%3A%2F%2FS1.52POKE.COM%3A80%2Fwiki%2F1%2F10%2FHOME_025.png%3Fv%3D1%23top",
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%3A443%2Fwiki%2F1%2F10%2FHOME_025.png",
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2F1%2F10%2FHOME_025.png",
+	}
+	for _, u := range variants {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), samplePNG) {
+			t.Fatalf("GET %s => %d", u, rec.Code)
+		}
+	}
+	if seenURL != "https://s1.52poke.com/wiki/1/10/HOME_025.png" {
+		t.Fatalf("upstream URL = %q, want canonical https URL", seenURL)
+	}
+	if upstreamHits.Load() != 1 {
+		t.Fatalf("all canonical URL variants should share one cache entry, hits=%d", upstreamHits.Load())
+	}
+
+	// Mismatched scheme/port combinations are rejected.
+	for _, bad := range []string{
+		"/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%3A80%2Fwiki%2Fa.png",
+		"/api/image-proxy?url=http%3A%2F%2Fs1.52poke.com%3A443%2Fwiki%2Fa.png",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, bad, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("GET %s => %d, want 400", bad, rec.Code)
+		}
+	}
+
+	// In-memory fallback still works cleanly when cacheDir is empty.
+	srvMem := NewServer(nil, Config{
+		ImageCacheDir:       "",
+		ImageProxyClient:    mockClient,
+		ImageProxyRateLimit: -1,
+	})
+	recMem := httptest.NewRecorder()
+	srvMem.Handler().ServeHTTP(recMem, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fmem.png", nil))
+	if recMem.Code != http.StatusOK || !bytes.Equal(recMem.Body.Bytes(), samplePNG) {
+		t.Fatalf("in-memory fallback GET => %d", recMem.Code)
 	}
 }
