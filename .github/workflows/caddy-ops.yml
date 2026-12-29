@@ -1,0 +1,91 @@
+name: Caddy Edge Proxy Ops (VPS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Operation to run on VPS Caddy container (EdgeOne origin proxy)"
+        required: true
+        default: "status"
+        type: choice
+        options:
+          - status
+          - logs
+          - validate
+          - reload
+          - restart
+          - redeploy
+      tail:
+        description: "[logs] Number of recent log lines to print (1..1000)"
+        required: false
+        default: "100"
+        type: string
+      pull_image:
+        description: "[redeploy] Pull latest Caddy image before recreating container"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  caddy-ops:
+    name: Caddy ${{ inputs.action }}
+    environment: prd-publish
+    concurrency:
+      group: vps-ops-caddy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate parameters
+        env:
+          ACTION: ${{ inputs.action }}
+          TAIL_LINES: ${{ inputs.tail }}
+          SERVER_HOST: ${{ vars.SERVER_HOST }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SERVER_HOST}" ]; then
+            echo "Error: vars.SERVER_HOST is not configured (set it in Repository or prd-publish Environment variables)." >&2
+            exit 1
+          fi
+          if [ "${ACTION}" = "logs" ]; then
+            if ! [[ "${TAIL_LINES}" =~ ^[0-9]+$ ]] || [ "${TAIL_LINES}" -lt 1 ] || [ "${TAIL_LINES}" -gt 1000 ]; then
+              echo "Error: tail must be an integer between 1 and 1000, got '${TAIL_LINES}'." >&2
+              exit 1
+            fi
+          fi
+
+      - name: Checkout deploy scripts & configs
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            deploy
+            .github/scripts
+
+      - name: Sync deploy/caddy-ops.sh & deploy/caddy configs to VPS (preserving .env)
+        env:
+          SSH_HOST: ${{ vars.SERVER_HOST }}
+          SSH_USER: ${{ vars.SERVER_USER }}
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SSH_PORT: ${{ vars.SERVER_PORT || 22 }}
+          APP_DIR: ${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}
+        run: bash .github/scripts/sync-vps-deploy.sh --scope caddy --scripts caddy-ops.sh,deploy.sh
+
+      - name: Run deploy/caddy-ops.sh on VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ vars.SERVER_HOST }}
+          username: ${{ vars.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: ${{ vars.SERVER_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            cd "${{ vars.SERVER_APP_DIR || '/opt/pokemon-localdex' }}"
+            ARGS=("${{ inputs.action }}")
+            if [ "${{ inputs.action }}" = "logs" ]; then
+              ARGS+=(--tail "${{ inputs.tail }}")
+            elif [ "${{ inputs.action }}" = "redeploy" ] && [ "${{ inputs.pull_image }}" = "true" ]; then
+              ARGS+=(--pull)
+            fi
+            ./deploy/caddy-ops.sh "${ARGS[@]}"

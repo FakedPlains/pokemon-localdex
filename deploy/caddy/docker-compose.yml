@@ -1,0 +1,64 @@
+# ==============================================================================
+# Standalone Caddy Reverse Proxy for EdgeOne Origin Pull
+#
+# Network isolation (dual-network topology):
+#   - Attached ONLY to `localdex-edge-net` (cannot reach PostgreSQL or Worker).
+#   - Forwards verified requests to `pokemon-localdex-api:3030` over Docker DNS.
+#
+# Prerequisite:
+#   - Edge Docker network `localdex-edge-net` exists (auto-created by
+#     `deploy/deploy.sh` or `deploy/caddy-ops.sh`, or `docker network create localdex-edge-net`)
+#   - `pokemon-localdex-api` container is attached to `localdex-edge-net`
+#
+# Independent deployment:
+#   cd deploy/caddy
+#   cp .env.example .env   # set ORIGIN_SECRET (e.g. `openssl rand -hex 32`)
+#   docker compose up -d
+# ==============================================================================
+
+name: localdex-caddy
+
+services:
+  caddy:
+    image: "caddy:${CADDY_IMAGE_TAG:-2-alpine}"
+    container_name: pokemon-localdex-caddy
+    restart: unless-stopped
+    oom_score_adj: ${CADDY_OOM_SCORE_ADJ:--300}
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "${CADDY_MEM_LIMIT:-64m}"
+    cpus: ${CADDY_CPUS:-0.3}
+    ports:
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    environment:
+      ORIGIN_SECRET_HEADER: "${ORIGIN_SECRET_HEADER:-X-Origin-Secret}"
+      ORIGIN_SECRET: "${ORIGIN_SECRET:?ORIGIN_SECRET is required in deploy/caddy/.env}"
+      CADDY_DOMAIN: "${CADDY_DOMAIN:-api-cn.pokechampdex.win}"
+      API_UPSTREAM: "${API_UPSTREAM:-pokemon-localdex-api:3030}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  edge-net:
+    name: "${EDGE_DOCKER_NETWORK:-localdex-edge-net}"
+    external: true
+
+volumes:
+  caddy_data:
+  caddy_config:

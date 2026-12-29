@@ -8,10 +8,19 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: "Deploy built Web SPA to Cloudflare Pages"
+        description: "Deploy built Web SPA after build succeeds"
         required: false
         default: true
         type: boolean
+      deploy_target:
+        description: "Deployment target(s) when deploy=true"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - cloudflare
+          - edgeone
       skip_tests:
         description: "Skip Web typecheck & unit tests and proceed directly to build"
         required: false
@@ -55,7 +64,7 @@ jobs:
       - name: Confirm bypass of failed test stage
         run: echo "Approved continuing Frontend build after test failure on ref ${GITHUB_REF_NAME}."
 
-  # Stage 2: Build static SPA artifact (used by Cloudflare Pages deployment)
+  # Stage 2: Build environment-agnostic static SPA artifact ONCE (shared by Cloudflare Pages & EdgeOne Makers)
   build-frontend:
     name: Build Web SPA
     needs: [test-frontend, approve-skip-tests]
@@ -84,67 +93,43 @@ jobs:
           path: frontend/dist
           retention-days: 1
 
-  # Stage 3: Deploy artifact to Cloudflare Pages (gated by prd-publish approval)
+  # Stage 3a: Deploy artifact to Cloudflare Pages (global / pokechampdex.win, gated by prd-publish approval)
   deploy-cloudflare-pages:
     name: Deploy Frontend to Cloudflare Pages
     needs: [build-frontend]
-    if: always() && !cancelled() && needs.build-frontend.result == 'success' && (startsWith(github.ref, 'refs/tags/') || inputs.deploy == true)
+    if: >-
+      always() && !cancelled() && needs.build-frontend.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/') || (inputs.deploy == true && (inputs.deploy_target == 'all' || inputs.deploy_target == 'cloudflare')))
     environment: prd-publish
     concurrency:
       group: cloudflare-pages-deploy
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout runtime config injector
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts/inject-web-runtime-config.mjs
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Download Web SPA artifact
         uses: actions/download-artifact@v4
         with:
           name: web-dist
           path: dist
 
-      - name: Inject runtime API config
+      - name: Inject runtime API config (Cloudflare)
         env:
-          PUBLIC_API_BASE_URL: ${{ vars.PUBLIC_API_BASE_URL }}
+          API_BASE_URL_ENV_NAME: PUBLIC_API_BASE_URL
+          API_BASE_URL: ${{ vars.PUBLIC_API_BASE_URL }}
         run: |
-          node -e '
-            const fs = require("fs");
-            const apiBaseUrl = (process.env.PUBLIC_API_BASE_URL || "").trim().replace(/\/+$/, "");
-            if (!apiBaseUrl) {
-              console.error("Error: vars.PUBLIC_API_BASE_URL is required for Cloudflare Pages deployment.");
-              process.exit(1);
-            }
-            if (!/^https?:\/\//i.test(apiBaseUrl)) {
-              console.error("Error: vars.PUBLIC_API_BASE_URL must start with http:// or https://.");
-              process.exit(1);
-            }
-            // Escape `<` so the serialized JSON can never break out of an inline <script> tag.
-            const serialized = JSON.stringify({ apiBaseUrl }).replace(/</g, "\\u003c");
-            const configJs = `window.__LOCALDEX_CONFIG__ = ${serialized};`;
-
-            // Keep standalone runtime-config.js for diagnostics / compatibility.
-            fs.writeFileSync("dist/runtime-config.js", `${configJs}\n`);
-
-            // Inline into dist/index.html and all prerendered SPA entry pages (excluding static 404.html)
-            // to eliminate an extra render-blocking RTT and keep apiBaseUrl atomically synced.
-            const path = require("path");
-            const htmlFiles = fs
-              .readdirSync("dist")
-              .filter((f) => f.endsWith(".html") && f !== "404.html");
-            if (!htmlFiles.includes("index.html")) {
-              console.error("Error: expected dist/index.html in Web SPA artifact.");
-              process.exit(1);
-            }
-            const scriptRe = /<script\s+src=["\x27]\.?\/runtime-config\.js["\x27]\s*><\/script>/;
-            for (const file of htmlFiles) {
-              const filePath = path.join("dist", file);
-              const html = fs.readFileSync(filePath, "utf8");
-              if (!scriptRe.test(html)) {
-                console.error(`Error: expected <script src="/runtime-config.js"></script> tag in ${filePath}.`);
-                process.exit(1);
-              }
-              fs.writeFileSync(filePath, html.replace(scriptRe, `<script>${configJs}</script>`));
-            }
-            console.log(`Injected inline runtime config into ${htmlFiles.length} HTML entry files.`);
-          '
+          rm -f dist/edgeone.json
+          node .github/scripts/inject-web-runtime-config.mjs dist
 
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
@@ -152,3 +137,72 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT || 'pokemon-localdex' }} --branch=main --commit-hash=${{ github.sha }}
+
+  # Stage 3b: Deploy artifact to EdgeOne Makers (cn.pokechampdex.win, global site, gated by prd-publish approval)
+  deploy-edgeone:
+    name: Deploy Frontend to EdgeOne Makers
+    needs: [build-frontend]
+    if: >-
+      always() && !cancelled() && needs.build-frontend.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/') || (inputs.deploy == true && (inputs.deploy_target == 'all' || inputs.deploy_target == 'edgeone')))
+    environment: prd-publish
+    concurrency:
+      group: edgeone-makers-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout runtime config injector
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts/inject-web-runtime-config.mjs
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download Web SPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Validate EdgeOne deployment config
+        env:
+          EDGEONE_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
+          EDGEONE_PROJECT_NAME: ${{ vars.EDGEONE_PROJECT_NAME }}
+          EDGEONE_API_BASE_URL: ${{ vars.EDGEONE_API_BASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${EDGEONE_API_TOKEN}" ]; then
+            echo "Error: secrets.EDGEONE_API_TOKEN is required for EdgeOne Makers deployment." >&2
+            exit 1
+          fi
+          if [ -z "${EDGEONE_PROJECT_NAME}" ]; then
+            echo "Error: vars.EDGEONE_PROJECT_NAME is required for EdgeOne Makers deployment." >&2
+            exit 1
+          fi
+          if [ -z "${EDGEONE_API_BASE_URL}" ]; then
+            echo "Error: vars.EDGEONE_API_BASE_URL is required (e.g. https://api-cn.pokechampdex.win)." >&2
+            exit 1
+          fi
+
+      - name: Inject runtime API config (EdgeOne)
+        env:
+          API_BASE_URL_ENV_NAME: EDGEONE_API_BASE_URL
+          API_BASE_URL: ${{ vars.EDGEONE_API_BASE_URL }}
+        run: |
+          rm -f dist/_headers dist/_redirects
+          node .github/scripts/inject-web-runtime-config.mjs dist
+
+      - name: Deploy to EdgeOne Makers
+        env:
+          EDGEONE_API_TOKEN: ${{ secrets.EDGEONE_API_TOKEN }}
+          EDGEONE_PROJECT_NAME: ${{ vars.EDGEONE_PROJECT_NAME }}
+        run: |
+          set -euo pipefail
+          npx --yes @edgeone/makers deploy dist \
+            -n "${EDGEONE_PROJECT_NAME}" \
+            -t "${EDGEONE_API_TOKEN}" \
+            -e production

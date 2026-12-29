@@ -1,9 +1,15 @@
 # ==============================================================================
-# Standalone Go API Service (Pulled from GHCR)
+# Standalone Go API Service (Pulled from GHCR — Internal Docker Network Only)
+#
+# Network isolation (dual-network topology):
+#   - `localdex-net`      (data network): shared with PostgreSQL (`pg-prd`) & worker
+#   - `localdex-edge-net` (edge network): shared ONLY with Caddy & Cloudflare Tunnel
+#   API exposes port 3030 strictly inside Docker networks (no host port binding).
 #
 # Prerequisite:
-#   - Shared Docker network `localdex-net` exists (created by `deploy/db`, or run
-#     `docker network create localdex-net` if connecting to an external database)
+#   - Data network `localdex-net` exists (created by `deploy/db`)
+#   - Edge network `localdex-edge-net` exists (auto-created by `deploy/deploy.sh`,
+#     or manually via `docker network create localdex-edge-net`)
 #   - If GHCR package is private, run `docker login ghcr.io` once on the VPS
 #
 # Independent deployment:
@@ -19,10 +25,13 @@ services:
     image: "ghcr.io/${GHCR_OWNER:-fakedplains}/pokemon-localdex-api:${IMAGE_TAG:-latest}"
     container_name: pokemon-localdex-api
     restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
     mem_limit: "${API_MEM_LIMIT:-300m}"
     cpus: ${API_CPUS:-0.8}
-    ports:
-      - "${API_BIND:-127.0.0.1}:${API_PORT:-3030}:3030"
+    expose:
+      - "3030"
     environment:
       HOST: "0.0.0.0"
       PORT: "3030"
@@ -40,17 +49,29 @@ services:
     volumes:
       - api_cache:/app/data
     networks:
-      - localdex-net
+      localdex-net: {}
+      edge-net:
+        aliases:
+          - api
+          - pokemon-localdex-api
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3030/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   localdex-net:
     name: "${DOCKER_NETWORK:-localdex-net}"
+    external: true
+  edge-net:
+    name: "${EDGE_DOCKER_NETWORK:-localdex-edge-net}"
     external: true
 
 volumes:
