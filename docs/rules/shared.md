@@ -196,10 +196,11 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
-| `unifiedApi` / `ApiError` / `API_CODE` | `utils/api.ts` | 拼 `/api`、仅在带 `body` 时默认加 `Content-Type: application/json`、统一解包 `{ code, msg, data }` 并拦截非 `0` 业务码抛 `ApiError`。`api` 是同函数的旧名字 |
+| `unifiedApi` / `getCachedApiData` / `clearApiCache` / `ApiError` / `API_CODE` | `utils/api.ts` | 拼 `/api`、仅在带 `body` 时默认加 `Content-Type: application/json`、统一解包 `{ code, msg, data }` 并拦截非 `0` 业务码抛 `ApiError`；对只读 GET 自动提供有界 LRU 内存缓存（默认 45s）与在途并发去重（独立取消保护），并支持同步读取/按前缀清理缓存。`api` 是同函数的旧名字 |
 | `createLatestRequestGuard` / `createBidirectionalCoordinator` / `isAbortError` | `utils/latestRequest.ts` | 异步请求 latest-win 保护（递增序号 + `AbortController`）与双向无限滚动会话/方向独立协调器 |
-| `useApi` | `hooks/useApi.ts` | 路径变化时请求一次（带 `AbortController` 取消旧请求），返回 `data` / `loading` / `error` |
-| `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动（上下方向并发互不阻塞）；`initialOffset == null` 时先不请求 |
+| `useApi` | `hooks/useApi.ts` | 路径变化时请求一次（优先同步命中 `unifiedApi` 缓存，带 `AbortController` 取消旧请求），返回 `data` / `loading` / `refreshing` / `error` |
+| `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动（上下方向并发互不阻塞、首屏同步命中缓存、默认 `keepPreviousData` 保留旧列表防塌陷并返回 `isRefreshing`）；`initialOffset == null` 时先不请求 |
+| `useDelayedLoading` | `hooks/useDelayedLoading.ts` | 延迟暴露瞬时 loading/pending 标记（默认 `120ms`），避免快速缓存/接口响应触发闪屏 |
 | `useIsNarrow` / `useCanDockBox` | `hooks/useIsNarrow.ts` | 视口断点：`useIsNarrow`（≤ 900px 窄屏折叠）与 `useCanDockBox`（≥ 1180px 允许队伍页三栏停靠盒子） |
 | `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
 | `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
@@ -266,7 +267,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `TypeChip` | `components/TypeChip.tsx` | 属性芯片，`iconOnly` 只显示图标 |
 | `CategoryChip` | `components/CategoryChip.tsx` | 物理 / 特殊 / 变化芯片 |
 | `ExternalImage` | `components/ExternalImage.tsx` | 外链图，自动走 `/image-proxy`、默认 `loading="lazy" decoding="async"` 与失败占位 |
-| `Loading` | `components/Loading.tsx` | 加载占位 |
+| `Loading` | `components/Loading.tsx` | 加载占位（支持 `full`/`surface`/`inline`/`text` 变体、`minHeight` 防塌陷与默认 `120ms` 延迟防闪） |
 | `Toast` | `components/Toast.jsx` | 短提示 |
 | `PageSearchInput` | `components/PageSearchInput.tsx` | 资料库页内防抖搜索框，支持清除按钮与右侧筛选触发按钮 |
 | `TypeChartDropdown` | `components/TypeChartDropdown.tsx` | 顶栏属性克制表悬浮下拉抽屉（桌面端悬停预览、点击固定，窄屏端带遮罩展开） |

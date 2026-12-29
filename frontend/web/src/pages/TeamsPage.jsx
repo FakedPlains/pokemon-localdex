@@ -772,7 +772,7 @@ export default function TeamsPage() {
 
             {/* 可展开完整联防 / 打击 / 速度轴 / 合规面板 */}
             {analysisOpen && (
-              <div className="tw-analysis-drawer">
+              <div className="tw-analysis-drawer shared-tab-pane">
                 <TeamAnalysisPanel
                   members={activeMembers}
                   teamName={activeTeam.name || "未命名队伍"}

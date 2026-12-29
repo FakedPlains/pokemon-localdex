@@ -61,11 +61,27 @@
 }
 
 /* ── Loading Component ── */
-.loading-panel { display: grid; place-items: center; min-height: 260px; }
+.loading-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(320px, 52vh, 520px);
+  color: var(--muted);
+}
+.loading-surface {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: clamp(280px, 46vh, 460px);
+  padding: 24px 16px;
+  color: var(--muted);
+}
 .loading-inline {
   display: flex;
   align-items: center;
-  gap: 10px;
   justify-content: center;
   padding: 20px 0;
   color: var(--muted);
@@ -75,13 +91,103 @@
   padding: 20px 0;
   color: var(--muted);
 }
+.loading-indicator-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.loading-panel .loading-indicator-inner,
+.loading-surface .loading-indicator-inner {
+  flex-direction: column;
+  gap: 12px;
+  font-size: 14px;
+}
+.loading-panel.is-visible .loading-indicator-inner,
+.loading-surface.is-visible .loading-indicator-inner,
+.loading-inline.is-visible .loading-indicator-inner {
+  opacity: 1;
+}
+.loading-indicator-fade {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.loading-text.is-visible .loading-indicator-fade {
+  opacity: 1;
+}
 .pulse-dot {
   width: 18px; height: 18px; border-radius: 50%;
   background: var(--accent); animation: pulse 1s ease-in-out infinite;
+  flex-shrink: 0;
 }
 @keyframes pulse {
   0%, 100% { transform: scale(0.85); opacity: 0.6; }
   50% { transform: scale(1.2); opacity: 1; }
+}
+
+/* ── Smooth Refresh Shell (keep-previous-data without height collapse) ── */
+.shared-refresh-wrap {
+  position: relative;
+}
+.shared-refresh-body {
+  transition: opacity 180ms ease;
+}
+.shared-refresh-wrap.is-refreshing > .shared-refresh-body {
+  opacity: 0.56;
+}
+.shared-refresh-pill {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+  animation: shared-tab-enter 140ms ease-out;
+}
+.shared-refresh-pill .pulse-dot {
+  width: 8px;
+  height: 8px;
+}
+
+/* ── Smooth In-Page Tab Content Entrance ── */
+.shared-tab-pane {
+  animation: shared-tab-enter 160ms ease-out;
+}
+@keyframes shared-tab-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-stage,
+  .shared-tab-pane,
+  .shared-refresh-pill,
+  .top-nav-progress-bar {
+    animation: none !important;
+  }
+  .shared-refresh-body,
+  .loading-indicator-inner,
+  .loading-indicator-fade {
+    transition: none !important;
+  }
 }
 
 /* Legacy aliases — keep for backward compat */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolvePokemonDisplayVariant } from "../../utils/helpers.js";
-import { unifiedApi, type ListData } from "../../utils/api.js";
+import { getCachedApiData, unifiedApi, type ListData } from "../../utils/api.js";
 import { proxyImageUrl } from "../../utils/imageProxy.ts";
 import { formatUsagePercent, pickDamagingUsageMoves } from "../../utils/usageLearnset.ts";
 import { buildUsageKey } from "../../hooks/usePokemonUsage.ts";
@@ -78,8 +78,6 @@ export default function DrawerContent({
   useEffect(() => {
     setImageMode("official");
     setDetailForm(initialFormId ?? null);
-    setEvolutionChain(null);
-    setEvolutionLoading(false);
   }, [detail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -87,9 +85,17 @@ export default function DrawerContent({
   }, [initialFormId]);
 
   useEffect(() => {
+    const evoPath = `/pokemon/${pokemonId}/evolution`;
+    const cachedEvo = getCachedApiData<ListData<unknown> | null>(evoPath);
+    if (cachedEvo !== undefined) {
+      setEvolutionChain(cachedEvo?.list || []);
+      setEvolutionLoading(false);
+      return;
+    }
     let cancelled = false;
+    setEvolutionChain(null);
     setEvolutionLoading(true);
-    unifiedApi<ListData<unknown> | null>(`/pokemon/${pokemonId}/evolution`).then((r) => {
+    unifiedApi<ListData<unknown> | null>(evoPath).then((r) => {
       if (!cancelled) {
         setEvolutionChain(r.data?.list || []);
         setEvolutionLoading(false);

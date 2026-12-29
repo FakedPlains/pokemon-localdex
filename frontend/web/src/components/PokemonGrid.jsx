@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { getCachedApiData, unifiedApi } from "../utils/api.js";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
+import { useDelayedLoading } from "../hooks/useDelayedLoading.ts";
 import { TYPE_BG_COLORS_CARD } from "@pokemon-localdex/store-types/constants";
 import { typeIconSrc } from "../utils/iconPaths.js";
 import { proxyImageUrl } from "../utils/imageProxy.js";
@@ -18,19 +19,32 @@ const POKEMON_PAGE_SIZE = 20;
  * @param {Function} [labelFn] - 可选的标签渲染函数，接收 pokemon 对象
  */
 export default function PokemonGrid({ apiPath, emptyText = "暂无数据", labelFn }) {
-  const [pokemon, setPokemon] = useState([]);
-  const [hasMore, setHasMore] = useState(false);
+  const initialPath = `${apiPath}?limit=${POKEMON_PAGE_SIZE}&offset=0`;
+  const initialCache = getCachedApiData(initialPath);
+  const [pokemon, setPokemon] = useState(() => (Array.isArray(initialCache?.list) ? initialCache.list : []));
+  const [hasMore, setHasMore] = useState(() => Boolean(initialCache?.hasMore));
   const [offset, setOffset] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !Array.isArray(initialCache?.list));
   const [error, setError] = useState(null);
   const requestGuardRef = useRef(null);
   if (!requestGuardRef.current) requestGuardRef.current = createLatestRequestGuard();
 
   const fetchPage = useCallback((newOffset) => {
+    const pagePath = `${apiPath}?limit=${POKEMON_PAGE_SIZE}&offset=${newOffset}`;
+    const cached = getCachedApiData(pagePath);
+    if (cached && Array.isArray(cached.list)) {
+      requestGuardRef.current.invalidate();
+      setPokemon(cached.list);
+      setHasMore(Boolean(cached.hasMore));
+      setOffset(newOffset);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     const token = requestGuardRef.current.next();
     setLoading(true);
     setError(null);
-    unifiedApi(`${apiPath}?limit=${POKEMON_PAGE_SIZE}&offset=${newOffset}`, {
+    unifiedApi(pagePath, {
       signal: token.signal,
     })
       .then((r) => {
@@ -57,8 +71,10 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
     };
   }, [fetchPage]);
 
+  const showPageRefreshPill = useDelayedLoading(loading && pokemon.length > 0, 140);
+
   if (loading && pokemon.length === 0) {
-    return <Loading variant="inline" text="加载中…" />;
+    return <Loading variant="inline" text="加载中…" minHeight={120} />;
   }
 
   if (error && pokemon.length === 0) {
@@ -80,11 +96,14 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
   const showPager = page > 0 || hasMore;
 
   return (
-    <>
-      {loading && (
-        <Loading variant="inline" text="加载中…" style={{ padding: "8px 0" }} />
+    <div className={`shared-refresh-wrap${loading ? " is-refreshing" : ""}`}>
+      {showPageRefreshPill && (
+        <div className="shared-refresh-pill" role="status" aria-live="polite">
+          <span className="pulse-dot" />
+          <span>翻页加载中…</span>
+        </div>
       )}
-      <div className="shared-pokemon-grid" style={{ opacity: loading ? 0.5 : 1 }}>
+      <div className="shared-pokemon-grid shared-refresh-body">
         {pokemon.map((p) => {
           const shortFormName = p.formName ? getShortFormName(p.formName) : "";
           const href = p.formName && p.formId
@@ -149,6 +168,6 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
           </button>
         </div>
       )}
-    </>
+    </div>
   );
 }

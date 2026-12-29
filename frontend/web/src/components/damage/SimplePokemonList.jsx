@@ -1,12 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { unifiedApi } from "../../utils/api.js";
+import { getCachedApiData, unifiedApi } from "../../utils/api.js";
 import { createLatestRequestGuard, isAbortError } from "../../utils/latestRequest.ts";
+import { useDelayedLoading } from "../../hooks/useDelayedLoading.ts";
 import { getPokemonPreviewImage } from "../../utils/helpers.js";
 import ExternalImage from "../ExternalImage.tsx";
 import TypeChip from "../TypeChip.jsx";
 import Loading from "../Loading.tsx";
 
 const PAGE_SIZE = 40;
+
+function buildListPath(currentOffset, filters) {
+  const params = new URLSearchParams({
+    limit: String(PAGE_SIZE),
+    offset: String(currentOffset),
+  });
+  if (filters.search.trim()) params.set("q", filters.search.trim());
+  if (filters.isUsageMode && filters.seasonId) {
+    params.set("seasonId", filters.seasonId);
+    params.set("format", filters.battleFormat);
+    params.set("sort", "usage");
+  }
+  return `/pokemon?${params.toString()}`;
+}
 
 //  子组件：紧凑宝可梦选择列表（与盒子新建一致：默认按当前赛季使用率排行，支持形态级选中与「+ 主流」）
 // ══════════════════════════════════════════════════════════════
@@ -35,21 +50,24 @@ export default function SimplePokemonList({
   filterRef.current = { search, seasonId, isUsageMode, battleFormat };
 
   const loadPage = useCallback(async (currentOffset, filters, reset = false) => {
+    const path = buildListPath(currentOffset, filters);
+    if (reset) {
+      const cached = getCachedApiData(path);
+      if (cached && Array.isArray(cached.list)) {
+        requestGuardRef.current.invalidate();
+        setData(cached.list);
+        setHasMore(cached.hasMore ?? cached.list.length >= PAGE_SIZE);
+        setOffset(currentOffset + cached.list.length);
+        setLoading(false);
+        setLoadingMore(false);
+        return;
+      }
+    }
     const token = requestGuardRef.current.next();
     if (reset) setLoading(true);
     else setLoadingMore(true);
     try {
-      const params = new URLSearchParams({
-        limit: String(PAGE_SIZE),
-        offset: String(currentOffset),
-      });
-      if (filters.search.trim()) params.set("q", filters.search.trim());
-      if (filters.isUsageMode && filters.seasonId) {
-        params.set("seasonId", filters.seasonId);
-        params.set("format", filters.battleFormat);
-        params.set("sort", "usage");
-      }
-      const r = await unifiedApi(`/pokemon?${params.toString()}`, { signal: token.signal });
+      const r = await unifiedApi(path, { signal: token.signal });
       if (!token.isCurrent()) return;
       const list = r.data?.list || [];
       if (reset) setData(list);
@@ -73,13 +91,13 @@ export default function SimplePokemonList({
       setLoading(true);
       return;
     }
+    const filters = { search, seasonId, isUsageMode, battleFormat };
     const timer = window.setTimeout(() => {
-      setData([]);
+      // Keep previous list mounted while refreshing so picker height does not collapse to a single line.
       setOffset(0);
       setHasMore(true);
-      setLoading(true);
       if (listRef.current) listRef.current.scrollTop = 0;
-      loadPage(0, { search, seasonId, isUsageMode, battleFormat }, true);
+      loadPage(0, filters, true);
     }, search.trim() ? 160 : 0);
 
     return () => {
@@ -102,9 +120,19 @@ export default function SimplePokemonList({
   }, [offset, hasMore, loading, loadingMore, loadPage]);
 
   const showQuickAdd = Boolean(isUsageMode && seasonId && onQuickAddUsage);
+  const isInitialLoading = loading && data.length === 0;
+  const isRefreshing = loading && data.length > 0;
+  const showRefreshPill = useDelayedLoading(isRefreshing, 150);
 
   return (
-    <div className="dc-simple-list" ref={listRef}>
+    <div className={`shared-refresh-wrap${isRefreshing ? " is-refreshing" : ""}`}>
+      {showRefreshPill && (
+        <div className="shared-refresh-pill" role="status" aria-live="polite">
+          <span className="pulse-dot" />
+          <span>筛选中…</span>
+        </div>
+      )}
+    <div className="dc-simple-list shared-refresh-body" ref={listRef}>
       {data.map((p) => {
         const img = getPokemonPreviewImage(p);
         const rowKey = `${p.id}-${p.formId || "d"}`;
@@ -187,9 +215,10 @@ export default function SimplePokemonList({
         );
       })}
 
-      {loading && <Loading variant="text" text="加载中…" className="dc-simple-list-hint" />}
+      {isInitialLoading && <Loading variant="inline" text="加载中…" minHeight={216} className="dc-simple-list-hint" />}
       {!loading && data.length === 0 && <div className="dc-simple-list-hint">没有找到匹配的宝可梦</div>}
       {loadingMore && !loading && <Loading variant="text" text="加载更多…" className="dc-simple-list-hint" />}
+    </div>
     </div>
   );
 }

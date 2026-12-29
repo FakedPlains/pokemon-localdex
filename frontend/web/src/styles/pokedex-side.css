@@ -120,6 +120,7 @@
   grid-row: 1;
   display: flex;
   flex-direction: column;
+  min-height: 252px;
   padding: 14px 48px 14px 16px; /* leave room on top-right for .dex-detail-close */
 }
 
@@ -141,8 +142,8 @@
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  flex-wrap: nowrap;
+  gap: 4px 10px;
 }
 
 .dex-bento-rank .dex-rank-spark {
@@ -150,9 +151,16 @@
   min-height: 0;
 }
 
+.dex-bento-rank .dex-rank-spark-stage,
+.dex-bento-rank .dex-rank-empty-chart {
+  flex: 1 1 150px;
+  min-height: 150px;
+}
+
 .dex-bento-rank .dex-rank-spark-svg {
-  flex: 1 1 76px;
-  min-height: 76px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 150px;
   height: auto;
 }
 
@@ -339,6 +347,7 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .dex-hero-rank-num {
@@ -411,9 +420,11 @@
 }
 
 .dex-hero-rank-fallback {
-  align-self: flex-start;
+  align-self: center;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 10.5px;
@@ -516,7 +527,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 54px;
+  min-height: 76px;
   padding: 8px 10px;
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.025);
@@ -525,8 +536,14 @@
   text-align: center;
 }
 
+.dex-rank-spark.is-refreshing .dex-rank-spark-svg,
+.dex-rank-modal-chart-wrap.is-refreshing .dex-rank-spark-svg {
+  opacity: 0.48;
+  transition: opacity 180ms ease;
+}
+
 .dex-rank-empty-chart.is-modal {
-  min-height: 220px;
+  min-height: 268px;
   font-size: 13px;
 }
 
@@ -698,8 +715,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px 8px;
+  min-height: 24px;
   font-size: var(--dex-fs-xs, 11px);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -708,14 +726,22 @@
 .dex-rank-spark-meta-left {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 5px 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dex-rank-meta-placeholder {
+  display: inline-block;
+  height: 18px;
 }
 
 .dex-rank-scope-tabs,
 .dex-rank-range-tabs {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
@@ -762,8 +788,10 @@
 .dex-rank-spark-extremes {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   gap: 3px;
+  white-space: nowrap;
 }
 
 .dex-rank-extreme-btn {
@@ -821,6 +849,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
+  min-height: 28px;
 }
 
 .dex-rank-modal-season-pill {
@@ -890,6 +919,9 @@
 .dex-rank-stat-sub {
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dex-rank-modal-hint-bar {
@@ -912,6 +944,11 @@
 .dex-rank-season-strip {
   display: grid;
   gap: 8px;
+  transition: opacity 180ms ease;
+}
+
+.dex-rank-season-strip.is-refreshing {
+  opacity: 0.52;
 }
 
 .dex-rank-season-strip-head {
@@ -1819,6 +1856,14 @@
   font-size: 12px;
 }
 
+.dex-side-moves-body,
+.dex-side-moves-body-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .dex-side-move-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 34px 54px;
@@ -2131,12 +2176,21 @@
     grid-column: auto;
     grid-row: auto;
     order: 2;
+    min-height: 158px;
     padding: 14px 16px;
   }
 
-  .dex-bento-rank .dex-rank-spark-svg {
+  .dex-bento-rank .dex-rank-spark-stage,
+  .dex-bento-rank .dex-rank-empty-chart {
     flex: 0 0 auto;
-    height: clamp(64px, 6.5vw, 84px);
+    min-height: 76px;
+    height: clamp(76px, 6.5vw, 84px);
+  }
+
+  .dex-bento-rank .dex-rank-spark-svg {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
   }
 
   .dex-bento-stats {
@@ -2203,6 +2257,10 @@
     height: 220px;
   }
 
+  .dex-rank-empty-chart.is-modal {
+    min-height: 220px;
+  }
+
   .dex-usage-spread-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -2222,5 +2280,16 @@
 
   .dex-meta-damage-detail-list li {
     grid-template-columns: minmax(0, 1fr) 76px 68px;
+  }
+}
+
+@media (max-width: 480px) {
+  .dex-rank-spark-meta {
+    flex-wrap: wrap;
+  }
+
+  .dex-rank-unpin-btn {
+    padding: 1px 6px;
+    font-size: 10px;
   }
 }

@@ -747,12 +747,25 @@ export default function UsageRankPanel({
   }, [scope, range, modalOpen, activeCacheKey, loadHistoryForScope]);
 
   const activeFetched = fetchedKey === activeCacheKey ? fetchedData : null;
+  // Preserve previous scope's history while switching between season/regulation/all for the same pokemon
+  // so the sparkline chart dims smoothly instead of collapsing to the empty placeholder height.
+  const staleFetchedForSamePokemon =
+    historyLoading &&
+    !activeFetched &&
+    fetchedData &&
+    usageIdentityKey &&
+    fetchedKey.startsWith(`${pokemonId}:${effectiveFormId ?? "d"}:`)
+      ? fetchedData
+      : null;
 
   const baseHistory = useMemo<UsageRankPoint[]>(() => {
     if (activeFetched?.history && activeFetched.history.length > 0) {
       return activeFetched.history;
     }
-    if (scope === "season" && usage?.rankHistory) {
+    if (staleFetchedForSamePokemon?.history && staleFetchedForSamePokemon.history.length > 0) {
+      return staleFetchedForSamePokemon.history;
+    }
+    if (usage?.rankHistory && (scope === "season" || historyLoading)) {
       return usage.rankHistory.map((pt) => ({
         ...pt,
         seasonId: pt.seasonId ?? usage.seasonId,
@@ -761,7 +774,7 @@ export default function UsageRankPanel({
       }));
     }
     return [];
-  }, [activeFetched, scope, usage]);
+  }, [activeFetched, staleFetchedForSamePokemon, scope, usage, historyLoading]);
 
   const visibleHistory = useMemo(() => {
     if (scope !== "season") return baseHistory;
@@ -772,8 +785,11 @@ export default function UsageRankPanel({
     if (activeFetched?.seasons && activeFetched.seasons.length > 0) {
       return activeFetched.seasons;
     }
+    if (staleFetchedForSamePokemon?.seasons && staleFetchedForSamePokemon.seasons.length > 0) {
+      return staleFetchedForSamePokemon.seasons;
+    }
     return [];
-  }, [activeFetched]);
+  }, [activeFetched, staleFetchedForSamePokemon]);
 
   const summary = useMemo(() => getUsageRankSummary(visibleHistory), [visibleHistory]);
 
@@ -919,7 +935,7 @@ export default function UsageRankPanel({
         )}
       </div>
 
-      <div className="dex-rank-spark">
+      <div className={`dex-rank-spark${historyLoading && hasChart ? " is-refreshing" : ""}`}>
         {hasChart ? (
           <RankTrendChart
             history={visibleHistory}
@@ -944,55 +960,61 @@ export default function UsageRankPanel({
           </div>
         )}
 
+        {/* Single-row footer keeps sparkline tall and card height invariant across 本季 / 同规则 / 跨季 (fine range tabs live in the expanded modal). */}
         <div className="dex-rank-spark-meta">
           <div className="dex-rank-spark-meta-left">
             {renderScopeTabs(true)}
-            {renderRangeTabs(true)}
-            {historyLoading && hasChart && <span className="dex-rank-loading-hint">载入中…</span>}
+            {historyLoading && hasChart && (
+              <span className="dex-rank-loading-hint">载入中…</span>
+            )}
           </div>
-          {summary && hasChart && (
-            <div className="dex-rank-spark-extremes">
-              <button
-                type="button"
-                className={`dex-rank-extreme-btn${pinnedIndex === summary.bestIndex ? " is-active" : ""}`}
-                onMouseEnter={() => setExtremeHighlight(summary.bestIndex)}
-                onMouseLeave={() => setExtremeHighlight(null)}
-                onFocus={() => setExtremeHighlight(summary.bestIndex)}
-                onBlur={() => setExtremeHighlight(null)}
-                onClick={() =>
-                  setPinnedIndex((prev) => (prev === summary.bestIndex ? null : summary.bestIndex))
-                }
-                title={`区间最高排名（${visibleHistory[summary.bestIndex]?.date}），点击锁定对比`}
-              >
-                高 #{summary.bestRank}
-              </button>
-              <span className="dex-rank-extreme-sep">·</span>
-              <button
-                type="button"
-                className={`dex-rank-extreme-btn${pinnedIndex === summary.worstIndex ? " is-active" : ""}`}
-                onMouseEnter={() => setExtremeHighlight(summary.worstIndex)}
-                onMouseLeave={() => setExtremeHighlight(null)}
-                onFocus={() => setExtremeHighlight(summary.worstIndex)}
-                onBlur={() => setExtremeHighlight(null)}
-                onClick={() =>
-                  setPinnedIndex((prev) => (prev === summary.worstIndex ? null : summary.worstIndex))
-                }
-                title={`区间最低排名（${visibleHistory[summary.worstIndex]?.date}），点击锁定对比`}
-              >
-                低 #{summary.worstRank}
-              </button>
-              {pinnedPoint && (
+          <div className="dex-rank-spark-extremes">
+            {summary && hasChart ? (
+              <>
                 <button
                   type="button"
-                  className="dex-rank-unpin-btn"
-                  onClick={() => setPinnedIndex(null)}
-                  title={`取消对比基准日（${pinnedPoint.date} #${pinnedPoint.rank}）`}
+                  className={`dex-rank-extreme-btn${pinnedIndex === summary.bestIndex ? " is-active" : ""}`}
+                  onMouseEnter={() => setExtremeHighlight(summary.bestIndex)}
+                  onMouseLeave={() => setExtremeHighlight(null)}
+                  onFocus={() => setExtremeHighlight(summary.bestIndex)}
+                  onBlur={() => setExtremeHighlight(null)}
+                  onClick={() =>
+                    setPinnedIndex((prev) => (prev === summary.bestIndex ? null : summary.bestIndex))
+                  }
+                  title={`区间最高排名（${visibleHistory[summary.bestIndex]?.date}），点击锁定对比`}
                 >
-                  基准 {formatSparkDate(pinnedPoint.date)} ×
+                  高 #{summary.bestRank}
                 </button>
-              )}
-            </div>
-          )}
+                <span className="dex-rank-extreme-sep">·</span>
+                <button
+                  type="button"
+                  className={`dex-rank-extreme-btn${pinnedIndex === summary.worstIndex ? " is-active" : ""}`}
+                  onMouseEnter={() => setExtremeHighlight(summary.worstIndex)}
+                  onMouseLeave={() => setExtremeHighlight(null)}
+                  onFocus={() => setExtremeHighlight(summary.worstIndex)}
+                  onBlur={() => setExtremeHighlight(null)}
+                  onClick={() =>
+                    setPinnedIndex((prev) => (prev === summary.worstIndex ? null : summary.worstIndex))
+                  }
+                  title={`区间最低排名（${visibleHistory[summary.worstIndex]?.date}），点击锁定对比`}
+                >
+                  低 #{summary.worstRank}
+                </button>
+                {pinnedPoint && (
+                  <button
+                    type="button"
+                    className="dex-rank-unpin-btn"
+                    onClick={() => setPinnedIndex(null)}
+                    title={`取消对比基准日（${pinnedPoint.date} #${pinnedPoint.rank}）`}
+                  >
+                    基准 {formatSparkDate(pinnedPoint.date)} ×
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="dex-rank-meta-placeholder" aria-hidden="true" />
+            )}
+          </div>
         </div>
       </div>
 
@@ -1108,7 +1130,7 @@ export default function UsageRankPanel({
             )}
           </div>
 
-          <div className="dex-rank-modal-chart-wrap">
+          <div className={`dex-rank-modal-chart-wrap${historyLoading && hasChart ? " is-refreshing" : ""}`}>
             {hasChart ? (
               <RankTrendChart
                 history={visibleHistory}
@@ -1133,7 +1155,10 @@ export default function UsageRankPanel({
           </div>
 
           {showMultiSeasonStrip && (
-            <div className="dex-rank-season-strip" aria-label="各赛季真实汇总">
+            <div
+              className={`dex-rank-season-strip${historyLoading && !activeFetched ? " is-refreshing" : ""}`}
+              aria-label="各赛季真实汇总"
+            >
               <div className="dex-rank-season-strip-head">
                 <span>各赛季完整表现（悬停或点击高亮对应区间）</span>
                 {pinnedSeasonId != null && (

@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import type { PokemonUsageData } from "@pokemon-localdex/store-types";
 import DrawerContent from "./DrawerContent.tsx";
 import Loading from "../Loading.tsx";
+import { useDelayedLoading } from "../../hooks/useDelayedLoading.ts";
 import type { PokemonDetail } from "./types";
 
 interface PokedexDetailPanelProps {
@@ -50,6 +51,9 @@ export default function PokedexDetailPanel({
   onFormIdChange,
   onSelectPokemon,
 }: PokedexDetailPanelProps) {
+  const isSwitchingDetail = Boolean(detail && detailLoading);
+  const showSwitchingPill = useDelayedLoading(isSwitchingDetail, 140);
+
   return (
     <AnimatePresence mode="wait">
       {hasSelection && (
@@ -71,21 +75,31 @@ export default function PokedexDetailPanel({
           )}
 
           {detail ? (
-            <DrawerContent
-              detail={detail}
-              initialFormId={initialFormId}
-              detailGeneration={detailGeneration}
-              onDetailGenerationChange={onDetailGenerationChange}
-              championsSeasonId={championsSeasonId}
-              battleFormat={battleFormat}
-              usageData={usageData}
-              usageLoading={usageLoading}
-              usageError={usageError}
-              usageSettledKey={usageSettledKey}
-              usageIsFallback={usageIsFallback}
-              onFormIdChange={onFormIdChange}
-              onSelectPokemon={onSelectPokemon}
-            />
+            <div className={`shared-refresh-wrap${isSwitchingDetail ? " is-refreshing" : ""}`}>
+              {showSwitchingPill && (
+                <div className="shared-refresh-pill" role="status" aria-live="polite">
+                  <span className="pulse-dot" />
+                  <span>加载详情…</span>
+                </div>
+              )}
+              <div className="shared-refresh-body">
+                <DrawerContent
+                  detail={detail}
+                  initialFormId={initialFormId}
+                  detailGeneration={detailGeneration}
+                  onDetailGenerationChange={onDetailGenerationChange}
+                  championsSeasonId={championsSeasonId}
+                  battleFormat={battleFormat}
+                  usageData={usageData}
+                  usageLoading={usageLoading}
+                  usageError={usageError}
+                  usageSettledKey={usageSettledKey}
+                  usageIsFallback={usageIsFallback}
+                  onFormIdChange={onFormIdChange}
+                  onSelectPokemon={onSelectPokemon}
+                />
+              </div>
+            </div>
           ) : detailError ? (
             <div className="detail-error-state" role="alert">
               <div className="detail-error-title">加载宝可梦详情失败</div>
@@ -97,7 +111,7 @@ export default function PokedexDetailPanel({
               )}
             </div>
           ) : detailLoading ? (
-            <Loading variant="inline" text="加载详情…" style={{ padding: 40 }} />
+            <Loading variant="surface" text="加载详情…" minHeight={480} />
           ) : (
             <div className="detail-error-state">
               <p className="detail-error-text">暂无宝可梦详情数据</p>

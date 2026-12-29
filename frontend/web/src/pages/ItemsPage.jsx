@@ -10,6 +10,7 @@ import ItemDetailContent from "../components/catalog/ItemDetailContent.jsx";
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
 import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
 import { useIsNarrow } from "../hooks/useIsNarrow.ts";
+import { useDelayedLoading } from "../hooks/useDelayedLoading.ts";
 
 const PAGE_SIZE = 50;
 
@@ -29,7 +30,7 @@ export default function ItemsPage() {
 
   // 解析 URL 中的 expand 目标
   const expandTargetRef = useRef(parseExpandParam());
-  const [initialOffset, setInitialOffset] = useState(null);
+  const [initialOffset, setInitialOffset] = useState(() => (expandTargetRef.current ? null : 0));
   const didExpandRef = useRef(false);
 
   // Reset expanded when filters change
@@ -74,11 +75,13 @@ export default function ItemsPage() {
     data: items,
     total,
     loading,
+    isRefreshing,
     hasMore,
     hasPrev,
     sentinelRef,
     topSentinelRef,
   } = useInfiniteApi(itemsPath, { pageSize: PAGE_SIZE, initialOffset });
+  const showRefreshPill = useDelayedLoading(isRefreshing, 150);
 
   const loadItemDetail = useCallback((key) => {
     if (detailCache[key] || detailRequestsRef.current.has(key)) return;
@@ -197,8 +200,14 @@ export default function ItemsPage() {
         </div>
       </div>
 
-      <div className="panel it-panel catalog-list-surface">
-        {isInitialLoading && <Loading variant="inline" text="正在加载道具…" />}
+      <div className={`panel it-panel catalog-list-surface shared-refresh-wrap${isRefreshing ? " is-refreshing" : ""}`}>
+        {showRefreshPill && (
+          <div className="shared-refresh-pill" role="status" aria-live="polite">
+            <span className="pulse-dot" />
+            <span>更新道具列表…</span>
+          </div>
+        )}
+        {isInitialLoading && <Loading variant="surface" text="正在加载道具…" />}
 
         {!isInitialLoading && items.length === 0 && (
           <div className="it-empty">没有找到匹配的道具。</div>
@@ -210,7 +219,7 @@ export default function ItemsPage() {
           </div>
         )}
 
-        <div className="it-list">
+        <div className="it-list shared-refresh-body">
           {items.map((item) => {
             const key = String(item.id);
             const isExpanded = expanded === key;

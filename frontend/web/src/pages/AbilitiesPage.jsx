@@ -11,6 +11,7 @@ import AbilityDetailContent from "../components/catalog/AbilityDetailContent.jsx
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
 import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
 import { useIsNarrow } from "../hooks/useIsNarrow.ts";
+import { useDelayedLoading } from "../hooks/useDelayedLoading.ts";
 
 const PAGE_SIZE = 50;
 
@@ -47,7 +48,7 @@ export default function AbilitiesPage() {
 
   // 解析 URL 中的 expand 目标
   const expandTargetRef = useRef(parseExpandParam());
-  const [initialOffset, setInitialOffset] = useState(null);
+  const [initialOffset, setInitialOffset] = useState(() => (expandTargetRef.current ? null : 0));
   const didExpandRef = useRef(false);
 
   // Reset expanded when filters change
@@ -94,11 +95,13 @@ export default function AbilitiesPage() {
     data: abilities,
     total,
     loading,
+    isRefreshing,
     hasMore,
     hasPrev,
     sentinelRef,
     topSentinelRef,
   } = useInfiniteApi(abilitiesPath, { pageSize: PAGE_SIZE, initialOffset });
+  const showRefreshPill = useDelayedLoading(isRefreshing, 150);
 
   const loadAbilityDetail = useCallback((id) => {
     if (detailCache[id] || detailRequestsRef.current.has(id)) return;
@@ -237,8 +240,14 @@ export default function AbilitiesPage() {
         </div>
       </div>
 
-      <div className="panel ab-panel catalog-list-surface">
-        {isInitialLoading && <Loading variant="inline" text="正在加载特性…" />}
+      <div className={`panel ab-panel catalog-list-surface shared-refresh-wrap${isRefreshing ? " is-refreshing" : ""}`}>
+        {showRefreshPill && (
+          <div className="shared-refresh-pill" role="status" aria-live="polite">
+            <span className="pulse-dot" />
+            <span>更新特性列表…</span>
+          </div>
+        )}
+        {isInitialLoading && <Loading variant="surface" text="正在加载特性…" />}
 
         {!isInitialLoading && abilities.length === 0 && (
           <div className="ab-empty">没有找到匹配的特性。</div>
@@ -250,7 +259,7 @@ export default function AbilitiesPage() {
           </div>
         )}
 
-        <div className="ab-list">
+        <div className="ab-list shared-refresh-body">
           {abilities.map((ability) => {
             const key = ability.id;
             const isExpanded = expanded === key;

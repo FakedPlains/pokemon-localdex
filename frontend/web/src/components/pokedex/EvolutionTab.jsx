@@ -269,7 +269,7 @@ export default function EvolutionTab({ detail, evolutionChain, loading, currentF
   if (loading) {
     return (
       <div className="tab-evolution">
-        <Loading variant="inline" text="加载进化链…" />
+        <Loading variant="inline" text="加载进化链…" minHeight={108} />
       </div>
     );
   }

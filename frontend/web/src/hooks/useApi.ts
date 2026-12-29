@@ -1,24 +1,40 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { getCachedApiData, unifiedApi, type ApiRequestOptions } from "../utils/api.ts";
 import { isAbortError } from "../utils/latestRequest.ts";
 
 /** useApi 的返回结构 */
 export interface UseApiResult<T> {
   data: T | null;
   loading: boolean;
+  /** 已有旧数据时的静默/半透明刷新状态 */
+  refreshing: boolean;
   error: Error | null;
 }
 
+function canReadSyncCache(options?: ApiRequestOptions): boolean {
+  const method = (options?.method || "GET").toUpperCase();
+  return (
+    method === "GET" &&
+    options?.body == null &&
+    !options?.bypassCache &&
+    options?.cache !== "no-store"
+  );
+}
+
 /**
- * 单次请求 hook：在 path/options 变化时自动请求并返回 data/loading/error。
+ * 单次请求 hook：在 path/options 变化时自动请求并返回 data/loading/refreshing/error。
+ * 优先同步命中 unifiedApi 只读内存缓存，避免切回已访问页面时闪屏。
  *
  * @template T 期望的 data 载荷类型。调用方应显式传入泛型以获得类型安全，
  *             例如 useApi<ChampionsSeasonSummary[]>("/champions/seasons")，
  *             避免在调用处使用 as 断言。
  */
-export function useApi<T = unknown>(path: string, options?: RequestInit): UseApiResult<T> {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
+export function useApi<T = unknown>(path: string, options?: ApiRequestOptions): UseApiResult<T> {
+  const syncCacheAllowed = canReadSyncCache(options);
+  const initialCached = syncCacheAllowed ? getCachedApiData<T>(path) : undefined;
+
+  const [data, setData] = useState<T | null>(() => (initialCached !== undefined ? initialCached : null));
+  const [loading, setLoading] = useState(() => initialCached === undefined);
   const [error, setError] = useState<Error | null>(null);
 
   const key = path;
@@ -26,12 +42,22 @@ export function useApi<T = unknown>(path: string, options?: RequestInit): UseApi
   const optionsKey = options ? JSON.stringify(options) : "";
 
   useEffect(() => {
+    if (syncCacheAllowed) {
+      const cached = getCachedApiData<T>(path);
+      if (cached !== undefined) {
+        setData(cached);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+    }
+
     let cancelled = false;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
 
-    const requestInit: RequestInit = options?.signal
+    const requestInit: ApiRequestOptions = options?.signal
       ? options
       : { ...options, signal: controller.signal };
 
@@ -53,14 +79,14 @@ export function useApi<T = unknown>(path: string, options?: RequestInit): UseApi
       cancelled = true;
       controller.abort();
     };
-  }, [key, optionsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, optionsKey, syncCacheAllowed]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { data, loading, error };
+  return { data, loading, refreshing: loading && data !== null, error };
 }
 
 /** useApiCallback 的返回结构 */
 export interface UseApiCallbackResult {
-  call: <T = unknown>(path: string, options?: RequestInit) => Promise<T>;
+  call: <T = unknown>(path: string, options?: ApiRequestOptions) => Promise<T>;
   loading: boolean;
 }
 
@@ -72,7 +98,7 @@ export function useApiCallback(): UseApiCallbackResult {
   const [loading, setLoading] = useState(false);
   const inflightRef = useRef(0);
 
-  const call = useCallback(async <T = unknown>(path: string, options?: RequestInit): Promise<T> => {
+  const call = useCallback(async <T = unknown>(path: string, options?: ApiRequestOptions): Promise<T> => {
     inflightRef.current += 1;
     setLoading(true);
     try {

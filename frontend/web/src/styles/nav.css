@@ -763,7 +763,53 @@
   box-shadow: none;
 }
 
-.main-panel { padding-top: 20px; }
+.main-panel {
+  padding-top: 20px;
+  min-height: calc(100vh - 120px);
+}
+
+/* Pure opacity fade (no lingering transform) so descendant position: sticky panels stay intact. */
+.route-stage {
+  animation: route-stage-enter 160ms ease-out;
+}
+
+@keyframes route-stage-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.top-nav-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 200;
+  pointer-events: none;
+  overflow: hidden;
+  background: rgba(232, 69, 60, 0.14);
+}
+
+.top-nav-progress-bar {
+  width: 38%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-strong), transparent);
+  animation: top-nav-progress-slide 1.1s ease-in-out infinite;
+}
+
+@keyframes top-nav-progress-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
 
 .panel {
   background: var(--glass-l2);

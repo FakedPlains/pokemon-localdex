@@ -433,58 +433,60 @@ export default function PokemonConfigPanel({
             </button>
           </div>
 
-          {pickerTab === "search" && (
-            <>
-              <div className="dc-picker-search-row">
-                <div className="dc-search-box dc-picker-search-input-box">
-                  <svg className="dc-search-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" />
-                  </svg>
-                  <input
-                    className="dc-search-field"
-                    placeholder={`搜索${title}名称 / 编号…`}
-                    value={pickerSearch}
-                    onChange={(e) => setPickerSearch(e.target.value)}
-                  />
-                  {pickerSearch && (
-                    <button type="button" className="dc-search-clear" aria-label="清空搜索" onClick={() => setPickerSearch("")}>
-                      <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                        <path d="M2 2l6 6M8 2L2 8" />
-                      </svg>
-                    </button>
-                  )}
-                </div>
-                <CustomSelect
-                  className="dc-picker-source-select"
-                  value={currentSourceValue}
-                  options={sourceOptions}
-                  align="right"
-                  onChange={(val) => {
-                    if (val === "all") {
-                      setManualMode("all");
-                    } else if (val.startsWith("season:")) {
-                      setSelectedSeasonId(val.slice("season:".length));
-                      setManualMode("usage");
-                    }
-                  }}
+          {/* Keep search pane mounted so switching to box/team and back does not discard list or re-fetch. */}
+          <div
+            className={`dc-picker-pane${pickerTab === "search" ? " shared-tab-pane" : ""}`}
+            hidden={pickerTab !== "search"}
+          >
+            <div className="dc-picker-search-row">
+              <div className="dc-search-box dc-picker-search-input-box">
+                <svg className="dc-search-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4 4" />
+                </svg>
+                <input
+                  className="dc-search-field"
+                  placeholder={`搜索${title}名称 / 编号…`}
+                  value={pickerSearch}
+                  onChange={(e) => setPickerSearch(e.target.value)}
                 />
+                {pickerSearch && (
+                  <button type="button" className="dc-search-clear" aria-label="清空搜索" onClick={() => setPickerSearch("")}>
+                    <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                      <path d="M2 2l6 6M8 2L2 8" />
+                    </svg>
+                  </button>
+                )}
               </div>
-              <SimplePokemonList
-                search={pickerSearch}
-                onSelect={handlePickPokemon}
-                onQuickAddUsage={handleQuickAddUsage}
-                quickAddingKey={quickAddingKey}
-                seasonId={effectiveSeasonId}
-                isUsageMode={isUsageMode}
-                battleFormat={usageFormat}
-                seasonsLoading={seasonsLoading}
-                awaitingSeasons={!effectiveSeasonId && manualMode === null}
+              <CustomSelect
+                className="dc-picker-source-select"
+                value={currentSourceValue}
+                options={sourceOptions}
+                align="right"
+                onChange={(val) => {
+                  if (val === "all") {
+                    setManualMode("all");
+                  } else if (val.startsWith("season:")) {
+                    setSelectedSeasonId(val.slice("season:".length));
+                    setManualMode("usage");
+                  }
+                }}
               />
-            </>
-          )}
+            </div>
+            <SimplePokemonList
+              search={pickerSearch}
+              onSelect={handlePickPokemon}
+              onQuickAddUsage={handleQuickAddUsage}
+              quickAddingKey={quickAddingKey}
+              seasonId={effectiveSeasonId}
+              isUsageMode={isUsageMode}
+              battleFormat={usageFormat}
+              seasonsLoading={seasonsLoading}
+              awaitingSeasons={!effectiveSeasonId && manualMode === null}
+            />
+          </div>
 
           {pickerTab === "box" && (
-            <div className="dc-simple-list">
+            <div key="box" className="dc-simple-list shared-tab-pane">
               {boxConfigs.length === 0 && (
                 <div className="dc-simple-list-hint">盒子中暂无配置，可点击右下角「宝可梦盒子」快速添加</div>
               )}
@@ -515,7 +517,7 @@ export default function PokemonConfigPanel({
           )}
 
           {pickerTab === "team" && (
-            <div className="dc-simple-list">
+            <div key="team" className="dc-simple-list shared-tab-pane">
               {teams.length === 0 && (
                 <div className="dc-simple-list-hint">暂无队伍，请先前往「队伍」页面创建</div>
               )}
