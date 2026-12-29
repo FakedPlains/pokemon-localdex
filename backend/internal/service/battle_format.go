@@ -11,233 +11,58 @@ import (
 	"github.com/fakedplains/pokemon-localdex/internal/battle"
 )
 
-const (
-	stabMultiplier        = "×1.5"
-	weatherBoost          = "×1.5"
-	weatherReduce         = "×0.5"
-	terrainBoost          = "×1.3"
-	terrainReduce         = "×0.5"
-	criticalMultiplier    = "×1.5"
-	screenSingles         = "×0.5"
-	screenDoubles         = "×0.67"
-	burnMultiplier        = "×0.5"
-	protectMultiplier     = "×0.25"
-	helpingHandMultiplier = "×1.5"
-
-	effectTypeStatMultiply = 101
-)
-
-var typeZhToEn = map[string]string{
-	"一般":  "Normal",
-	"火":   "Fire",
-	"水":   "Water",
-	"电":   "Electric",
-	"草":   "Grass",
-	"冰":   "Ice",
-	"格斗":  "Fighting",
-	"毒":   "Poison",
-	"地面":  "Ground",
-	"飞行":  "Flying",
-	"超能力": "Psychic",
-	"虫":   "Bug",
-	"岩石":  "Rock",
-	"幽灵":  "Ghost",
-	"龙":   "Dragon",
-	"恶":   "Dark",
-	"钢":   "Steel",
-	"妖精":  "Fairy",
-	"星晶":  "Stellar",
-}
-
-var moveCategoryZhToEn = map[string]string{
-	"物理": "Physical",
-	"特殊": "Special",
-	"变化": "Status",
-}
-
-var typeEnToZh = map[string]string{
-	"Normal":   "一般",
-	"Fire":     "火",
-	"Water":    "水",
-	"Electric": "电",
-	"Grass":    "草",
-	"Ice":      "冰",
-	"Fighting": "格斗",
-	"Poison":   "毒",
-	"Ground":   "地面",
-	"Flying":   "飞行",
-	"Psychic":  "超能力",
-	"Bug":      "虫",
-	"Rock":     "岩石",
-	"Ghost":    "幽灵",
-	"Dragon":   "龙",
-	"Dark":     "恶",
-	"Steel":    "钢",
-	"Fairy":    "妖精",
-	"Stellar":  "星晶",
-}
-
-var weatherKeyToEn = map[string]string{
-	"sun":           "Sun",
-	"rain":          "Rain",
-	"sand":          "Sand",
-	"snow":          "Snow",
-	"hail":          "Hail",
-	"harshSunlight": "Harsh Sunshine",
-	"heavyRain":     "Heavy Rain",
-	"strongWinds":   "Strong Winds",
-}
-
-var weatherEnToZh = map[string]string{
-	"Sun":            "晴天",
-	"Rain":           "雨天",
-	"Sand":           "沙暴",
-	"Snow":           "雪",
-	"Hail":           "冰雹",
-	"Harsh Sunshine": "大日照",
-	"Heavy Rain":     "大雨",
-	"Strong Winds":   "乱流",
-}
-
-var terrainKeyToEn = map[string]string{
-	"electric": "Electric",
-	"grassy":   "Grassy",
-	"misty":    "Misty",
-	"psychic":  "Psychic",
-}
-
-var terrainEnToZh = map[string]string{
-	"Electric": "电气场地",
-	"Grassy":   "青草场地",
-	"Misty":    "薄雾场地",
-	"Psychic":  "精神场地",
-}
-
-var statusMap = map[string]string{
-	"burn":      "brn",
-	"paralysis": "par",
-	"poison":    "psn",
-	"sleep":     "slp",
-	"freeze":    "frz",
-	"tox":       "tox",
-	"brn":       "brn",
-	"par":       "par",
-	"psn":       "psn",
-	"slp":       "slp",
-	"frz":       "frz",
-	"烧伤":        "brn",
-	"麻痹":        "par",
-	"中毒":        "psn",
-	"剧毒":        "tox",
-	"睡眠":        "slp",
-	"冰冻":        "frz",
-}
-
-var statZhMap = map[string]string{
-	"hp": "HP", "atk": "攻击", "def": "防御", "spa": "特攻", "spd": "特防", "spe": "速度",
-	"HP": "HP", "Atk": "攻击", "Def": "防御", "SpA": "特攻", "SpD": "特防", "Spe": "速度",
-}
-
-var battleStatLabels = map[int]string{
-	1: "HP",
-	2: "攻击",
-	3: "防御",
-	4: "特攻",
-	5: "特防",
-	6: "速度",
-	7: "命中率",
-	8: "闪避率",
-}
-
-var berryResistType = map[string]string{
-	"Chilan Berry": "Normal",
-	"Occa Berry":   "Fire",
-	"Passho Berry": "Water",
-	"Wacan Berry":  "Electric",
-	"Rindo Berry":  "Grass",
-	"Yache Berry":  "Ice",
-	"Chople Berry": "Fighting",
-	"Kebia Berry":  "Poison",
-	"Shuca Berry":  "Ground",
-	"Coba Berry":   "Flying",
-	"Payapa Berry": "Psychic",
-	"Tanga Berry":  "Bug",
-	"Charti Berry": "Rock",
-	"Kasib Berry":  "Ghost",
-	"Haban Berry":  "Dragon",
-	"Colbur Berry": "Dark",
-	"Babiri Berry": "Steel",
-	"Roseli Berry": "Fairy",
-}
-
-type damageModifierInfo struct {
-	Value        float64
-	EffectType   int
-	AffectedStat *int
-}
-
-type resolvedCalcContext struct {
-	AtkNameZh    string
-	DefNameZh    string
-	MoveNameZh   string
-	AtkAbilityZh string
-	DefAbilityZh string
-	AtkItemZh    string
-	DefItemZh    string
-	AtkAbilityID int
-	DefAbilityID int
-	AtkItemID    int
-	DefItemID    int
-	IsDoubles    bool
-	AbilityMods  map[int]*damageModifierInfo
-	ItemMods     map[int]*damageModifierInfo
-}
-
 func formatFloatCompact(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 func getWeatherEffect(weather, moveType string) string {
-	if (weather == "Sun" || weather == "Harsh Sunshine") && moveType == "Fire" {
-		return "boost"
-	}
-	if (weather == "Sun" || weather == "Harsh Sunshine") && moveType == "Water" {
-		return "reduce"
-	}
-	if (weather == "Rain" || weather == "Heavy Rain") && moveType == "Water" {
-		return "boost"
-	}
-	if (weather == "Rain" || weather == "Heavy Rain") && moveType == "Fire" {
-		return "reduce"
+	switch weather {
+	case "Sun", "Harsh Sunshine":
+		if moveType == "Fire" {
+			return "boost"
+		}
+		if moveType == "Water" {
+			return "reduce"
+		}
+	case "Rain", "Heavy Rain":
+		if moveType == "Water" {
+			return "boost"
+		}
+		if moveType == "Fire" {
+			return "reduce"
+		}
 	}
 	return "neutral"
 }
 
 func getTerrainEffect(terrain, moveType string) string {
-	if terrain == "Electric" && moveType == "Electric" {
-		return "boost"
-	}
-	if terrain == "Grassy" && moveType == "Grass" {
-		return "boost"
-	}
-	if terrain == "Psychic" && moveType == "Psychic" {
-		return "boost"
-	}
-	if terrain == "Misty" && moveType == "Dragon" {
-		return "reduce"
-	}
-	if terrain == "Grassy" && moveType == "Ground" {
-		return "reduce"
+	switch terrain {
+	case "Electric":
+		if moveType == "Electric" {
+			return "boost"
+		}
+	case "Grassy":
+		if moveType == "Grass" {
+			return "boost"
+		}
+		if moveType == "Ground" {
+			return "reduce"
+		}
+	case "Psychic":
+		if moveType == "Psychic" {
+			return "boost"
+		}
+	case "Misty":
+		if moveType == "Dragon" {
+			return "reduce"
+		}
 	}
 	return "neutral"
 }
 
 func formatModifierValue(mod *damageModifierInfo) string {
 	if mod.EffectType == effectTypeStatMultiply && mod.AffectedStat != nil {
-		label := battleStatLabels[*mod.AffectedStat]
-		if label == "" {
-			label = "能力"
-		}
+		label := firstNonEmpty(battleStatLabels[*mod.AffectedStat], "能力")
 		return fmt.Sprintf("%s×%s", label, formatFloatCompact(mod.Value))
 	}
 	return fmt.Sprintf("×%s", formatFloatCompact(mod.Value))
@@ -248,20 +73,12 @@ func pushModifierFactor(factors *[]DamageFactor, mod *damageModifierInfo, name, 
 	effect := defaultEffect
 	if mod != nil && mod.Value != 1 {
 		value = formatModifierValue(mod)
-		if side == "defender" && mod.EffectType == effectTypeStatMultiply {
-			// Defense/SpD stat multiplier on defender: >1 reduces damage taken, <1 increases it.
-			if mod.Value > 1 {
-				effect = "reduce"
-			} else {
-				effect = "boost"
-			}
+		// Defense/SpD stat multiplier on defender inverts direction (>1 reduces damage taken).
+		isDefenderStat := side == "defender" && mod.EffectType == effectTypeStatMultiply
+		if (mod.Value > 1) != isDefenderStat {
+			effect = "boost"
 		} else {
-			// Direct damage/power multiplier (either side) or attacker stat multiplier: >1 boosts damage, <1 reduces it.
-			if mod.Value > 1 {
-				effect = "boost"
-			} else {
-				effect = "reduce"
-			}
+			effect = "reduce"
 		}
 	}
 	*factors = append(*factors, DamageFactor{
@@ -273,9 +90,6 @@ func pushModifierFactor(factors *[]DamageFactor, mod *damageModifierInfo, name, 
 }
 
 func assembleCalcResult(resp *battle.EngineResponse, rc resolvedCalcContext) *DamageCalcResult {
-	breakdown := buildBreakdown(resp, rc)
-	descZh := buildChineseDescription(resp, rc)
-
 	rolls := resp.DamageRolls
 	if rolls == nil {
 		rolls = make([]int, 0)
@@ -288,9 +102,9 @@ func assembleCalcResult(resp *battle.EngineResponse, rc resolvedCalcContext) *Da
 		MaxPercent:    resp.MaxPercent,
 		DefenderHP:    resp.DefenderHP,
 		Description:   resp.Description,
-		DescriptionZh: descZh,
+		DescriptionZh: buildChineseDescription(resp, rc),
 		DamageRolls:   rolls,
-		Breakdown:     breakdown,
+		Breakdown:     buildBreakdown(resp, rc),
 	}
 }
 
@@ -301,11 +115,9 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 
 	// 1. Type effectiveness
 	if resp.TypeEffectiveness != 1 {
-		name := "效果不佳"
-		effect := "reduce"
+		name, effect := "效果不佳", "reduce"
 		if resp.TypeEffectiveness > 1 {
-			name = "效果拔群"
-			effect = "boost"
+			name, effect = "效果拔群", "boost"
 		}
 		factors = append(factors, DamageFactor{
 			Name:     name,
@@ -327,17 +139,13 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 
 	// 3. Weather
 	if rawDesc.Weather != "" {
-		wZh := weatherEnToZh[rawDesc.Weather]
-		if wZh == "" {
-			wZh = rawDesc.Weather
-		}
 		if we := getWeatherEffect(rawDesc.Weather, moveType); we != "neutral" {
 			val := weatherReduce
 			if we == "boost" {
 				val = weatherBoost
 			}
 			factors = append(factors, DamageFactor{
-				Name:     wZh,
+				Name:     mapOrKey(weatherEnToZh, rawDesc.Weather),
 				Effect:   we,
 				Value:    val,
 				Category: "weather",
@@ -347,17 +155,13 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 
 	// 4. Terrain
 	if rawDesc.Terrain != "" {
-		tZh := terrainEnToZh[rawDesc.Terrain]
-		if tZh == "" {
-			tZh = rawDesc.Terrain
-		}
 		if te := getTerrainEffect(rawDesc.Terrain, moveType); te != "neutral" {
 			val := terrainReduce
 			if te == "boost" {
 				val = terrainBoost
 			}
 			factors = append(factors, DamageFactor{
-				Name:     tZh,
+				Name:     mapOrKey(terrainEnToZh, rawDesc.Terrain),
 				Effect:   te,
 				Value:    val,
 				Category: "terrain",
@@ -365,73 +169,35 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 		}
 	}
 
-	// 5. Attacker ability
+	// 5-8. Abilities & items
 	if rawDesc.AttackerAbility != "" {
-		name := rc.AtkAbilityZh
-		if name == "" {
-			name = rawDesc.AttackerAbility
-		}
-		pushModifierFactor(&factors, rc.AbilityMods[rc.AtkAbilityID], name, "boost", "ability", "attacker")
+		pushModifierFactor(&factors, rc.AbilityMods[rc.AtkAbilityID], firstNonEmpty(rc.AtkAbilityZh, rawDesc.AttackerAbility), "boost", "ability", "attacker")
 	}
-
-	// 6. Defender ability
 	if rawDesc.DefenderAbility != "" {
-		name := rc.DefAbilityZh
-		if name == "" {
-			name = rawDesc.DefenderAbility
-		}
-		pushModifierFactor(&factors, rc.AbilityMods[rc.DefAbilityID], name, "reduce", "ability", "defender")
+		pushModifierFactor(&factors, rc.AbilityMods[rc.DefAbilityID], firstNonEmpty(rc.DefAbilityZh, rawDesc.DefenderAbility), "reduce", "ability", "defender")
 	}
-
-	// 7. Attacker item
 	if rawDesc.AttackerItem != "" {
-		name := rc.AtkItemZh
-		if name == "" {
-			name = rawDesc.AttackerItem
-		}
-		pushModifierFactor(&factors, rc.ItemMods[rc.AtkItemID], name, "boost", "item", "attacker")
+		pushModifierFactor(&factors, rc.ItemMods[rc.AtkItemID], firstNonEmpty(rc.AtkItemZh, rawDesc.AttackerItem), "boost", "item", "attacker")
 	}
-
-	// 8. Defender item
 	if rawDesc.DefenderItem != "" {
-		name := rc.DefItemZh
-		if name == "" {
-			name = rawDesc.DefenderItem
-		}
+		name := firstNonEmpty(rc.DefItemZh, rawDesc.DefenderItem)
 		if _, isBerry := berryResistType[rawDesc.DefenderItem]; isBerry {
 			val := "×0.5"
 			if rawDesc.DefenderAbility == "Ripen" {
 				val = "×0.25"
 			}
-			factors = append(factors, DamageFactor{
-				Name:     name,
-				Effect:   "reduce",
-				Value:    val,
-				Category: "item",
-			})
+			factors = append(factors, DamageFactor{Name: name, Effect: "reduce", Value: val, Category: "item"})
 		} else {
 			pushModifierFactor(&factors, rc.ItemMods[rc.DefItemID], name, "reduce", "item", "defender")
 		}
 	}
 
-	// 9. Burn
+	// 9-10. Burn & Critical
 	if rawDesc.IsBurned {
-		factors = append(factors, DamageFactor{
-			Name:     "烧伤",
-			Effect:   "reduce",
-			Value:    burnMultiplier,
-			Category: "status",
-		})
+		factors = append(factors, DamageFactor{Name: "烧伤", Effect: "reduce", Value: burnMultiplier, Category: "status"})
 	}
-
-	// 10. Critical
 	if rawDesc.IsCritical {
-		factors = append(factors, DamageFactor{
-			Name:     "暴击",
-			Effect:   "boost",
-			Value:    criticalMultiplier,
-			Category: "critical",
-		})
+		factors = append(factors, DamageFactor{Name: "暴击", Effect: "boost", Value: criticalMultiplier, Category: "critical"})
 	}
 
 	// 11. Screens
@@ -449,7 +215,7 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 		factors = append(factors, DamageFactor{Name: "极光幕", Effect: "reduce", Value: screenVal, Category: "field"})
 	}
 
-	// 12. Helping Hand / Charge / Fire Boost
+	// 12-14. Field boosts, Ruin abilities & Protect
 	if rawDesc.IsHelpingHand {
 		factors = append(factors, DamageFactor{Name: "帮助", Effect: "boost", Value: helpingHandMultiplier, Category: "field"})
 	}
@@ -459,8 +225,6 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 	if rawDesc.IsFireBoost {
 		factors = append(factors, DamageFactor{Name: "引火增益", Effect: "boost", Value: "×1.5", Category: "field"})
 	}
-
-	// 13. Ruin abilities
 	if rawDesc.IsBeadsOfRuin {
 		factors = append(factors, DamageFactor{Name: "灾祸之珠", Effect: "boost", Category: "field"})
 	}
@@ -473,20 +237,14 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 	if rawDesc.IsVesselOfRuin {
 		factors = append(factors, DamageFactor{Name: "灾祸之鼎", Effect: "reduce", Category: "field"})
 	}
-
-	// 14. Protect
 	if rawDesc.IsProtected {
 		factors = append(factors, DamageFactor{Name: "守住", Effect: "reduce", Value: protectMultiplier, Category: "field"})
 	}
 
-	// 15. Tera
+	// 15. Attacker Tera
 	if rawDesc.AttackerTera != "" {
-		tZh := typeEnToZh[rawDesc.AttackerTera]
-		if tZh == "" {
-			tZh = rawDesc.AttackerTera
-		}
 		factors = append(factors, DamageFactor{
-			Name:     fmt.Sprintf("太晶(%s)", tZh),
+			Name:     fmt.Sprintf("太晶(%s)", mapOrKey(typeEnToZh, rawDesc.AttackerTera)),
 			Effect:   "boost",
 			Category: "type",
 		})
@@ -519,11 +277,7 @@ func evDescToZh(evDesc string) string {
 	if len(m) != 3 {
 		return evDesc
 	}
-	statZh := statZhMap[m[2]]
-	if statZh == "" {
-		statZh = m[2]
-	}
-	return m[1] + " " + statZh
+	return m[1] + " " + mapOrKey(statZhMap, m[2])
 }
 
 func nToZh(n int) string {
@@ -576,50 +330,37 @@ func translateKoChance(text string) string {
 	return text
 }
 
+func formatSignedBoost(boost int) string {
+	if boost > 0 {
+		return fmt.Sprintf("+%d", boost)
+	}
+	return strconv.Itoa(boost)
+}
+
 func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext) string {
 	rawDesc := resp.RawDesc
 	parts := make([]string, 0, 24)
 
 	// Attacker
 	if rawDesc.AttackBoost != 0 {
-		prefix := ""
-		if rawDesc.AttackBoost > 0 {
-			prefix = "+"
-		}
-		parts = append(parts, fmt.Sprintf("%s%d", prefix, rawDesc.AttackBoost))
+		parts = append(parts, formatSignedBoost(rawDesc.AttackBoost))
 	}
 	if ev := evDescToZh(rawDesc.AttackEVs); ev != "" {
 		parts = append(parts, ev)
 	}
 	if rawDesc.AttackerItem != "" {
-		if rc.AtkItemZh != "" {
-			parts = append(parts, rc.AtkItemZh)
-		} else {
-			parts = append(parts, rawDesc.AttackerItem)
-		}
+		parts = append(parts, firstNonEmpty(rc.AtkItemZh, rawDesc.AttackerItem))
 	}
 	if rawDesc.AttackerAbility != "" {
-		if rc.AtkAbilityZh != "" {
-			parts = append(parts, rc.AtkAbilityZh)
-		} else {
-			parts = append(parts, rawDesc.AttackerAbility)
-		}
+		parts = append(parts, firstNonEmpty(rc.AtkAbilityZh, rawDesc.AttackerAbility))
 	}
 	if rawDesc.IsBurned {
 		parts = append(parts, "烧伤")
 	}
 	if rawDesc.AttackerTera != "" {
-		tZh := typeEnToZh[rawDesc.AttackerTera]
-		if tZh == "" {
-			tZh = rawDesc.AttackerTera
-		}
-		parts = append(parts, "太晶"+tZh)
+		parts = append(parts, "太晶"+mapOrKey(typeEnToZh, rawDesc.AttackerTera))
 	}
-	atkName := rc.AtkNameZh
-	if atkName == "" {
-		atkName = rawDesc.AttackerName
-	}
-	parts = append(parts, atkName)
+	parts = append(parts, firstNonEmpty(rc.AtkNameZh, rawDesc.AttackerName))
 
 	if rawDesc.IsHelpingHand {
 		parts = append(parts, "(帮助)")
@@ -631,22 +372,14 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 		parts = append(parts, "(引火)")
 	}
 
-	moveName := rc.MoveNameZh
-	if moveName == "" {
-		moveName = rawDesc.MoveName
-	}
-	parts = append(parts, "的", moveName)
+	parts = append(parts, "的", firstNonEmpty(rc.MoveNameZh, rawDesc.MoveName))
 
 	moveDetails := make([]string, 0, 2)
 	if rawDesc.MoveBP != 0 {
 		moveDetails = append(moveDetails, fmt.Sprintf("%d威力", rawDesc.MoveBP))
 	}
 	if rawDesc.MoveType != "" {
-		tZh := typeEnToZh[rawDesc.MoveType]
-		if tZh == "" {
-			tZh = rawDesc.MoveType
-		}
-		moveDetails = append(moveDetails, tZh)
+		moveDetails = append(moveDetails, mapOrKey(typeEnToZh, rawDesc.MoveType))
 	}
 	if len(moveDetails) > 0 {
 		parts = append(parts, fmt.Sprintf("(%s)", strings.Join(moveDetails, " ")))
@@ -659,11 +392,7 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 
 	// Defender
 	if rawDesc.DefenseBoost != 0 {
-		prefix := ""
-		if rawDesc.DefenseBoost > 0 {
-			prefix = "+"
-		}
-		parts = append(parts, fmt.Sprintf("%s%d", prefix, rawDesc.DefenseBoost))
+		parts = append(parts, formatSignedBoost(rawDesc.DefenseBoost))
 	}
 	if hpEv := evDescToZh(rawDesc.HPEVs); hpEv != "" {
 		parts = append(parts, hpEv)
@@ -672,25 +401,13 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 		parts = append(parts, "/ "+defEv)
 	}
 	if rawDesc.DefenderItem != "" {
-		if rc.DefItemZh != "" {
-			parts = append(parts, rc.DefItemZh)
-		} else {
-			parts = append(parts, rawDesc.DefenderItem)
-		}
+		parts = append(parts, firstNonEmpty(rc.DefItemZh, rawDesc.DefenderItem))
 	}
 	if rawDesc.DefenderAbility != "" {
-		if rc.DefAbilityZh != "" {
-			parts = append(parts, rc.DefAbilityZh)
-		} else {
-			parts = append(parts, rawDesc.DefenderAbility)
-		}
+		parts = append(parts, firstNonEmpty(rc.DefAbilityZh, rawDesc.DefenderAbility))
 	}
 	if rawDesc.DefenderTera != "" {
-		tZh := typeEnToZh[rawDesc.DefenderTera]
-		if tZh == "" {
-			tZh = rawDesc.DefenderTera
-		}
-		parts = append(parts, "太晶"+tZh)
+		parts = append(parts, "太晶"+mapOrKey(typeEnToZh, rawDesc.DefenderTera))
 	}
 	if rawDesc.IsDefenderDynamaxed {
 		parts = append(parts, "极巨化")
@@ -698,27 +415,15 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 	if rawDesc.IsProtected {
 		parts = append(parts, "守住中")
 	}
-	defName := rc.DefNameZh
-	if defName == "" {
-		defName = rawDesc.DefenderName
-	}
-	parts = append(parts, defName)
+	parts = append(parts, firstNonEmpty(rc.DefNameZh, rawDesc.DefenderName))
 
 	// Field conditions
 	conditions := make([]string, 0, 5)
 	if rawDesc.Weather != "" {
-		wZh := weatherEnToZh[rawDesc.Weather]
-		if wZh == "" {
-			wZh = rawDesc.Weather
-		}
-		conditions = append(conditions, wZh)
+		conditions = append(conditions, mapOrKey(weatherEnToZh, rawDesc.Weather))
 	}
 	if rawDesc.Terrain != "" {
-		tZh := terrainEnToZh[rawDesc.Terrain]
-		if tZh == "" {
-			tZh = rawDesc.Terrain
-		}
-		conditions = append(conditions, tZh)
+		conditions = append(conditions, mapOrKey(terrainEnToZh, rawDesc.Terrain))
 	}
 	if rawDesc.IsReflect {
 		conditions = append(conditions, "反射壁")
@@ -911,8 +616,7 @@ func computeQuickSummary(mode string, rows []QuickDamageRow) (string, QuickDamag
 				counts.Two++
 			}
 		}
-		summary := fmt.Sprintf("TOP %d 中 确一 %d · 乱一 %d · 二击 %d", len(rows), counts.OHKO, counts.Probable, counts.Two)
-		return summary, counts
+		return fmt.Sprintf("TOP %d 中 确一 %d · 乱一 %d · 二击 %d", len(rows), counts.OHKO, counts.Probable, counts.Two), counts
 	}
 
 	for _, row := range rows {
@@ -929,6 +633,5 @@ func computeQuickSummary(mode string, rows []QuickDamageRow) (string, QuickDamag
 			counts.Safe++
 		}
 	}
-	summary := fmt.Sprintf("TOP %d 中 致命 %d · 高风险 %d · 可承受 %d", len(rows), counts.Fatal, counts.Risk, counts.Safe)
-	return summary, counts
+	return fmt.Sprintf("TOP %d 中 致命 %d · 高风险 %d · 可承受 %d", len(rows), counts.Fatal, counts.Risk, counts.Safe), counts
 }

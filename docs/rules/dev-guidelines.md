@@ -26,8 +26,8 @@
 | --- | --- | --- |
 | `backend/schema/` | PostgreSQL 16 的 DDL 唯一真实来源（`schema.postgres.sql` + `migrations/`） | 不得把建表 DDL 复制到业务代码或爬虫 |
 | `backend/internal/store/` | 纯单表 GORM 表模型与原子查询（含分批 `IN`、`positionByID`） | 不得跨模型调用、不含业务 DTO 或依赖 `internal/battle`；避免复杂 `JOIN` / `EXISTS` 子查询与 N+1 |
-| `backend/internal/service/` | 业务逻辑、跨表内存组装、DTO 映射、`NameLookup` 适配与伤害计算编排 | 不得依赖 `internal/api` 或直接操作 GORM DB |
-| `backend/internal/battle/` | 纯 Go 伤害计算引擎（`goja` + 嵌入式 `smogon_bundle.js`） | 不得依赖 SQL、HTTP 或磁盘 I/O |
+| `backend/internal/service/` | 业务逻辑、跨表内存组装、DTO 映射、伤害计算参数组装与攻守速算编排 | 不得依赖 `internal/api` 或直接操作 GORM DB |
+| `backend/internal/battle/` | 纯 Goja JS 伤害计算执行引擎（`goja` + 嵌入式 `smogon_bundle.js` + 有界 VM 池） | 不得依赖 SQL、HTTP、磁盘 I/O，不含业务参数组装与实体名称解析 |
 | `backend/internal/api/` | Gin HTTP 路由、参数校验、CORS/Gzip/图片代理 | 仅依赖 `internal/service`；不得导入 `internal/store`/`internal/battle`、编写 SQL 或嵌入前端静态托管 |
 | `backend/internal/crawler/` | 52Poké & pokechamdb 四层爬虫 | Parser 不写库；Upsert 不解析 HTML；严禁 DDL 或清表 |
 | `frontend/shared-types/` | Web 与小程序共享 TS 类型、常量、纯函数 | 不得含 I/O 或运行时专有 API |
@@ -73,9 +73,10 @@
 
 ## 四、Battle 引擎规范
 
-- 唯一业务入口：`battle.CalculateDamage(ctx, input, lookup)`（`backend/internal/battle`）。
-- 通过注入的 `NameLookup` 接口解析中→英名称与对战修正；`DamageCalcInput` 保留 ID 优先字段。
-- 升级 `@fakedplains/smogon-calc` 后，必须运行 `make build-smogon-bundle` 重新生成 `backend/internal/battle/smogon_bundle.js`，并跑 `cd backend && go test -v ./internal/battle/...` 验证。
+- **职责分离**：
+  - `backend/internal/battle`（[engine.go](../../backend/internal/battle/engine.go)）是纯 Goja JS 引擎交互层，只负责 `smogon_bundle.js` 嵌入编译、有界 VM 池（`boundedVMPool`）、`ctx` 超时中断/panic 恢复与 `__localdexCalc` 调用，对外入口为 `battle.Eval` / `battle.EvalBatch`。
+  - `backend/internal/service`（`battle_types.go`、`battle.go`、`battle_format.go`、`battle_quick.go`）负责纯 ID 参数解析（实体 + 性格全 ID 化）、JS 载荷组装、中文拆解与描述生成，以及 Champions 攻/守主流速算（`POST /api/battle/damage/quick`）。
+- 升级 `@fakedplains/smogon-calc` 后，必须运行 `make build-smogon-bundle` 重新生成 `backend/internal/battle/smogon_bundle.js`，并跑 `cd backend && go test -v ./internal/battle/... ./internal/service/...` 验证。
 
 ---
 
