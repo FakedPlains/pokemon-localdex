@@ -532,7 +532,7 @@ export default function DamagePage() {
         {/* ── 三栏 Bento 主体：攻击方 | 中栏(结果+场地+状态) | 防守方 ── */}
         <div className="dc-main-layout">
           {/* ═══ 左栏：攻击方招式 + 宝可梦 ═══ */}
-          <div className={`dc-side-col${isNarrow && mobileTab !== "atk" ? " is-mobile-hidden" : ""}`}>
+          <div className={`dc-side-col${isNarrow ? (mobileTab !== "atk" ? " is-mobile-hidden" : " shared-tab-pane") : ""}`}>
             {attacker.pokemonId && (
               <div className={`dc-card dc-move-section${isAtkAttacking ? " is-active-side" : ""}`}>
                 <div className="dc-card-head">
@@ -592,7 +592,7 @@ export default function DamagePage() {
           </div>
 
           {/* ═══ 中栏：结果主角（桌面端）+ 战场环境 + 双方状态 ═══ */}
-          <div className={`dc-center-col${isNarrow && mobileTab !== "field" ? " is-mobile-hidden" : ""}`}>
+          <div className={`dc-center-col${isNarrow ? (mobileTab !== "field" ? " is-mobile-hidden" : " shared-tab-pane") : ""}`}>
             {!isNarrow && (
               <DamageResultPanel result={result} calculating={calculating} />
             )}
@@ -621,7 +621,7 @@ export default function DamagePage() {
           </div>
 
           {/* ═══ 右栏：防守方招式 + 宝可梦 ═══ */}
-          <div className={`dc-side-col${isNarrow && mobileTab !== "def" ? " is-mobile-hidden" : ""}`}>
+          <div className={`dc-side-col${isNarrow ? (mobileTab !== "def" ? " is-mobile-hidden" : " shared-tab-pane") : ""}`}>
             {defender.pokemonId && (
               <div className={`dc-card dc-move-section${isDefAttacking ? " is-active-side" : ""}`}>
                 <div className="dc-card-head">

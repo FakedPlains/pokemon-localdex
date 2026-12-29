@@ -6,6 +6,7 @@ import { getPokemonPreviewImage, formatGenerationLabel } from "../utils/helpers.
 import { proxyImageUrl } from "../utils/imageProxy.js";
 import CustomSelect from "./CustomSelect.jsx";
 import Loading from "./Loading.tsx";
+import { CompactListSkeleton } from "./Skeleton.tsx";
 
 /**
  * 宝可梦选择列表（横向数值表，按需分页加载）
@@ -447,7 +448,7 @@ export default function PokemonPickerList({
           </tbody>
         </table>
         {initialLoading && (
-          <Loading variant="text" text="加载中…" className="cfg-picker-empty" />
+          <CompactListSkeleton variant="picker-table" rows={8} />
         )}
         {!initialLoading && allData.length === 0 && (
           <div className="cfg-picker-empty">没有找到匹配的宝可梦</div>

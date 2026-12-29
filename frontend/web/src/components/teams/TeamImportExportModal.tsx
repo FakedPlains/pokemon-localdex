@@ -362,7 +362,7 @@ export default function TeamImportExportModal({
 
         {/* ── 1. Showdown 导入 ── */}
         {mode === "import" && (
-          <div className="tie-body">
+          <div key="import" className="tie-body shared-tab-pane">
             <textarea
               className="tie-textarea"
               rows={11}
@@ -439,7 +439,7 @@ export default function TeamImportExportModal({
 
         {/* ── 2. Showdown 导出 & 分享长图 ── */}
         {mode === "export" && (
-          <div className="tie-body">
+          <div key="export" className="tie-body shared-tab-pane">
             {teams.length === 0 ? (
               <div className="team-analysis-empty">当前还没有队伍可供导出，请先创建一支队伍。</div>
             ) : (
@@ -510,7 +510,7 @@ export default function TeamImportExportModal({
 
         {/* ── 3. 本地 JSON 备份 / 恢复 ── */}
         {mode === "backup" && (
-          <div className="tie-body">
+          <div key="backup" className="tie-body shared-tab-pane">
             <div className="tie-backup-card">
               <h4>导出本地数据备份</h4>
               <p>将当前浏览器中的全部「宝可梦盒子」配置与「我的队伍」打包为 JSON 文件，防止清理缓存丢失或用于跨设备迁移。</p>

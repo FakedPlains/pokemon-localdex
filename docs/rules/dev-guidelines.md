@@ -65,6 +65,7 @@
 
 ### 3.4 Store & Service 层查询规范
 - `backend/internal/store/` 优先编写**简单单表 SQL 查询**，配合分批 `IN (...)` 查询与 `positionByID` 定位优化，避免复杂 `JOIN`、`EXISTS (SELECT ...)` 及标量子查询。
+- **优先合并批量查询**：查询数据库层面凡能合并为批量查询的（如按 ID/键集合一次 `IN (...)` 拉取），一律优先合并，严禁循环单查（N+1）或将同表可合并查询拆成多次数据库往返。
 - 跨表关联、去重、过滤、排序与 DTO 映射统一在 `backend/internal/service/` 中复用内部批量映射辅助方法（`pokemonMapByID`、`formMapByID`、`defaultFormMapByPokemon`、`currentFormStatsMap`、`itemMapByID` 等）完成。
 - 仅需定位宝可梦 ID 的路径优先使用 `GetPokemonIdentity()` / `FindPokemonIdentity()`。
 

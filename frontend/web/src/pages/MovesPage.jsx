@@ -10,13 +10,14 @@ import {
 import { typeIconSrc, categoryIconSrc } from "../utils/iconPaths.js";
 import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.js";
 import { clearLocationSearch } from "../utils/router.ts";
-import Loading from "../components/Loading.tsx";
+import { CatalogListSkeleton } from "../components/Skeleton.tsx";
 import CustomSelect from "../components/CustomSelect.jsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
 import MoveDetailContent from "../components/catalog/MoveDetailContent.jsx";
 import CatalogMobileList from "../components/catalog/CatalogMobileList.jsx";
 import MobileDetailShell from "../components/layout/MobileDetailShell.tsx";
 import { useIsNarrow } from "../hooks/useIsNarrow.ts";
+import { useDelayedLoading } from "../hooks/useDelayedLoading.ts";
 
 /* ── 属性 Chip（图标 + 文字合并） ── */
 function TypeIconChip({ type }) {
@@ -90,10 +91,10 @@ export default function MovesPage() {
     return () => { mountedRef.current = false; };
   }, []);
 
-  // 解析 URL 中的 expand 目标（如 #/moves?expand=123）
+  // 解析 URL 中的 expand 目标（如 /moves?expand=123）
   const expandTargetRef = useRef(parseExpandParam());
-  // 起始 offset：有 expand 目标时先通过 position 接口定位，再据此从列表中间开始加载
-  const [initialOffset, setInitialOffset] = useState(null); // null = 尚未确定
+  // 起始 offset：仅在存在 expand 目标时暂置 null 等待 position 定位，常规访问直接从 0 启动以命中同步缓存
+  const [initialOffset, setInitialOffset] = useState(() => (expandTargetRef.current ? null : 0));
   const didExpandRef = useRef(false); // 是否已完成首次定位展开
 
   // Reset expanded when filters change
@@ -145,11 +146,13 @@ export default function MovesPage() {
   const {
     data: moves,
     loading,
+    isRefreshing,
     hasMore,
     hasPrev,
     sentinelRef,
     topSentinelRef,
   } = useInfiniteApi(movesPath, { pageSize: PAGE_SIZE, initialOffset });
+  const showRefreshPill = useDelayedLoading(isRefreshing, 150);
 
   const loadMoveDetail = useCallback((id) => {
     if (detailCache[id] || detailRequestsRef.current.has(id)) return;
@@ -303,7 +306,13 @@ export default function MovesPage() {
         </div>
       </div>
 
-      <div className="panel mv-panel catalog-list-surface">
+      <div className={`panel mv-panel catalog-list-surface shared-refresh-wrap${isRefreshing ? " is-refreshing" : ""}`}>
+        {showRefreshPill && (
+          <div className="shared-refresh-pill" role="status" aria-live="polite">
+            <span className="pulse-dot" />
+            <span>更新招式列表…</span>
+          </div>
+        )}
         {/* ── 表头 ── */}
         <div className="mv-list-head">
           <span className="mv-col-no">#</span>
@@ -316,7 +325,7 @@ export default function MovesPage() {
           <span className="mv-col-arrow" />
         </div>
 
-        {isInitialLoading && <Loading variant="inline" text="正在加载招式…" />}
+        {isInitialLoading && <CatalogListSkeleton variant="moves" />}
 
         {!isInitialLoading && moves.length === 0 && (
           <div className="mv-empty">没有找到匹配的招式。</div>
@@ -328,7 +337,7 @@ export default function MovesPage() {
           </div>
         )}
 
-        <div className="mv-list">
+        <div className="mv-list shared-refresh-body">
           {moves.map((move) => {
             const isExpanded = expanded === move.id;
             const detail = detailCache[move.id];

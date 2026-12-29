@@ -1344,6 +1344,10 @@ white-space: nowrap;
   color: #15803D;
 }
 
+.team-analysis-body {
+  min-height: 220px;
+}
+
 /* 摘要卡 */
 .ta-summary-row {
   display: grid;
@@ -1864,6 +1868,7 @@ white-space: nowrap;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-height: 320px;
 }
 
 .tie-textarea {

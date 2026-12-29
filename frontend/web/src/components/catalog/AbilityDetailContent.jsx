@@ -1,5 +1,5 @@
 import { formatIntroducedGeneration } from "../../utils/helpers.js";
-import Loading from "../Loading.tsx";
+import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import PokemonGrid from "../PokemonGrid.jsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
 import WikiLink from "../WikiLink.jsx";
@@ -17,7 +17,7 @@ export default function AbilityDetailContent({ detail, error, onRetry, abilityId
       </div>
     );
   }
-  if (!detail) return <Loading variant="inline" text="加载中…" />;
+  if (!detail) return <CatalogDetailSkeleton />;
   return (
     <>
       <div className="ab-detail-names">

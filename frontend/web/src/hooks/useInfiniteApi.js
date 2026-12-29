@@ -1,36 +1,56 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { getCachedApiData, unifiedApi } from "../utils/api.js";
 import { createBidirectionalCoordinator, isAbortError } from "../utils/latestRequest.ts";
+
+function buildPagedUrl(basePath, pageSize, offset) {
+  const sep = basePath.includes("?") ? "&" : "?";
+  return `${basePath}${sep}limit=${pageSize}&offset=${offset}`;
+}
 
 /**
  * 瀑布流分页 hook —— 基于 offset/limit 的无限滚动加载。
  * 支持双向加载：从任意 offset 开始，向下追加 + 向上 prepend。
+ *
+ * 内置首屏同步缓存水合与 keepPreviousData：
+ * - 切回已访问页面或常用筛选时直接从 unifiedApi 内存缓存同步初始化，零 Loading 闪屏；
+ * - 切换筛选条件触发刷新时默认保留上一份列表（isRefreshing = true），避免容器高度瞬间塌陷。
  *
  * @param {string} basePath  API 路径（不含分页参数），如 "/pokemon?q=皮卡丘&type=电"
  * @param {object} options
  * @param {number} [options.pageSize=40]  每页条数
  * @param {number} [options.initialOffset=0]  起始 offset（用于从列表中间开始加载）
  * @param {string} [options.rootMargin="400px"]  IntersectionObserver 提前触发距离
- * @returns {{ data, total, loading, loadingMore, loadingPrev, hasMore, hasPrev, sentinelRef, topSentinelRef, reset, loadMore, loadPrev }}
+ * @param {boolean} [options.keepPreviousData=true]  切换筛选时是否保留上一份列表直到新结果返回
+ * @returns {{ data, total, loading, isRefreshing, loadingMore, loadingPrev, hasMore, hasPrev, sentinelRef, topSentinelRef, reset, loadMore, loadPrev }}
  */
 export function useInfiniteApi(basePath, options = {}) {
   // initialOffset 为 null/undefined 表示「起始位置尚未确定」（如需先查询搜索结果在列表中的位置）。
   // 此时 hook 不发起任何请求，保持 loading 状态，直到外部传入一个真实的数字 offset。
-  const { pageSize = 40, rootMargin = "400px", initialOffset = 0 } = options;
+  const {
+    pageSize = 40,
+    rootMargin = "400px",
+    initialOffset = 0,
+    keepPreviousData = true,
+  } = options;
 
-  const [data, setData] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);          // 首屏加载
+  const initialCache = initialOffset != null
+    ? getCachedApiData(buildPagedUrl(basePath, pageSize, initialOffset))
+    : undefined;
+  const initialList = Array.isArray(initialCache?.list) ? initialCache.list : null;
+
+  const [data, setData] = useState(() => (initialList ? initialList : []));
+  const [total, setTotal] = useState(() => (initialCache ? (initialCache.total ?? 0) : 0));
+  const [loading, setLoading] = useState(() => initialList === null);          // 首屏或筛选刷新加载
   const [loadingMore, setLoadingMore] = useState(false);  // 向下追加
   const [loadingPrev, setLoadingPrev] = useState(false);  // 向上追加
-  const [hasMore, setHasMore] = useState(false);
-  const [hasPrev, setHasPrev] = useState(false);
+  const [hasMore, setHasMore] = useState(() => (initialCache ? Boolean(initialCache.hasMore) : false));
+  const [hasPrev, setHasPrev] = useState(() => (initialOffset != null ? initialOffset > 0 : false));
   const [error, setError] = useState(null);
 
   const sentinelRef = useRef(null);     // 底部哨兵
   const topSentinelRef = useRef(null);  // 顶部哨兵
-  const nextOffsetRef = useRef(0);      // 下一次向下加载的 offset
-  const prevOffsetRef = useRef(0);      // 下一次向上加载的起始点（向下数）
+  const nextOffsetRef = useRef(initialList ? initialOffset + initialList.length : (initialOffset ?? 0));
+  const prevOffsetRef = useRef(initialOffset ?? 0);
   const coordinatorRef = useRef(null);  // 会话代际 + 方向独立锁，避免上下并发互锁
   if (!coordinatorRef.current) {
     coordinatorRef.current = createBidirectionalCoordinator();
@@ -38,8 +58,7 @@ export function useInfiniteApi(basePath, options = {}) {
 
   // 构建带分页参数的完整 URL
   const buildUrl = useCallback((offset) => {
-    const sep = basePath.includes("?") ? "&" : "?";
-    return `${basePath}${sep}limit=${pageSize}&offset=${offset}`;
+    return buildPagedUrl(basePath, pageSize, offset);
   }, [basePath, pageSize]);
 
   // 加载一页数据（向下或首屏）
@@ -154,16 +173,34 @@ export function useInfiniteApi(basePath, options = {}) {
 
     nextOffsetRef.current = initialOffset;
     prevOffsetRef.current = initialOffset;
-    setData([]);
-    setTotal(0);
-    setHasMore(false);
     setHasPrev(initialOffset > 0);
+
+    // Hydrate synchronously when the first page is already in unifiedApi's short-lived GET cache.
+    const cached = getCachedApiData(buildUrl(initialOffset));
+    if (cached && Array.isArray(cached.list)) {
+      const cachedItems = cached.list;
+      setData(cachedItems);
+      setTotal(cached.total ?? 0);
+      setHasMore(Boolean(cached.hasMore));
+      setError(null);
+      setLoading(false);
+      nextOffsetRef.current = initialOffset + cachedItems.length;
+      return () => {
+        coordinator.beginSession();
+      };
+    }
+
+    if (!keepPreviousData) {
+      setData([]);
+      setTotal(0);
+      setHasMore(false);
+    }
     fetchPageDown(initialOffset, true, epoch);
 
     return () => {
       coordinator.beginSession();
     };
-  }, [fetchPageDown, initialOffset]);
+  }, [fetchPageDown, buildUrl, initialOffset, keepPreviousData]);
 
   // 加载更多（向下）
   const loadMore = useCallback(() => {
@@ -231,10 +268,13 @@ export function useInfiniteApi(basePath, options = {}) {
     fetchPageDown(0, true, epoch);
   }, [fetchPageDown]);
 
+  const isRefreshing = loading && data.length > 0;
+
   return {
     data,
     total,
     loading,
+    isRefreshing,
     loadingMore,
     loadingPrev,
     hasMore,

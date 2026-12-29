@@ -71,7 +71,7 @@
 - **形态优先**：宝可梦属性、种族值、特性、图片挂在 `pokemon_forms` 及其子表；默认形态 `form_type = "default"`（运行时不做字符串模式匹配）；Web 展示层必须通过 `resolvePokemonDisplayVariant()` 解析展示数据。
 - **世代范围查询**：使用 `generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)`。
 - **ID 优先**：持久引用与 API 请求优先使用数据库数字 ID（形态 `formId` -> `pokemonId` 默认形态 -> 中文名 fallback；实体 `id` -> 中文名 fallback）。招式表请求必须用 `formId` 参数。
-- **单表 SQL 与内存组装规范**：`backend/internal/store` 按模型边界拆分纯单表 GORM 模型与原子查询（含分批 `IN (...)` 与 `positionByID` 优化），避免复杂 `JOIN` / `EXISTS` 子查询与列表 N+1；跨表关联组装、排序、过滤与 DTO 映射统一在 `backend/internal/service` 完成。
+- **单表 SQL、批量查询优先与内存组装规范**：`backend/internal/store` 按模型边界拆分纯单表 GORM 模型与原子查询（含分批 `IN (...)` 与 `positionByID` 优化），避免复杂 `JOIN` / `EXISTS` 子查询；**数据库查询层面凡能合并的查询一律优先合并为批量查询**（如按 ID/键集合分批 `IN (...)` 一次取回），严禁循环单查（N+1）或将可合并的同表查询拆成多次 DB 往返；跨表关联组装、排序、过滤与 DTO 映射统一在 `backend/internal/service` 完成。
 - **Schema 修改 5 步同步**：`backend/schema/schema.postgres.sql`（及增量 `migrations/`）→ `backend/internal/store/` 与 `backend/internal/service/` 对应领域文件 → `frontend/shared-types/src/` → `backend/internal/crawler/upsert_*.go` → 文档与多端调用。
 
 ### 4. 数据源与爬虫红线
@@ -117,14 +117,15 @@
 
 ### 10. 性能、安全与入参校验红线
 - **全栈性能意识**：
-  - **后端**：避免 N+1 查询与无上限全表扫描；列表接口强制钳制 `limit` 上限，批量接口限制单次条目上限；合理使用分批 `IN` 查询、内存缓存、HTTP `Cache-Control` 与 Gzip；外部 HTTP 请求（爬虫/图片代理）必须设置超时与并发上限，禁止无界 goroutine 或无界内存膨胀。
+  - **后端**：**数据库查询能合并批量查询的优先合并批量查询**，严禁循环单查（N+1）与无上限全表扫描；列表接口强制钳制 `limit` 上限，批量接口限制单次条目上限；合理使用分批 `IN` 查询、内存缓存、HTTP `Cache-Control` 与 Gzip；外部 HTTP 请求（爬虫/图片代理）必须设置超时与并发上限，禁止无界 goroutine 或无界内存膨胀。
   - **前端**：避免冗余/竞态请求与高频无防抖触发；大列表按需分页或懒加载；避免无关状态变更导致整页重渲染；保持页面级 `React.lazy` 分包与资源复用。
 - **全栈安全意识**：
   - **后端**：严禁拼接用户输入构造 SQL（一律参数化查询）；外链代理严格执行域名白名单、拦截内网地址（防 SSRF）并校验响应 MIME（防 XSS/SVG 脚本执行）；保持 CORS 白名单与请求体大小上限；错误响应与日志严禁泄露密钥、堆栈或底层数据库细节。
   - **前端**：禁止将不可信数据直接传入 `dangerouslySetInnerHTML` 等 HTML 注入点；URL 参数拼接统一使用 `encodeURIComponent`；外链图片走代理并加 `referrerPolicy="no-referrer"`；严禁向客户端暴露任何私密配置。
-- **后端入参强校验**：
-  - 严禁信任任何前端传参（path / query / JSON body / header），入参校验统一收口在 `backend/internal/api` 层，在进入 `service` 与数据库前拦住非法输入。
+- **后端入参强校验（Handler 层统一收口、下游不重复校验）**：
+  - 严禁信任任何前端传参（path / query / JSON body / header），所有前端请求入参的合法性校验与默认值归一化**统一收口在 `backend/internal/api`（Handler 层）**完成，在进入 `service` 与数据库前拦住非法输入。
   - 必须覆盖：必填项非空、类型与合法区间（正整数 ID、世代范围、`limit`/`offset`、批量数组长度上限）、枚举值白名单（`sort`/`view`/`format` 等）以及字符串长度与格式校验；校验失败统一返回规范错误信封（非 `0` `code` + 可读中文 `msg`）。
+  - **下游免重复校验**：`service` / `store` 层默认信任 Handler 传入的已校验参数，**不再对同一请求入参做重复的格式/范围/枚举合法性判断**（仅保留业务规则与数据状态校验）。
 
 ### 11. Git 分支管理红线
 - **新需求统一从 `main` 拉取**：开发新需求或新任务需要创建分支时，必须先确保基于最新 `main`（如 `git fetch origin main` 后从 `main` / `origin/main` 切出），严禁在未合并的其他 `feat/*`、`fix/*` 或 `dev` 分支上直接拉取新需求分支（除非用户明确指定基准分支）。

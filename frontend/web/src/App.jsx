@@ -1,12 +1,13 @@
-import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useTransition, lazy, Suspense } from "react";
 import { ToastProvider } from "./components/Toast.jsx";
-import Loading from "./components/Loading.tsx";
+import { PageRouteSkeleton } from "./components/Skeleton.tsx";
 import TypeChartDropdown from "./components/TypeChartDropdown.tsx";
 import BoxHost from "./components/box/BoxHost.tsx";
 import { BoxWorkspaceProvider } from "./contexts/BoxWorkspaceContext.tsx";
 import HamburgerButton from "./components/layout/HamburgerButton.tsx";
 import SideDrawer from "./components/layout/SideDrawer.tsx";
 import { useIsNarrow } from "./hooks/useIsNarrow.ts";
+import { useDelayedLoading } from "./hooks/useDelayedLoading.ts";
 import {
   applyRouteSeoMeta,
   getCurrentLocationState,
@@ -15,13 +16,34 @@ import {
   subscribeRouteChange,
 } from "./utils/router.ts";
 
-const PokedexPage = lazy(() => import("./pages/PokedexPage.tsx"));
-const ItemsPage = lazy(() => import("./pages/ItemsPage.jsx"));
-const MovesPage = lazy(() => import("./pages/MovesPage.jsx"));
-const AbilitiesPage = lazy(() => import("./pages/AbilitiesPage.jsx"));
-const TeamsPage = lazy(() => import("./pages/TeamsPage.jsx"));
-const DamagePage = lazy(() => import("./pages/DamagePage.tsx"));
-const FieldEffectsPage = lazy(() => import("./pages/FieldEffectsPage.jsx"));
+const PAGE_LOADERS = {
+  pokedex: () => import("./pages/PokedexPage.tsx"),
+  items: () => import("./pages/ItemsPage.jsx"),
+  moves: () => import("./pages/MovesPage.jsx"),
+  abilities: () => import("./pages/AbilitiesPage.jsx"),
+  teams: () => import("./pages/TeamsPage.jsx"),
+  damage: () => import("./pages/DamagePage.tsx"),
+  "field-effects": () => import("./pages/FieldEffectsPage.jsx"),
+};
+
+const prefetchedRoutes = new Set();
+function prefetchRoute(routeKey) {
+  if (!routeKey || prefetchedRoutes.has(routeKey)) return;
+  const loader = PAGE_LOADERS[routeKey];
+  if (!loader) return;
+  prefetchedRoutes.add(routeKey);
+  loader().catch(() => {
+    prefetchedRoutes.delete(routeKey);
+  });
+}
+
+const PokedexPage = lazy(PAGE_LOADERS.pokedex);
+const ItemsPage = lazy(PAGE_LOADERS.items);
+const MovesPage = lazy(PAGE_LOADERS.moves);
+const AbilitiesPage = lazy(PAGE_LOADERS.abilities);
+const TeamsPage = lazy(PAGE_LOADERS.teams);
+const DamagePage = lazy(PAGE_LOADERS.damage);
+const FieldEffectsPage = lazy(PAGE_LOADERS["field-effects"]);
 
 /* "资料库" 下拉子项 */
 const DATABASE_ITEMS = [
@@ -75,6 +97,9 @@ const PAGE_LABELS = {
 
 export default function App() {
   const [locationState, setLocationState] = useState(getCurrentLocationState);
+  const [activeNavRoute, setActiveNavRoute] = useState(() => locationState.route);
+  const [isRoutePending, startRouteTransition] = useTransition();
+  const showRouteProgress = useDelayedLoading(isRoutePending, 120);
   const route = locationState.route;
   const initialPokemonIdRef = useRef(locationState.pokemonTarget.id);
   const initialPokemonFormIdRef = useRef(locationState.pokemonTarget.formId);
@@ -153,6 +178,7 @@ export default function App() {
     const next = getCurrentLocationState();
     initialPokemonIdRef.current = next.pokemonTarget.id;
     initialPokemonFormIdRef.current = next.pokemonTarget.formId;
+    setActiveNavRoute(next.route);
     setLocationState(next);
   }, [updateTypeChartTop]);
 
@@ -166,10 +192,14 @@ export default function App() {
       const next = getCurrentLocationState();
       initialPokemonIdRef.current = next.pokemonTarget.id;
       initialPokemonFormIdRef.current = next.pokemonTarget.formId;
-      setLocationState(next);
+      // Highlight target nav item immediately while keeping the current page visible during lazy chunk load.
+      setActiveNavRoute(next.route);
+      startRouteTransition(() => {
+        setLocationState(next);
+      });
     };
     return subscribeRouteChange(onRouteChange);
-  }, [updateTypeChartTop]);
+  }, [updateTypeChartTop, startRouteTransition]);
 
   useEffect(() => {
     applyRouteSeoMeta(locationState.route, {
@@ -251,6 +281,11 @@ export default function App() {
     <ToastProvider>
     <BoxWorkspaceProvider route={route}>
     <div className="app-shell" onClick={handleSpaLinkClick}>
+      {showRouteProgress && (
+        <div className="top-nav-progress" aria-hidden="true">
+          <div className="top-nav-progress-bar" />
+        </div>
+      )}
       <nav className="top-nav" ref={navRef}>
         {isNarrow && (
           <HamburgerButton
@@ -260,18 +295,23 @@ export default function App() {
           />
         )}
 
-        <a className="top-nav-brand" href="/pokedex">
+        <a
+          className="top-nav-brand"
+          href="/pokedex"
+          onMouseEnter={() => prefetchRoute("pokedex")}
+          onFocus={() => prefetchRoute("pokedex")}
+        >
           <img className="top-nav-logo-img" src={siteIconUrl} alt="PokeChampDex" />
           <span className="top-nav-title">PokeChampDex</span>
         </a>
 
-        {isNarrow && <span className="top-nav-page-label">{PAGE_LABELS[route] || "图鉴"}</span>}
+        {isNarrow && <span className="top-nav-page-label">{PAGE_LABELS[activeNavRoute] || "图鉴"}</span>}
 
         {/* 左侧主导航功能区 */}
         <div className="top-nav-links">
           {NAV_ITEMS.map((item) => {
             if (item.children) {
-              const isActive = DATABASE_KEYS.has(route);
+              const isActive = DATABASE_KEYS.has(activeNavRoute);
               return (
                 <div
                   key={item.key}
@@ -299,7 +339,9 @@ export default function App() {
                         key={child.key}
                         href={child.path}
                         role="menuitem"
-                        className={`top-nav-dropdown-item${route === child.key ? " top-nav-dropdown-item-active" : ""}`}
+                        className={`top-nav-dropdown-item${activeNavRoute === child.key ? " top-nav-dropdown-item-active" : ""}`}
+                        onMouseEnter={() => prefetchRoute(child.key)}
+                        onFocus={() => prefetchRoute(child.key)}
                         onClick={() => setDbMenuOpen(false)}
                       >
                         <span className="top-nav-dropdown-item-icon">{child.icon}</span>
@@ -314,7 +356,9 @@ export default function App() {
               <a
                 key={item.key}
                 href={item.path}
-                className={`top-nav-link${route === item.key ? " top-nav-link-active" : ""}`}
+                className={`top-nav-link${activeNavRoute === item.key ? " top-nav-link-active" : ""}`}
+                onMouseEnter={() => prefetchRoute(item.key)}
+                onFocus={() => prefetchRoute(item.key)}
               >
                 {item.icon && NAV_ICONS[item.icon]}
                 {item.label}
@@ -397,7 +441,10 @@ export default function App() {
             <a
               key={item.key}
               href={item.path}
-              className={`mobile-nav-link${route === item.key ? " mobile-nav-link-active" : ""}`}
+              className={`mobile-nav-link${activeNavRoute === item.key ? " mobile-nav-link-active" : ""}`}
+              onMouseEnter={() => prefetchRoute(item.key)}
+              onFocus={() => prefetchRoute(item.key)}
+              onTouchStart={() => prefetchRoute(item.key)}
               onClick={() => setNavMenuOpen(false)}
             >
               <span>{item.icon}</span>
@@ -411,7 +458,10 @@ export default function App() {
             <a
               key={item.key}
               href={item.path}
-              className={`mobile-nav-link${route === item.key ? " mobile-nav-link-active" : ""}`}
+              className={`mobile-nav-link${activeNavRoute === item.key ? " mobile-nav-link-active" : ""}`}
+              onMouseEnter={() => prefetchRoute(item.key)}
+              onFocus={() => prefetchRoute(item.key)}
+              onTouchStart={() => prefetchRoute(item.key)}
               onClick={() => setNavMenuOpen(false)}
             >
               {item.label}
@@ -440,8 +490,10 @@ export default function App() {
       </SideDrawer>
 
       <main className="main-panel">
-        <Suspense fallback={<Loading text="资料加载中…" />}>
-          {pageElement}
+        <Suspense fallback={<PageRouteSkeleton route={activeNavRoute} />}>
+          <div key={route} className="route-stage">
+            {pageElement}
+          </div>
         </Suspense>
       </main>
       <BoxHost />
