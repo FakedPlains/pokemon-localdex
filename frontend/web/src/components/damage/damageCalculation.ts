@@ -46,7 +46,6 @@ function buildSideState(values: AnyRecord, switchingDirection: "in" | "out"): Da
 
 function buildPokemonPayload({
   member,
-  detail,
   level,
   boosts,
   curHP,
@@ -60,13 +59,11 @@ function buildPokemonPayload({
   return buildDamagePokemonInput({
     pokemonId: member.pokemonId,
     formId: member.formId,
-    name: member.nameZh || detail?.nameZh || "",
     level: Number(level || 50),
+    natureId: member.natureId,
     nature: member.nature || "认真",
     abilityId: member.abilityId,
-    ability: member.abilityName || "",
     itemId: member.itemId,
-    item: member.itemName || "",
     evs: resolveEvs(member, isChampions),
     ivs: member.ivs || {},
     boosts,
@@ -83,8 +80,6 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
   const isReverse = state.calcDirection === "def";
   const realAttacker = isReverse ? state.defender : state.attacker;
   const realDefender = isReverse ? state.attacker : state.defender;
-  const realAtkDetail = isReverse ? state.defenderDetail : state.attackerDetail;
-  const realDefDetail = isReverse ? state.attackerDetail : state.defenderDetail;
   const realAtkSideValues = isReverse ? state.defSide : state.atkSide;
   const realDefSideValues = isReverse ? state.atkSide : state.defSide;
   const realCritical = isReverse ? state.defCritical : state.critical;
@@ -102,7 +97,6 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
       generation: Number(state.generation),
       attacker: buildPokemonPayload({
         member: realAttacker,
-        detail: realAtkDetail,
         level: state.level,
         boosts: realAtkSideValues.boost,
         curHP: realAtkSideValues.curHP,
@@ -115,7 +109,6 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
       }),
       defender: buildPokemonPayload({
         member: realDefender,
-        detail: realDefDetail,
         level: state.level,
         boosts: realDefSideValues.boost,
         curHP: realDefSideValues.curHP,
@@ -127,8 +120,7 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
         isChampions: state.isChampions,
       }),
       move: {
-        id: state.selectedMove.id || "",
-        name: state.selectedMove.nameZh || "",
+        id: state.selectedMove.id,
         isCrit: realCritical,
         hits: realMoveHits > 0 ? realMoveHits : undefined,
         useZ: realUseZ || undefined,

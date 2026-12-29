@@ -11,13 +11,50 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type battleDamageBatchRequest struct {
-	Items []service.DamageCalcInput `json:"items"`
-}
-
 func isMaxBytesErr(err error) bool {
 	var maxErr *http.MaxBytesError
 	return errors.As(err, &maxErr)
+}
+
+func validatePokemonCalcSide(label string, side *service.PokemonCalcInput) string {
+	if _, ok := side.PokemonID.Int(); !ok {
+		return fmt.Sprintf("%s 必须提供有效的正整数 pokemonId", label)
+	}
+	if side.FormID != "" {
+		if _, ok := side.FormID.Int(); !ok {
+			return fmt.Sprintf("%s.formId 必须是正整数", label)
+		}
+	}
+	if side.AbilityID != "" {
+		if _, ok := side.AbilityID.Int(); !ok {
+			return fmt.Sprintf("%s.abilityId 必须是正整数", label)
+		}
+	}
+	if side.ItemID != "" {
+		if _, ok := side.ItemID.Int(); !ok {
+			return fmt.Sprintf("%s.itemId 必须是正整数", label)
+		}
+	}
+	if side.NatureID != 0 && (side.NatureID < 1 || side.NatureID > 25) {
+		return fmt.Sprintf("%s.natureId 必须在 1..25 之间", label)
+	}
+	if side.Level != 0 && (side.Level < 1 || side.Level > 100) {
+		return fmt.Sprintf("%s.level 必须在 1..100 之间", label)
+	}
+	return ""
+}
+
+func validateSPsTable(tbl *service.BattleStatsTable) string {
+	if tbl == nil {
+		return ""
+	}
+	checks := []*int{tbl.HP, tbl.Atk, tbl.Def, tbl.SpA, tbl.SpD, tbl.Spe}
+	for _, v := range checks {
+		if v != nil && (*v < 0 || *v > 32) {
+			return "self.sps 单项数值必须在 0..32 之间"
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleBattleDamage(c *gin.Context) {
@@ -34,17 +71,27 @@ func (s *Server) handleBattleDamage(c *gin.Context) {
 		respondFail(c, CodeInvalidParam, "缺少必填字段：generation, attacker, defender, move")
 		return
 	}
-	if input.Attacker.PokemonID == "" && strings.TrimSpace(input.Attacker.Name) == "" {
-		respondFail(c, CodeInvalidParam, "attacker 必须提供 pokemonId 或 name")
+	if *input.Generation < 0 || *input.Generation > 9 {
+		respondFail(c, CodeInvalidParam, "generation 必须在 0..9 之间")
 		return
 	}
-	if input.Defender.PokemonID == "" && strings.TrimSpace(input.Defender.Name) == "" {
-		respondFail(c, CodeInvalidParam, "defender 必须提供 pokemonId 或 name")
+	if msg := validatePokemonCalcSide("attacker", input.Attacker); msg != "" {
+		respondFail(c, CodeInvalidParam, msg)
 		return
 	}
-	if input.Move.ID == "" && strings.TrimSpace(input.Move.Name) == "" {
-		respondFail(c, CodeInvalidParam, "move 必须提供 id 或 name")
+	if msg := validatePokemonCalcSide("defender", input.Defender); msg != "" {
+		respondFail(c, CodeInvalidParam, msg)
 		return
+	}
+	if _, ok := input.Move.ID.Int(); !ok {
+		respondFail(c, CodeInvalidParam, "move 必须提供有效的正整数 id")
+		return
+	}
+	if input.Field != nil && input.Field.GameType != "" {
+		if !strings.EqualFold(input.Field.GameType, "singles") && !strings.EqualFold(input.Field.GameType, "doubles") {
+			respondFail(c, CodeInvalidParam, "field.gameType 仅支持 singles 或 doubles")
+			return
+		}
 	}
 
 	result, err := s.svc.CalculateDamage(c.Request.Context(), input)
@@ -63,8 +110,8 @@ func (s *Server) handleBattleDamage(c *gin.Context) {
 	respondOK(c, result)
 }
 
-func (s *Server) handleBattleDamageBatch(c *gin.Context) {
-	var req battleDamageBatchRequest
+func (s *Server) handleBattleDamageQuick(c *gin.Context) {
+	var req service.QuickDamageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		if isMaxBytesErr(err) {
 			respondFail(c, CodePayloadTooLarge, "请求体过大")
@@ -73,30 +120,79 @@ func (s *Server) handleBattleDamageBatch(c *gin.Context) {
 		respondFail(c, CodeInvalidParam, "请求体必须是 JSON 对象")
 		return
 	}
-	if len(req.Items) == 0 {
-		respondFail(c, CodeInvalidParam, "items 不能为空")
+	if req.Mode != "atk" && req.Mode != "def" {
+		respondFail(c, CodeInvalidParam, "mode 必须是 atk 或 def")
 		return
 	}
-	if len(req.Items) > service.MaxBattleBatchSize {
-		respondFail(c, CodeInvalidParam, fmt.Sprintf("单次批量计算最多支持 %d 条", service.MaxBattleBatchSize))
+	if req.SeasonID <= 0 {
+		respondFail(c, CodeInvalidParam, "seasonId 必须是正整数")
 		return
+	}
+	if req.Format != "double" && req.Format != "single" {
+		respondFail(c, CodeInvalidParam, "format 必须是 double 或 single")
+		return
+	}
+	if _, ok := req.PokemonID.Int(); !ok {
+		respondFail(c, CodeInvalidParam, "pokemonId 必须是正整数")
+		return
+	}
+	if req.FormID != "" {
+		if _, ok := req.FormID.Int(); !ok {
+			respondFail(c, CodeInvalidParam, "formId 必须是正整数")
+			return
+		}
+	}
+	if req.Limit < 0 || req.Limit > service.MaxQuickCalcLimit {
+		respondFail(c, CodeInvalidParam, fmt.Sprintf("limit 必须在 1..%d 之间", service.MaxQuickCalcLimit))
+		return
+	}
+	if req.Self != nil {
+		if req.Self.NatureID != nil && (*req.Self.NatureID < 1 || *req.Self.NatureID > 25) {
+			respondFail(c, CodeInvalidParam, "self.natureId 必须在 1..25 之间")
+			return
+		}
+		if req.Self.AbilityID != nil && *req.Self.AbilityID != "" {
+			if _, ok := req.Self.AbilityID.Int(); !ok {
+				respondFail(c, CodeInvalidParam, "self.abilityId 必须是正整数")
+				return
+			}
+		}
+		if req.Self.ItemID != nil && *req.Self.ItemID != "" {
+			if _, ok := req.Self.ItemID.Int(); !ok {
+				respondFail(c, CodeInvalidParam, "self.itemId 必须是正整数")
+				return
+			}
+		}
+		if msg := validateSPsTable(req.Self.SPs); msg != "" {
+			respondFail(c, CodeInvalidParam, msg)
+			return
+		}
+		if req.Self.MoveIDs != nil {
+			if len(*req.Self.MoveIDs) > service.MaxQuickSelfMoves {
+				respondFail(c, CodeInvalidParam, fmt.Sprintf("self.moveIds 最多支持 %d 个招式", service.MaxQuickSelfMoves))
+				return
+			}
+			for _, mid := range *req.Self.MoveIDs {
+				if _, ok := mid.Int(); !ok {
+					respondFail(c, CodeInvalidParam, "self.moveIds 中的招式 ID 必须是正整数")
+					return
+				}
+			}
+		}
 	}
 
-	results, err := s.svc.CalculateDamageBatch(c.Request.Context(), req.Items)
+	result, err := s.svc.CalculateQuickDamage(c.Request.Context(), req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			respondFail(c, CodeServiceUnavailable, "批量伤害计算超时或已取消")
+			respondFail(c, CodeServiceUnavailable, "速算超时或已取消")
 			return
 		}
 		if errors.Is(err, service.ErrBattleInternal) {
-			respondInternalError(c, "CalculateDamageBatch", err)
+			respondInternalError(c, "CalculateQuickDamage", err)
 			return
 		}
 		respondFail(c, CodeBusinessError, err.Error())
 		return
 	}
-	if results == nil {
-		results = make([]service.DamageCalcBatchItemResult, 0)
-	}
-	respondOK(c, gin.H{"list": results})
+	respondOK(c, result)
 }

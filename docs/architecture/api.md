@@ -13,7 +13,7 @@
 - **未知路由**：HTTP `200`，统一错误信封 `{"code":40400,"msg":"接口不存在","data":null}`。
 - **CORS**：`ALLOWED_ORIGINS` 逗号分隔，默认 `*`。允许方法 `GET, HEAD, POST, DELETE, OPTIONS`。
 - **Gzip**：全局开启；排除图片后缀与 `/image-proxy`、`/api/image-proxy`。
-- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /battle/damage/batch`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
+- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /battle/damage/quick`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
 - **请求体与分页保护**：`POST` / `PUT` / `PATCH` 请求体大小上限 `2 MiB`（超限返回 HTTP `200` + `code: 41300`）；所有列表接口显式传入的 `limit` 钳制在 `1..200`，负 `offset` 钳制为 `0`（未传 `limit` 仍按既有契约返回当前筛选下的全部行）；`POST /resolve-names` 每类数组上限 `200` 条。
 - **零值省略**：带 `omitempty` 的字段在零值时不出现。文档里的示例展示有值形态。
 - **资源定位**：宝可梦、招式、特性、道具的详情 `:id` 接受正整数主键或精确中文名 `name_zh`。列表定位接口（`/position`、反查）的 `:id` 必须是正整数。
@@ -118,7 +118,7 @@
 | 场地 | `GET /field-effects` | `{ list: FieldEffectSummary[] }` |
 | | `GET /field-effects/:id` | `FieldEffectDetail` \| `null` |
 | 对战 | `POST /battle/damage` | `DamageCalcResult` |
-| | `POST /battle/damage/batch` | `{ list: DamageCalcBatchItemResult[] }` |
+| | `POST /battle/damage/quick` | `QuickDamageResult` |
 | 名称解析 | `POST /resolve-names` | `ResolveNamesResponse` |
 | 图片 | `GET` / `HEAD /image-proxy` | 图片字节，非 JSON |
 
@@ -556,32 +556,31 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 ### 5.1 `POST /battle/damage`
 
-`Content-Type: application/json`。ID 字段（`FlexID`）接受 JSON 数字或字符串，如 `25` 或 `"25"`。
+`Content-Type: application/json`。**纯 ID 契约**：所有实体（宝可梦、形态、特性、道具、招式、性格）均以 ID 传递，不再接受名称字符串；后端在 `service/battle.go` 中按 ID 批量查库/缓存同时还原引擎英文名与展示中文名。ID 字段（`FlexID`）接受 JSON 正整数或数字字符串（如 `25` 或 `"25"`）。
 
 **请求体 DamageCalcInput**
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `generation` | number | 是 | 0–9 |
-| `attacker` | PokemonCalcInput | 是 | 须有 `pokemonId` 或 `name` |
+| `generation` | number | 是 | `0..9`（`0` 为 Champions） |
+| `attacker` | PokemonCalcInput | 是 | 须提供有效正整数 `pokemonId` |
 | `defender` | PokemonCalcInput | 是 | 同上 |
-| `move` | MoveCalcInput | 是 | 须有 `id` 或 `name` |
-| `field` | FieldCalcInput | | 省略则按空场地 |
+| `move` | MoveCalcInput | 是 | 须提供有效正整数 `id` |
+| `field` | FieldCalcInput | | 省略则按单打空场地 |
 
 **PokemonCalcInput**（攻防共用）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `pokemonId` | string \| number | 物种 ID |
-| `formId` | string \| number | 建议始终传入 |
-| `name` | string | 中文名或可解析英文名 |
-| `level` | number | |
-| `nature` | string | 性格 |
-| `abilityId` / `ability` | ID / string | 特性 |
+| `pokemonId` | string \| number | 必填，正整数物种 ID |
+| `formId` | string \| number | 可选正整数形态 ID（省略时取默认形态） |
+| `level` | number | 可选，`1..100`（默认 `50`） |
+| `natureId` | number | 可选，`1..25` 性格 ID（省略或 `0` 默认 `13` 认真） |
+| `abilityId` | string \| number | 可选正整数特性 ID |
 | `abilityOn` | boolean? | |
-| `itemId` / `item` | ID / string | 道具 |
+| `itemId` | string \| number | 可选正整数道具 ID |
 | `gender` | string | |
-| `evs` / `ivs` / `boosts` | StatsTable | 六维，字段均可选：`hp` `atk` `def` `spa` `spd` `spe` |
+| `evs` / `ivs` / `boosts` | BattleStatsTable | 六维，字段均可选：`hp` `atk` `def` `spa` `spd` `spe` |
 | `curHP` | number? | |
 | `status` | string | |
 | `toxicCounter` | number | |
@@ -589,12 +588,12 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `isDynamaxed` | boolean | |
 | `alliesFainted` | number? | |
 | `boostedStat` | string | |
-| `overrides.baseStats` | StatsTable | 覆盖种族值 |
+| `overrides.baseStats` | BattleStatsTable | 覆盖种族值 |
 | `overrides.types` | string[] | 覆盖属性 |
 
-**MoveCalcInput**：`id`、`name`、`isCrit`、`hits?`、`timesUsed?`、`timesUsedWithMetronome?`、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`、`overrides.type`、`overrides.category`。
+**MoveCalcInput**：`id`（必填正整数）、`isCrit`、`hits?`、`timesUsed?`、`timesUsedWithMetronome?`、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`、`overrides.type`、`overrides.category`。
 
-**FieldCalcInput**：`gameType`（`Singles` / `Doubles`，不区分大小写）、`weather`、`terrain`、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
+**FieldCalcInput**：`gameType`（`singles` / `doubles`，不区分大小写）、`weather`、`terrain`、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
 
 **SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`。
 
@@ -607,36 +606,40 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `minPercent` / `maxPercent` | number | 相对防守方 HP 的百分比 |
 | `defenderHp` | number | |
 | `description` | string | 英文描述 |
-| `descriptionZh` | string | 中文描述 |
+| `descriptionZh` | string | 中文描述（实体中文名均由后端按 ID 还原） |
 | `damageRolls` | number[] | 16 档乱数 |
 | `breakdown.typeEffectiveness` | number | |
 | `breakdown.stab` | boolean | |
 | `breakdown.factors` | DamageFactor[] | `name` `effect` `value?` `category` |
 
-非 JSON 对象：`400` `请求体必须是 JSON 对象`。缺必填字段：`400` `缺少必填字段：generation, attacker, defender, move`。攻/防都没有 `pokemonId` 与 `name`，或 `move` 没有 `id` 与 `name`，或传入 ID/名称无法解析出有效宝可梦/招式：`400` 对应中文提示。计算失败：`400`，`error` 为引擎错误原文。计算超时或客户端断开：`504`。
+错误信封均为 HTTP `200`：非 JSON/参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；未找到实体或引擎业务异常 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
 
-### 5.1.1 `POST /battle/damage/batch`
+### 5.1.1 `POST /battle/damage/quick`
 
-`Content-Type: application/json`。单次批量执行 `1..64` 条伤害计算，后端复用单个有界 `goja` VM 槽位顺序计算，单条失败不中断整批。
+`Content-Type: application/json`。收口后的 Champions 攻/守主流速算接口（原泛用 `POST /battle/damage/batch` 已下线）。前端仅需传当前宝可梦 `pokemonId`（及可选 `formId`）与赛季赛制，后端自动批量查库拉取我方及赛季 TOP `limit` 主流对手配置，复用单个有界 `goja` VM 槽位完成全量算伤与 KO 判定。
 
-**请求体**
+**请求体 QuickDamageRequest**
 
-```json
-{
-  "items": [
-    { "generation": 0, "attacker": { ... }, "defender": { ... }, "move": { ... }, "field": { "gameType": "doubles" } }
-  ]
-}
-```
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `mode` | string | 是 | `"atk"`（进攻速算）或 `"def"`（防守速算） |
+| `seasonId` | number | 是 | Champions 赛季正整数 ID |
+| `format` | string | 是 | `"double"` 或 `"single"` |
+| `pokemonId` | string \| number | 是 | 当前宝可梦正整数 ID |
+| `formId` | string \| number | | 可选正整数形态 ID（省略取默认形态） |
+| `limit` | number | | 可选主流对手数，`1..16`（默认 `10`） |
+| `self` | QuickDamageSelfOverrides | | 可选我方手调配装覆盖（纯 ID/数值：`natureId`、`abilityId`、`itemId`、`sps`、`moveIds`；不传则由后端按使用率自动组装） |
 
-**成功 `200` 的 `data`：`{ list: DamageCalcBatchItemResult[] }`**（`list` 长度与顺序和输入 `items` 一一对应）：
+**成功 `200` 的 `data`：QuickDamageResult**
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `data` | DamageCalcResult? | 该条计算成功时返回 |
-| `error` | string? | 该条校验或计算失败时的错误提示 |
+| `mode` / `format` | string | 与入参一致 |
+| `rows` | QuickDamageRow[] | 逐个主流对手结果（含 `pokemonId`、`formId`、`nameZh`、`rank`、`imageUrl`、`opponentSet`、`best`、`moves`、`error?`） |
+| `summary` | string | 顶部汇总文案 |
+| `counts` | QuickDamageSummaryCounts | `ohko` / `probable` / `two`（进攻）或 `fatal` / `risk` / `safe`（防守） |
 
-错误信封均为 HTTP `200`：参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；引擎业务错误 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
+错误信封均为 HTTP `200`：参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；无可用对手/未配置招式/引擎业务错误 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
 
 ### 5.2 `POST /resolve-names`
 

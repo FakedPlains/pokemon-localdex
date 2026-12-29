@@ -35,9 +35,9 @@
   - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、图片代理与中间件（仅依赖 `internal/service`，严禁导入 `internal/store` 或 `internal/battle`）。
   - `backend/internal/worker`：定时任务应用装配与插件注册层（`worker.go`、`module.go`、`job_*.go`，支持 `jobs.json` 声明式配置，与 `internal/api` 对称）。
   - `backend/internal/scheduler`：通用多任务 Cron 调度器与运维探针 HTTP 层（`robfig/cron/v3`，按任务独立单飞锁、`/healthz` `/status` `POST /trigger[/{job}]`、优雅停机，零业务耦合）。
-  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步与 `battle.NameLookup` 适配器（单向依赖 `internal/store` 与 `internal/battle`）。
+  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步及伤害计算参数组装/攻守速算（单向依赖 `internal/store` 与 `internal/battle`）。
   - `backend/internal/store`：纯单表 GORM ORM 模型与原子查询层（PostgreSQL 16，全链路锁定 `Asia/Shanghai` 时区，零跨模型调用、零 `internal/battle` 依赖）。
-  - `backend/internal/battle`：纯 Go 伤害计算引擎（内嵌 `goja` + `//go:embed smogon_bundle.js`，通过 `NameLookup` 接口解耦存储）。
+  - `backend/internal/battle`：纯 Goja JS 伤害计算执行引擎（内嵌 `goja` + `//go:embed smogon_bundle.js` + 有界 VM 池，零业务组装与存储依赖）。
   - `backend/internal/crawler`：四层爬虫实现（基础工具 / 解析层 / 写库层 / `source/pokechamdb` / `form_name_rules.json`）。
   - `backend/schema/`：DDL 唯一真实来源（`schema.postgres.sql` + `migrations/`，共 34 张表）。
 - `frontend/`：前端 npm workspace
@@ -57,7 +57,7 @@
 
 ### 1. 职责边界红线
 - 后端严格遵守单向分层：`cmd/api → internal/api → internal/service → internal/store & internal/battle`。不得把 SQL 查询或 `internal/store` 引入 `backend/internal/api`；不得在 `backend/internal/store` 中做跨模型组装或引入 `internal/battle` / `internal/service`。
-- 不得让 `backend/internal/battle` 直接依赖 SQL、HTTP 或磁盘 I/O；唯一入口为 `battle.CalculateDamage(ctx, input, lookup)`。
+- 不得让 `backend/internal/battle` 直接依赖 SQL、HTTP 或磁盘 I/O；只负责与内嵌 JS 引擎交互，对外入口为 `battle.Eval` / `battle.EvalBatch`（参数组装与 ID 解析收口在 `internal/service/battle.go`）。
 - 不得让前端直接访问数据库；Web 请求必须走 `frontend/web/src/utils/api.ts`（`unifiedApi`），小程序必须走 `frontend/miniprogram/src/utils/api.js`。
 - 爬虫严格保持四层隔离：Parser 不写库，Upsert 不解析 HTML，CLI 负责串联管道。
 

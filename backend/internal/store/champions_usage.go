@@ -122,6 +122,21 @@ func (s *Store) ListChampionsUsagePokemon(ctx context.Context, seasonID int, for
 	return rows, err
 }
 
+// ListChampionsUsagePokemonTop fetches the top-ranked Champions usage entries bounded in SQL
+// so quick-calc does not scan an entire season's roster.
+func (s *Store) ListChampionsUsagePokemonTop(ctx context.Context, seasonID int, format string, limit int) ([]ChampionsUsagePokemonModel, error) {
+	tx := s.gdb.WithContext(ctx).
+		Select("id", "pokemon_id", "form_id", "rank").
+		Where("season_id = ? AND format = ? AND event_id = ?", seasonID, format, "").
+		Order("rank ASC, form_id ASC")
+	if limit > 0 {
+		tx = tx.Limit(limit)
+	}
+	var rows []ChampionsUsagePokemonModel
+	err := tx.Find(&rows).Error
+	return rows, err
+}
+
 func (s *Store) FindChampionsUsagePokemon(ctx context.Context, seasonID int, format string, pokemonID int, formID *int) (*ChampionsUsagePokemonModel, error) {
 	tx := s.gdb.WithContext(ctx).Where("season_id = ? AND format = ? AND event_id = ?", seasonID, format, "")
 	if formID != nil && *formID > 0 {
@@ -191,6 +206,101 @@ func (s *Store) ListChampionsUsageEvSpreads(ctx context.Context, usagePokemonID 
 	var rows []ChampionsUsageEvSpreadModel
 	err := s.gdb.WithContext(ctx).Where("usage_pokemon_id = ?", usagePokemonID).Order("rank ASC").Find(&rows).Error
 	return rows, err
+}
+
+func (s *Store) ListChampionsUsageAbilitiesByUsageIDs(ctx context.Context, usageIDs []int) ([]ChampionsUsageAbilityModel, error) {
+	ids := uniqueInts(usageIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]ChampionsUsageAbilityModel, 0, len(ids)*2)
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		var rows []ChampionsUsageAbilityModel
+		if err := s.gdb.WithContext(ctx).
+			Where("usage_pokemon_id IN ?", chunk).
+			Order("usage_pokemon_id ASC, rank ASC").
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
+}
+
+func (s *Store) ListChampionsUsageItemsByUsageIDs(ctx context.Context, usageIDs []int) ([]ChampionsUsageItemModel, error) {
+	ids := uniqueInts(usageIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]ChampionsUsageItemModel, 0, len(ids)*2)
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		var rows []ChampionsUsageItemModel
+		if err := s.gdb.WithContext(ctx).
+			Where("usage_pokemon_id IN ?", chunk).
+			Order("usage_pokemon_id ASC, rank ASC").
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
+}
+
+func (s *Store) ListChampionsUsageNaturesByUsageIDs(ctx context.Context, usageIDs []int) ([]ChampionsUsageNatureModel, error) {
+	ids := uniqueInts(usageIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]ChampionsUsageNatureModel, 0, len(ids)*2)
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		var rows []ChampionsUsageNatureModel
+		if err := s.gdb.WithContext(ctx).
+			Where("usage_pokemon_id IN ?", chunk).
+			Order("usage_pokemon_id ASC, rank ASC").
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
+}
+
+func (s *Store) ListChampionsUsageMovesByUsageIDs(ctx context.Context, usageIDs []int) ([]ChampionsUsageMoveModel, error) {
+	ids := uniqueInts(usageIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]ChampionsUsageMoveModel, 0, len(ids)*4)
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		var rows []ChampionsUsageMoveModel
+		if err := s.gdb.WithContext(ctx).
+			Where("usage_pokemon_id IN ?", chunk).
+			Order("usage_pokemon_id ASC, rank ASC").
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
+}
+
+func (s *Store) ListChampionsUsageEvSpreadsByUsageIDs(ctx context.Context, usageIDs []int) ([]ChampionsUsageEvSpreadModel, error) {
+	ids := uniqueInts(usageIDs)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]ChampionsUsageEvSpreadModel, 0, len(ids)*2)
+	for _, chunk := range chunkInts(ids, inChunkSize) {
+		var rows []ChampionsUsageEvSpreadModel
+		if err := s.gdb.WithContext(ctx).
+			Where("usage_pokemon_id IN ?", chunk).
+			Order("usage_pokemon_id ASC, rank ASC").
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
 }
 
 func (s *Store) ListChampionsUsagePartners(ctx context.Context, usagePokemonID int) ([]ChampionsUsagePartnerModel, error) {

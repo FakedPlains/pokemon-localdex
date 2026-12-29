@@ -144,7 +144,7 @@ func (s *Server) registerRoutes() {
 
 		// Battle
 		g.POST("/battle/damage", s.handleBattleDamage)
-		g.POST("/battle/damage/batch", s.handleBattleDamageBatch)
+		g.POST("/battle/damage/quick", s.handleBattleDamageQuick)
 
 		// Name Resolution
 		g.POST("/resolve-names", s.handleResolveNames)

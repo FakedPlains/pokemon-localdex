@@ -247,7 +247,7 @@ export default function DamagePage() {
 
   // ── 伤害计算（支持双向：calcDirection 决定谁攻谁守） ──
   const handleCalculate = useCallback(async () => {
-    if (!selectedMove || !attacker.pokemonId || !defender.pokemonId) return;
+    if (!selectedMove?.id || !attacker.pokemonId || !defender.pokemonId) return;
 
     const token = calcGuardRef.current.next();
     setCalculating(true);

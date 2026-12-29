@@ -604,7 +604,7 @@ export default function PokemonConfigPanel({
                       type="button"
                       className={"dc-ability-btn" + (isActive ? " dc-ability-btn-active" : "") + (ab.isHidden ? " dc-ability-btn-hidden" : "")}
                       aria-pressed={isActive}
-                      onClick={() => onChange({ ...member, abilityId: ab.id || ab.name, abilityName: ab.name })}
+                      onClick={() => onChange({ ...member, abilityId: ab.id || "", abilityName: ab.name })}
                     >
                       {ab.name}{ab.isHidden ? " (隐)" : ""}
                     </button>

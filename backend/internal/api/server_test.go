@@ -108,12 +108,12 @@ func TestAPIRoutesParity(t *testing.T) {
 		t.Fatalf("missing Access-Control-Allow-Origin header")
 	}
 
-	// POST /api/battle/damage
+	// POST /api/battle/damage (ID-only contract)
 	dmgBody := []byte(`{
 		"generation": 9,
-		"attacker": {"pokemonId": 25, "name": "皮卡丘", "level": 50},
-		"defender": {"pokemonId": 6, "name": "喷火龙", "level": 50},
-		"move": {"name": "十万伏特"}
+		"attacker": {"pokemonId": 25, "level": 50, "natureId": 11},
+		"defender": {"pokemonId": 6, "level": 50, "natureId": 13},
+		"move": {"id": 85}
 	}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/battle/damage", bytes.NewReader(dmgBody))
 	req.Header.Set("Content-Type", "application/json")
@@ -210,51 +210,113 @@ func assertEnvelopeCode(t *testing.T, rec *httptest.ResponseRecorder, wantCode i
 	return env
 }
 
-func TestBattleDamageValidationRejectsMissingMove(t *testing.T) {
+func TestBattleDamageValidationRejectsInvalidIDsAndFields(t *testing.T) {
 	srv := NewServer(nil, Config{})
 	h := srv.Handler()
 
-	body := []byte(`{
-		"generation": 9,
-		"attacker": {"pokemonId": 25, "name": "皮卡丘"},
-		"defender": {"pokemonId": 6, "name": "喷火龙"},
-		"move": {}
-	}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/battle/damage", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	assertEnvelopeCode(t, rec, CodeInvalidParam)
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "missing move id",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{}}`,
+		},
+		{
+			name: "name-only without pokemonId rejected",
+			body: `{"generation":9,"attacker":{"name":"皮卡丘"},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "non-numeric abilityId rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"abilityId":"静电"},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "out-of-range natureId rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"natureId":99},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "invalid generation rejected",
+			body: `{"generation":12,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "invalid gameType rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"gameType":"triples"}}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/battle/damage", bytes.NewReader([]byte(tc.body)))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			assertEnvelopeCode(t, rec, CodeInvalidParam)
+		})
+	}
 }
 
-func TestBattleDamageBatchValidationAndLimits(t *testing.T) {
+func TestBattleDamageQuickValidationAndLimits(t *testing.T) {
 	srv := NewServer(nil, Config{})
 	h := srv.Handler()
 
-	// Unknown route -> HTTP 200 + CodeNotFound
+	// Unknown route & retired /battle/damage/batch -> HTTP 200 + CodeNotFound
 	req404 := httptest.NewRequest(http.MethodGet, "/api/unknown-route", nil)
 	rec404 := httptest.NewRecorder()
 	h.ServeHTTP(rec404, req404)
 	assertEnvelopeCode(t, rec404, CodeNotFound)
 
-	// Empty items -> HTTP 200 + CodeInvalidParam
-	reqEmpty := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader([]byte(`{"items":[]}`)))
-	reqEmpty.Header.Set("Content-Type", "application/json")
-	recEmpty := httptest.NewRecorder()
-	h.ServeHTTP(recEmpty, reqEmpty)
-	assertEnvelopeCode(t, recEmpty, CodeInvalidParam)
+	reqOldBatch := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader([]byte(`{"items":[]}`)))
+	reqOldBatch.Header.Set("Content-Type", "application/json")
+	recOldBatch := httptest.NewRecorder()
+	h.ServeHTTP(recOldBatch, reqOldBatch)
+	assertEnvelopeCode(t, recOldBatch, CodeNotFound)
 
-	// Exceeding MaxBattleBatchSize -> HTTP 200 + CodeInvalidParam
-	items := make([]map[string]any, service.MaxBattleBatchSize+1)
-	for i := range items {
-		items[i] = map[string]any{"generation": 9}
+	quickCases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "invalid mode",
+			body: `{"mode":"both","seasonId":1,"format":"double","pokemonId":25}`,
+		},
+		{
+			name: "missing seasonId",
+			body: `{"mode":"atk","seasonId":0,"format":"double","pokemonId":25}`,
+		},
+		{
+			name: "invalid format",
+			body: `{"mode":"atk","seasonId":1,"format":"triple","pokemonId":25}`,
+		},
+		{
+			name: "missing pokemonId",
+			body: `{"mode":"atk","seasonId":1,"format":"double"}`,
+		},
+		{
+			name: "limit exceeds max",
+			body: `{"mode":"atk","seasonId":1,"format":"double","pokemonId":25,"limit":99}`,
+		},
+		{
+			name: "invalid self natureId",
+			body: `{"mode":"atk","seasonId":1,"format":"double","pokemonId":25,"self":{"natureId":26}}`,
+		},
+		{
+			name: "invalid self sps out of range",
+			body: `{"mode":"atk","seasonId":1,"format":"double","pokemonId":25,"self":{"sps":{"atk":40}}}`,
+		},
+		{
+			name: "too many self moveIds",
+			body: `{"mode":"atk","seasonId":1,"format":"double","pokemonId":25,"self":{"moveIds":[1,2,3,4,5]}}`,
+		},
 	}
-	raw, _ := json.Marshal(map[string]any{"items": items})
-	reqTooMany := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader(raw))
-	reqTooMany.Header.Set("Content-Type", "application/json")
-	recTooMany := httptest.NewRecorder()
-	h.ServeHTTP(recTooMany, reqTooMany)
-	assertEnvelopeCode(t, recTooMany, CodeInvalidParam)
+	for _, tc := range quickCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/battle/damage/quick", bytes.NewReader([]byte(tc.body)))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			assertEnvelopeCode(t, rec, CodeInvalidParam)
+		})
+	}
 
 	// ResolveNames array exceeding maxResolveArrayItems -> HTTP 200 + CodeInvalidParam
 	tooManyMoves := make([]map[string]any, maxResolveArrayItems+1)
@@ -269,14 +331,14 @@ func TestBattleDamageBatchValidationAndLimits(t *testing.T) {
 	assertEnvelopeCode(t, recResolve, CodeInvalidParam)
 
 	// Oversized body (>2 MiB) -> HTTP 200 + CodePayloadTooLarge
-	huge := append(append([]byte(`{"items":[{"name":"`), bytes.Repeat([]byte("a"), maxJSONRequestBodyBytes+1024)...), []byte(`"}]}`)...)
-	reqHuge := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader(huge))
+	huge := append(append([]byte(`{"mode":"atk","pokemonId":"`), bytes.Repeat([]byte("1"), maxJSONRequestBodyBytes+1024)...), []byte(`"}`)...)
+	reqHuge := httptest.NewRequest(http.MethodPost, "/api/battle/damage/quick", bytes.NewReader(huge))
 	reqHuge.Header.Set("Content-Type", "application/json")
 	recHuge := httptest.NewRecorder()
 	h.ServeHTTP(recHuge, reqHuge)
 	assertEnvelopeCode(t, recHuge, CodePayloadTooLarge)
 
-	reqHugeChunked := httptest.NewRequest(http.MethodPost, "/api/battle/damage/batch", bytes.NewReader(huge))
+	reqHugeChunked := httptest.NewRequest(http.MethodPost, "/api/battle/damage/quick", bytes.NewReader(huge))
 	reqHugeChunked.ContentLength = -1
 	reqHugeChunked.Header.Set("Content-Type", "application/json")
 	recHugeChunked := httptest.NewRecorder()

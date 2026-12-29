@@ -1,7 +1,9 @@
 /**
  * Shared damage calculation request/response contracts aligned 1:1 with
- * backend/internal/battle/types.go (`POST /api/battle/damage` and `/battle/damage/batch`).
+ * backend/internal/service/battle.go (`POST /api/battle/damage` and `/battle/damage/quick`).
  */
+
+import { natureNameToId } from "./constants.ts";
 
 export type BattleFlexId = string | number;
 
@@ -13,16 +15,13 @@ export interface DamagePokemonOverrides {
 }
 
 export interface DamagePokemonInput {
-  pokemonId?: BattleFlexId;
+  pokemonId: BattleFlexId;
   formId?: BattleFlexId;
-  name?: string;
   level?: number;
-  nature?: string;
+  natureId?: number;
   abilityId?: BattleFlexId;
-  ability?: string;
   abilityOn?: boolean;
   itemId?: BattleFlexId;
-  item?: string;
   gender?: string;
   evs?: BattleStatsTable;
   ivs?: BattleStatsTable;
@@ -44,8 +43,7 @@ export interface DamageMoveOverrides {
 }
 
 export interface DamageMoveInput {
-  id?: BattleFlexId;
-  name?: string;
+  id: BattleFlexId;
   isCrit?: boolean;
   hits?: number;
   timesUsed?: number;
@@ -103,10 +101,6 @@ export interface DamageCalcRequest {
   field?: DamageFieldInput;
 }
 
-export interface DamageBatchRequest {
-  items: DamageCalcRequest[];
-}
-
 export interface DamageFactor {
   name: string;
   effect: string;
@@ -133,21 +127,86 @@ export interface DamageCalcResult {
   breakdown: DamageBreakdown;
 }
 
-export interface DamageBatchItemResult {
-  data?: DamageCalcResult;
+// ── Quick Meta Damage Calc (`POST /api/battle/damage/quick`) ──
+
+export interface QuickDamageSelfOverrides {
+  natureId?: number;
+  abilityId?: BattleFlexId;
+  itemId?: BattleFlexId;
+  sps?: BattleStatsTable;
+  moveIds?: BattleFlexId[];
+}
+
+export interface QuickDamageRequest {
+  mode: "atk" | "def";
+  seasonId: number;
+  format: "double" | "single";
+  pokemonId: BattleFlexId;
+  formId?: BattleFlexId;
+  limit?: number;
+  self?: QuickDamageSelfOverrides;
+}
+
+export interface QuickDamageKO {
+  n: number;
+  guaranteed: boolean;
+  percent: number | null;
+}
+
+export interface QuickDamageMoveResult {
+  moveId: number;
+  moveName: string;
+  moveType?: string;
+  minPercent: number;
+  maxPercent: number;
+  koText: string;
+  koResult: QuickDamageKO | null;
+}
+
+export interface QuickDamageOpponentSet {
+  itemName?: string;
+  abilityName?: string;
+  nature?: string;
+}
+
+export interface QuickDamageRow {
+  pokemonId: number;
+  formId?: number;
+  nameZh: string;
+  rank?: number;
+  imageUrl?: string;
+  opponentSet?: QuickDamageOpponentSet;
+  best: QuickDamageMoveResult | null;
+  moves: QuickDamageMoveResult[];
   error?: string;
+}
+
+export interface QuickDamageSummaryCounts {
+  ohko: number;
+  probable: number;
+  two: number;
+  fatal: number;
+  risk: number;
+  safe: number;
+}
+
+export interface QuickDamageResult {
+  mode: "atk" | "def";
+  format: "double" | "single";
+  rows: QuickDamageRow[];
+  summary: string;
+  counts: QuickDamageSummaryCounts;
 }
 
 export interface BuildDamagePokemonInputOptions {
   pokemonId?: BattleFlexId | null;
   formId?: BattleFlexId | null;
-  name?: string;
   level?: number;
+  natureId?: number | null;
+  /** Convenience fallback converted to numeric `natureId` via `natureNameToId`; never sent on the wire. */
   nature?: string;
   abilityId?: BattleFlexId | null;
-  ability?: string;
   itemId?: BattleFlexId | null;
-  item?: string;
   evs?: BattleStatsTable;
   ivs?: BattleStatsTable;
   boosts?: BattleStatsTable;
@@ -159,30 +218,39 @@ export interface BuildDamagePokemonInputOptions {
   alliesFainted?: number;
 }
 
+function normalizePositiveId(val: BattleFlexId | null | undefined): string | undefined {
+  if (val == null || val === "") return undefined;
+  const s = String(val).trim();
+  if (!/^[1-9]\d*$/.test(s)) return undefined;
+  return s;
+}
+
 /**
- * Normalizes a frontend member/config object into the shared `DamagePokemonInput`
- * wire format used by both `/battle/damage` and `/battle/damage/batch`.
+ * Normalizes a frontend member/config object into the pure-ID `DamagePokemonInput`
+ * wire format accepted by `POST /battle/damage`.
  */
 export function buildDamagePokemonInput(opts: BuildDamagePokemonInputOptions): DamagePokemonInput {
   const hasNonZeroBoost = Boolean(
     opts.boosts && Object.values(opts.boosts).some((v) => typeof v === "number" && v !== 0),
   );
   const status = opts.status && opts.status !== "none" ? opts.status : "";
+  const resolvedNatureId =
+    (opts.natureId && opts.natureId >= 1 && opts.natureId <= 25 ? opts.natureId : undefined) ??
+    (opts.nature ? natureNameToId(opts.nature) : undefined) ??
+    13;
+
   return {
-    pokemonId: opts.pokemonId != null && opts.pokemonId !== "" ? String(opts.pokemonId) : "",
-    formId: opts.formId != null && opts.formId !== "" ? String(opts.formId) : "",
-    name: opts.name || "",
+    pokemonId: normalizePositiveId(opts.pokemonId) ?? "",
+    formId: normalizePositiveId(opts.formId),
     level: Number(opts.level || 50),
-    nature: opts.nature || "认真",
-    abilityId: opts.abilityId != null && opts.abilityId !== "" ? String(opts.abilityId) : "",
-    ability: opts.ability || "",
-    itemId: opts.itemId != null && opts.itemId !== "" ? String(opts.itemId) : "",
-    item: opts.item || "",
+    natureId: resolvedNatureId,
+    abilityId: normalizePositiveId(opts.abilityId),
+    itemId: normalizePositiveId(opts.itemId),
     evs: opts.evs || {},
     ivs: opts.ivs || {},
     boosts: hasNonZeroBoost ? opts.boosts : undefined,
     curHP: opts.curHP && opts.curHP > 0 ? opts.curHP : undefined,
-    status,
+    status: status || undefined,
     toxicCounter: status === "tox" ? opts.toxicCounter : undefined,
     teraType: opts.teraType && opts.teraType !== "none" ? opts.teraType : undefined,
     isDynamaxed: opts.isDynamaxed || undefined,

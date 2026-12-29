@@ -34,17 +34,14 @@ function emptySide(overrides = {}) {
   };
 }
 
-test("buildDamagePokemonInput normalizes flexible IDs and omits empty optional fields", () => {
+test("buildDamagePokemonInput emits pure IDs and natureId without name fields", () => {
   const out = buildDamagePokemonInput({
     pokemonId: 25,
     formId: null,
-    name: "皮卡丘",
     level: 50,
     nature: "胆小",
     abilityId: 9,
-    ability: "静电",
     itemId: "",
-    item: "",
     evs: { spa: 252, spe: 252 },
     ivs: { hp: 31, atk: 0, def: 31, spa: 31, spd: 31, spe: 31 },
     boosts: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
@@ -53,15 +50,21 @@ test("buildDamagePokemonInput normalizes flexible IDs and omits empty optional f
   });
 
   assert.equal(out.pokemonId, "25");
-  assert.equal(out.formId, "");
+  assert.equal(out.formId, undefined);
+  assert.equal(out.natureId, 11);
   assert.equal(out.abilityId, "9");
+  assert.equal(out.itemId, undefined);
   assert.equal(out.boosts, undefined);
-  assert.equal(out.status, "");
+  assert.equal(out.status, undefined);
   assert.equal(out.teraType, undefined);
   assert.equal(out.curHP, undefined);
+  assert.equal("name" in out, false);
+  assert.equal("ability" in out, false);
+  assert.equal("item" in out, false);
+  assert.equal("nature" in out, false);
 });
 
-test("buildDamageRequest handles Champions SP mode and reverse def direction", () => {
+test("buildDamageRequest handles Champions SP mode, pure IDs, and reverse def direction", () => {
   const state = {
     calcDirection: "def",
     generation: "0",
@@ -99,10 +102,14 @@ test("buildDamageRequest handles Champions SP mode and reverse def direction", (
   assert.equal(payload.generation, 0);
   // Reverse direction swaps defender into realAttacker and converts classic EVs to Champions SPs
   assert.equal(payload.attacker.pokemonId, "25");
+  assert.equal(payload.attacker.natureId, 16);
   assert.equal(payload.attacker.evs?.spa, 32);
   assert.equal(payload.attacker.teraType, "电");
   assert.equal(payload.defender.pokemonId, "6");
+  assert.equal(payload.defender.natureId, 11);
   assert.equal(payload.defender.evs?.spa, 32);
+  assert.equal(payload.move.id, 85);
+  assert.equal("name" in payload.move, false);
   assert.equal(payload.move.isCrit, true);
   assert.equal(payload.field?.attackerSide?.isHelpingHand, true);
   assert.equal(payload.field?.defenderSide?.isReflect, true);

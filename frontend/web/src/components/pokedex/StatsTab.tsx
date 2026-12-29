@@ -252,7 +252,6 @@ export default function StatsTab({
           mode={preview.mode}
           format={battleFormat}
           loading={preview.loading}
-          progress={preview.progress}
           rows={preview.rows}
           summary={preview.summary}
           counts={preview.counts}
@@ -262,7 +261,10 @@ export default function StatsTab({
             mode: preview.mode,
             seasonId: championsSeasonId,
             format: battleFormat,
-            self: selfDamageConfig,
+            pokemonId: detail.id,
+            formId: display.form?.id ?? null,
+            selfOverrides: selfDamageConfig.selfOverrides,
+            fingerprint: currentFingerprint,
           })}
           onClose={preview.reset}
           onSelectPokemon={onSelectPokemon}
