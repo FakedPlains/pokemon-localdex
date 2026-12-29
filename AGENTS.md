@@ -12,7 +12,7 @@
 
 | 任务场景 | 必读文档 | 改动范围 | 必需验证 |
 | --- | --- | --- | --- |
-| **了解全局架构 / 部署调整** | [`docs/architecture/overview.md`](docs/architecture/overview.md) | `Makefile`, `docker-compose.yml`, `deploy/` | 按涉及服务验证 |
+| **了解全局架构 / 部署与网络调整** | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/architecture/deployment.md`](docs/architecture/deployment.md) | `Makefile`, `docker-compose.yml`, `deploy/`, `.github/` | 按涉及服务验证并同步更新 `deployment.md` |
 | **Schema / Store / Service 变更** | [`docs/architecture/database.md`](docs/architecture/database.md), [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) | `backend/schema/`, `backend/internal/store/`, `backend/internal/service/` | `make test-go` |
 | **API 路由 / 中间件 / 图片代理** | [`docs/architecture/api.md`](docs/architecture/api.md) | `backend/internal/api/`, `backend/cmd/api/` | `make test-go` |
 | **Worker 定时任务 / 运维探针** | [`docs/architecture/worker.md`](docs/architecture/worker.md) | `backend/cmd/worker/`, `backend/internal/worker/`, `backend/internal/scheduler/` | `cd backend && go test -v ./internal/worker/... ./internal/scheduler/...` |
@@ -98,6 +98,7 @@
 ### 7. 接口文档与待办同步红线
 - **新增或修改 HTTP API**（路径、query/body、响应字段、状态码）时，同一改动内更新 [`docs/architecture/api.md`](docs/architecture/api.md) 的接口约定；新端点同时补 [`README.md`](README.md)「常用 API 端点」索引。只改内部实现、对外约定不变时不必扩写。
 - **新增或修改定时任务**（任务名、Cron、`params`、`lastRun.result`）或 Worker 探针约定时，同一改动内更新 [`docs/architecture/worker.md`](docs/architecture/worker.md)。
+- **新增或修改部署架构、网络拓扑、网关规则或 CI/CD 工作流**（`deploy/`、`.github/workflows/`、域名/缓存/端口/隔离策略）时，同一改动内更新 [`docs/architecture/deployment.md`](docs/architecture/deployment.md)（涉及全局总览时同步更新 [`docs/architecture/overview.md`](docs/architecture/overview.md) 与 [`README.md`](README.md)），确保文档持续准确、实时可信；同时遵守公开仓库脱敏红线，严禁在文档中写入源站公网 IP、VPS 服务商名、云账号/Zone/Tunnel ID、具体限流数值与豁免表达式或 WAF 内部开关细节。
 - **待办全链路闭环（改造前拉取 + 改造后落盘）**：
   - **开始前拉取（入）**：开始功能、缺陷、数据或架构改动前，阅读 [`docs/backlog/`](docs/backlog/) 下的有效文档（至少 [`INDEX.md`](docs/backlog/INDEX.md)，并打开其中链接到的明细）。与本次需求**一致**的未完成条目纳入本次一并完成，并同步勾选 `INDEX.md` 与对应明细；只是**相似或相关**、范围并不相同的条目，先询问用户是否一并完成，确认前只做用户明确要求的部分。主动认领待办时按 `BUG-*` → `FEAT-*` → `DATA-*` → `ARCH-*` 取最高优先级未完成项。
   - **收尾时落盘（出）**：每次需求开发、缺陷修复或改造收尾时，凡存在以下情形之一，**必须在同一改动内登记回 `docs/backlog/INDEX.md`**（背景较复杂时同步补写对应明细文档）：① 因范围裁剪、分阶段交付或外部条件受限而**遗留未完成**的子项；② 方案讨论中与用户约定**延后/后续进行**的增强项或排期项；③ 改造过程中顺带发现、超出本次范围的新缺陷、技术债或待补验证项。

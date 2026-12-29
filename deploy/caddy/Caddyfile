@@ -1,0 +1,38 @@
+{
+	auto_https disable_redirects
+	# Bind Caddy admin API strictly to container loopback (never exposed to host)
+	# so Docker healthcheck and zero-downtime `caddy reload` work cleanly.
+	admin 127.0.0.1:2019
+}
+
+{$CADDY_DOMAIN:api-cn.pokechampdex.win} {
+	# Self-signed internal CA cert for EdgeOne origin pull (requires EdgeOne origin
+	# TLS verification to allow self-signed certs; replace with DNS-01 or mounted
+	# cert/key if strict origin certificate verification is enabled later).
+	tls internal
+
+	# Reject any direct-to-VPS request missing the EdgeOne rule-injected origin secret header.
+	@unauthorized not header {$ORIGIN_SECRET_HEADER:X-Origin-Secret} {$ORIGIN_SECRET}
+	respond @unauthorized 403
+
+	# Strip reverse proxy server fingerprint header.
+	header -Server
+
+	# Proxy to Go API strictly over Docker edge network (`localdex-edge-net`):
+	# - Strip the origin secret header so it never reaches downstream API/logs.
+	# - Prefer EdgeOne's verified end-user IP (`EO-Connecting-IP`) for X-Forwarded-For &
+	#   X-Real-IP so per-IP /api/image-proxy rate limiting tracks clients instead of edge nodes.
+	@has_eo_ip header EO-Connecting-IP *
+	handle @has_eo_ip {
+		reverse_proxy {$API_UPSTREAM:pokemon-localdex-api:3030} {
+			header_up -{$ORIGIN_SECRET_HEADER:X-Origin-Secret}
+			header_up X-Forwarded-For {http.request.header.EO-Connecting-IP}
+			header_up X-Real-IP {http.request.header.EO-Connecting-IP}
+		}
+	}
+	handle {
+		reverse_proxy {$API_UPSTREAM:pokemon-localdex-api:3030} {
+			header_up -{$ORIGIN_SECRET_HEADER:X-Origin-Secret}
+		}
+	}
+}

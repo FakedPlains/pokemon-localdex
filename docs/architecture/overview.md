@@ -11,14 +11,14 @@ Pokemon LocalDex 是一个面向宝可梦玩家与对战研究者的资料库及
 
 1. **数据源权威可控**：基础资料全部来源于 [52Poké Wiki](https://wiki.52poke.com/)，Champions 排位使用率数据来源于 [pokechamdb.com](https://pokechamdb.com/)。
 2. **前后端完全解耦**：`backend/` 为独立 Go 1.25+ 模块（纯 API + 爬虫 + 迁移工具，零 Node.js 运行时依赖）；`frontend/` 为独立 Node.js 22+ npm workspace（Web SPA + 微信小程序 + 共享类型包）。
-3. **前后端独立部署**：后端在独立 VPS 上通过 Docker Compose（`db` PostgreSQL 16 + `api` Go Gin + `worker` 定时任务）或裸机单二进制 + systemd 部署；Web 前端静态站统一部署至 **Cloudflare Pages**。
+3. **前后端独立部署**：后端在独立 VPS 上通过 Docker Compose 按双网络隔离运行（数据网 `localdex-net`：`db` PostgreSQL 16 + `api` Go Gin + `worker` 定时任务；边缘网 `localdex-edge-net`：`api` + `caddy` + `tunnel`，`api` 不暴露任何宿主机端口）或裸机单二进制 + systemd 部署；Web 前端静态站双线部署至 **Cloudflare Pages**（海外主站）与 **EdgeOne Makers**（国内优化镜像）。
 4. **多端共享统一后端**：Web SPA 与微信小程序均通过同一套 RESTful Go API 获取数据并执行伤害计算。
 
 ### 运行模式对比
 
 | 模式 | 前端 | 后端 API | 数据库 | 适用场景 |
 | --- | --- | --- | --- | --- |
-| **生产模式（Cloudflare Pages + VPS）** | Cloudflare Pages 静态托管（`frontend/dist/`） | VPS Go 独立容器（`localdex-api :3030`） | VPS 独立 PostgreSQL 16 容器（`pg_data` 持久化） | 线上生产部署 |
+| **生产模式（双线 CDN + VPS）** | Cloudflare Pages（`pokechampdex.win`）+ EdgeOne Makers（`cn.pokechampdex.win`） | VPS Go 独立容器（`localdex-api :3030`，仅 Docker 内网暴露） | VPS 独立 PostgreSQL 16 容器（`pg_data` 持久化） | 线上生产部署 |
 | **本地开发（远程测试 PG）** | Vite dev server（`:5173`，代理 `/api`） | `make dev-api`（`:3030`） | VPS 测试库 PostgreSQL 16（SSH 隧道 `127.0.0.1:5433`） | 贴近生产的日常开发与联调 |
 | **小程序模式** | Taro 4.2.0 微信小程序 | Go API（生产/本地） | PostgreSQL 16 | 移动端微信入口 |
 
@@ -65,12 +65,12 @@ pokemon-localdex/
 │   │   └── src/                         10 个页面（4 TabBar + 6 子页）、SafeImage/TypeChip/StatBar 等
 │   └── shared-types/                    共享 TypeScript 类型与常量（@pokemon-localdex/store-types）
 │
-├── deploy/                              VPS 后端生产部署脚本与配置（deploy.sh / db / api / worker / systemd）
+├── deploy/                              VPS 后端生产部署脚本与配置（deploy.sh / db / api / worker / caddy / tunnel / *-ops.sh）
 ├── scripts/                             辅助工具脚本（ensure-db-tunnel.sh / build-smogon-bundle.mjs）
 ├── docs/                                结构化项目文档（见 docs/README.md）
 ├── Makefile                             根目录开发/构建/测试/迁移/Docker 快捷入口
 ├── docker-compose.yml                   本地后端编排（db + api + worker）
-└── .github/workflows/                   按 Tag 前缀拆分 CI/CD（api/worker/backend/frontend/release + rollback + db-ops/worker-trigger）
+└── .github/workflows/                   按 Tag 前缀拆分 CI/CD（api/worker/backend/frontend/release + rollback + db-ops/worker-trigger/caddy-ops/tunnel-ops）
 ```
 
 ---
@@ -155,17 +155,25 @@ Go API Server (Gin, :3030, 内嵌 goja 伤害引擎 + 图片代理)
        └──► 微信小程序 (Taro.request + wsrv.nl 图片代理)
 ```
 
-### 4.2 生产部署拓扑
+### 4.2 生产部署拓扑（双线边缘接入 + VPS 双网络隔离）
 
 ```text
-Cloudflare Pages (pokechampdex.win / pokemon-localdex.pages.dev, runtime-config.js 注入 https://api.pokechampdex.win)
+[海外线] Cloudflare Pages (pokechampdex.win / pokemon-localdex.pages.dev, 注入 https://api.pokechampdex.win)
   └── HTTPS /api/* ──► Cloudflare Edge (Cache Rule 边缘缓存 /api/image-proxy 30 天)
-                         └── Cloudflare Named Tunnel (api.pokechampdex.win, cloudflared 容器 --oom-score-adj=-500)
-                               └── api 容器 (pokemon-localdex-api, Go Gin, :3030, mem_limit 300m / GOMEMLIMIT 210MiB)
-                                     ├── DATABASE_URL ──► db 容器 (postgres:16-alpine, mem_limit 256m, pg_data 卷)
-                                     └── /app/data    ──► api_cache 卷（图片代理磁盘缓存，默认上限 256 MiB）
-VPS 后台定时任务
-  └── worker 容器 (pokemon-localdex-worker, :3031, mem_limit 200m / GOMEMLIMIT 140MiB) ──► db 容器 (postgres:16-alpine)
+                         └── Cloudflare Named Tunnel (pokemon-localdex-tunnel, 仅连 localdex-edge-net, 零宿主机端口, oom_score_adj=-500)
+                               └── http://pokemon-localdex-api:3030
+
+[国内线] EdgeOne Makers (cn.pokechampdex.win, 注入 https://api-cn.pokechampdex.win)
+  └── HTTPS /api/* ──► EdgeOne Edge (边缘缓存 + 规则引擎注入回源密钥头)
+                         └── HTTPS :443 ──► Caddy 容器 (pokemon-localdex-caddy, 仅连 localdex-edge-net, 验密并剥离密钥头, 透传真实客户端 IP)
+                                              └── http://pokemon-localdex-api:3030
+
+[VPS 双网络隔离]
+  ├── 边缘接入网 localdex-edge-net:  pokemon-localdex-tunnel + pokemon-localdex-caddy + pokemon-localdex-api
+  │                                  （网关层与数据库/Worker 完全隔离，api 不绑定任何宿主机端口）
+  └── 数据内网   localdex-net:       pokemon-localdex-api (mem 300m / GOMEMLIMIT 210MiB, /app/data -> api_cache 256MiB)
+                                     + pokemon-localdex-worker (:3031 loopback, mem 200m / GOMEMLIMIT 140MiB)
+                                     + db 容器 (postgres:16-alpine, :5432 loopback, mem 256m, pg_data 卷)
 ```
 
 ### 4.3 环境变量一览
@@ -174,7 +182,7 @@ VPS 后台定时任务
 | --- | --- | --- |
 | **Go API (`backend/cmd/api`)** | `DATABASE_URL` | PostgreSQL 连接串（必填） |
 | | `HOST` / `PORT` | 监听地址与端口，默认 `0.0.0.0:3030` |
-| | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*`（生产建议设为 `https://pokechampdex.win,https://pokemon-localdex.pages.dev`） |
+| | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*`（生产建议设为 `https://pokechampdex.win,https://cn.pokechampdex.win,https://pokemon-localdex.pages.dev`） |
 | | `IMAGE_CACHE_DIR` / `IMAGE_CACHE_MAX_MB` | 图片代理磁盘缓存目录（默认 `data/cache/images`）与容量上限（默认 `256` MiB，超限自动按最久修改时间淘汰） |
 | | `IMAGE_PROXY_MAX_CONCURRENCY` / `IMAGE_PROXY_RATE_LIMIT` | 图片代理全局上游并发信号量（默认 `6`）与按 IP 限流阈值（默认 `30` req/s） |
 | | `BATTLE_VM_POOL_SIZE` | 有界 `goja` 伤害引擎热 VM 池容量，默认 `1`（范围 `1..8`，1C1G 建议保持 `1`） |
@@ -183,6 +191,8 @@ VPS 后台定时任务
 | | `RAW_DIR` | 原始页面缓存目录，默认 `../../backend/data/raw` |
 | **Web 构建 (`frontend/web`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（本地走 Vite dev proxy 时留空；Cloudflare Pages 部署期通过 `runtime-config.js` 注入） |
 | **小程序 (`frontend/miniprogram`)** | `API_BASE_URL` | 编译时注入的后端 API 基址 |
-| **CI/CD (`.github/workflows/{api,worker,frontend,rollback,db-ops,worker-trigger}.yml` + `.github/scripts/{sync-vps-deploy,run-vps-db-ops}.sh`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `PUBLIC_API_BASE_URL` / `CF_PAGES_PROJECT` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | 多 Tag 直接分流触发：`api-v*` 仅构 API、`worker-v*` 仅构 Worker、`backend-v*` 同时触发 `api.yml`+`worker.yml`、`frontend-v*` 测试构建后部署至 Cloudflare Pages（强校验 `PUBLIC_API_BASE_URL` 并注入 `runtime-config.js`）、`release-v*` 同时触发三端全量发布；VPS 操作前通过 `.github/scripts/sync-vps-deploy.sh` 按内容哈希（SHA-256）与执行权限对比，仅增量同步实际变动的顶层脚本与后端服务非敏感配置（无变动自动跳过上传、绝不覆盖 `.env*`）；统一 `db-ops.yml` 支持备份/原子恢复/SQL 语句与仓库 `.sql` 文件执行/容器重启与重新部署（操作前默认留校验快照且保留持久化卷）；正式部署、测试失败放行、服务回滚、数据库运维与定时任务触发均挂 `prd-publish` 审批环境 |
+| **CI/CD (`.github/workflows/{api,worker,frontend,rollback,db-ops,worker-trigger,caddy-ops,tunnel-ops}.yml` + `.github/scripts/{sync-vps-deploy.sh,run-vps-db-ops.sh,inject-web-runtime-config.mjs}`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `PUBLIC_API_BASE_URL` / `CF_PAGES_PROJECT` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` / `EDGEONE_API_BASE_URL` / `EDGEONE_PROJECT_NAME` / `EDGEONE_API_TOKEN` | 多 Tag 直接分流触发：`api-v*` 仅构 API、`worker-v*` 仅构 Worker、`backend-v*` 同时触发 `api.yml`+`worker.yml`、`frontend-v*` 单次构建后分别注入后端基址并部署至 Cloudflare Pages 与 EdgeOne Makers、`release-v*` 同时触发全量发布；VPS 操作前通过 `.github/scripts/sync-vps-deploy.sh` 按内容哈希（SHA-256）与执行权限对比，仅增量同步实际变动的顶层脚本与对应服务非敏感配置（无变动自动跳过上传、绝不覆盖 `.env*`）；`db-ops.yml`、`worker-trigger.yml`、`caddy-ops.yml`、`tunnel-ops.yml` 分别负责数据库、Worker、Caddy 与 Cloudflare Tunnel 的全生命周期运维；正式部署、测试失败放行、服务回滚与运维操作均挂 `prd-publish` 审批环境 |
 
-> 生产部署按组件完全拆分：VPS 后端部署维护在 `deploy/` 下，各自拥有独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像 + systemd）、`deploy/worker/`（GHCR 后台定时任务 worker 镜像 + `jobs.json` + systemd）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | worker | all`、`--name`、`--env-file`、`--tag`）。Web 前端静态站仅部署至 Cloudflare Pages（历史 VPS Web 容器与 GitHub Pages 部署配置已归档至 `archive/frontend-vps-ghpages-deploy` 分支）。
+> **详细网络与运维手册**：完整的双线接入拓扑、双网络隔离清单、安全/缓存边界、CI/CD 变量与零停机无缝切流步骤见 [`deployment.md`](./deployment.md)。
+
+> 生产部署按组件完全拆分：VPS 后端与边缘网关维护在 `deploy/` 下，各自拥有独立的 `docker-compose.yml` 与 `.env`：`deploy/db/`（统一单实例 PostgreSQL 16 模板，通过不同 `-p`/`--name` 与 `--env-file` 独立启动 `prd`/`test` 等多环境实例）、`deploy/api/`（GHCR API 镜像，同时挂载 `localdex-net` 与 `localdex-edge-net`，不暴露宿主机端口）、`deploy/worker/`（GHCR 后台定时任务 worker 镜像 + `jobs.json`）、`deploy/caddy/`（EdgeOne HTTPS 回源反代与回源密钥头鉴权，仅挂载 `localdex-edge-net`）、`deploy/tunnel/`（Cloudflare Named Tunnel，仅挂载 `localdex-edge-net`，零宿主机端口）；统一入口脚本为 `deploy/deploy.sh`（支持 `db | api | worker | caddy | tunnel | all`、`--name`、`--env-file`、`--tag`）。Web 前端静态站双线部署至 Cloudflare Pages 与 EdgeOne Makers（历史 VPS Web 容器与 GitHub Pages 部署配置已归档至 `archive/frontend-vps-ghpages-deploy` 分支）。
