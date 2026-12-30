@@ -14,7 +14,7 @@ func TestBuildEngineRequestAndAssembleResult(t *testing.T) {
 
 	bundle := &battleEntityBundle{
 		forms: map[int]battleEntityNames{
-			601: {NameEn: "Charizard", NameZh: "喷火龙"},
+			601: {PokemonID: 6, NameEn: "Charizard", NameZh: "喷火龙"},
 		},
 		defaultPoke: map[int]battleEntityNames{
 			25:  {NameEn: "Pikachu", NameZh: "皮卡丘"},
@@ -187,5 +187,236 @@ func TestNatureIDMappingAndQuickKOHighlights(t *testing.T) {
 	defSummary, defCounts := computeQuickSummary("def", rows)
 	if defCounts.Fatal != 1 || defCounts.Risk != 2 || defCounts.Safe != 1 || !strings.Contains(defSummary, "致命 1") {
 		t.Fatalf("unexpected def summary: %q %+v", defSummary, defCounts)
+	}
+}
+
+func TestBattleOwnershipStrictLookupAndMissingEntities(t *testing.T) {
+	gen9 := 9
+	bundle := &battleEntityBundle{
+		forms: map[int]battleEntityNames{
+			601: {PokemonID: 6, NameEn: "Charizard", NameZh: "喷火龙"},
+		},
+		defaultPoke: map[int]battleEntityNames{
+			25: {PokemonID: 25, NameEn: "Pikachu", NameZh: "皮卡丘"},
+		},
+		abilities: map[int]battleEntityNames{
+			37: {NameEn: "Huge Power", NameZh: "大力士"},
+		},
+		items: map[int]battleEntityNames{
+			270: {NameEn: "Life Orb", NameZh: "生命宝珠"},
+		},
+		moves: map[int]battleEntityNames{
+			85: {NameEn: "Thunderbolt", NameZh: "十万伏特"},
+		},
+	}
+
+	// 1. Invalid formId must NOT silently fallback to defaultPoke
+	_, _, err := buildEngineRequest(DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{PokemonID: "25", FormID: "999999"},
+		Defender:   &PokemonCalcInput{PokemonID: "6", FormID: "601"},
+		Move:       &MoveCalcInput{ID: "85"},
+	}, bundle)
+	if err == nil || !strings.Contains(err.Error(), "未找到攻击方形态") {
+		t.Fatalf("expected invalid formId error without fallback, got: %v", err)
+	}
+
+	// 2. Mismatched formId -> pokemonId ownership rejected
+	_, _, err = buildEngineRequest(DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{PokemonID: "25", FormID: "601"},
+		Defender:   &PokemonCalcInput{PokemonID: "6", FormID: "601"},
+		Move:       &MoveCalcInput{ID: "85"},
+	}, bundle)
+	if err == nil || !strings.Contains(err.Error(), "不属于宝可梦") {
+		t.Fatalf("expected formId ownership mismatch error, got: %v", err)
+	}
+
+	// 3. Missing abilityId / itemId rejected instead of silently ignored
+	_, _, err = buildEngineRequest(DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{PokemonID: "25", AbilityID: "999999"},
+		Defender:   &PokemonCalcInput{PokemonID: "6", FormID: "601"},
+		Move:       &MoveCalcInput{ID: "85"},
+	}, bundle)
+	if err == nil || !strings.Contains(err.Error(), "未找到攻击方特性") {
+		t.Fatalf("expected missing ability error, got: %v", err)
+	}
+	_, _, err = buildEngineRequest(DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{PokemonID: "25"},
+		Defender:   &PokemonCalcInput{PokemonID: "6", FormID: "601", ItemID: "888888"},
+		Move:       &MoveCalcInput{ID: "85"},
+	}, bundle)
+	if err == nil || !strings.Contains(err.Error(), "未找到防守方道具") {
+		t.Fatalf("expected missing item error, got: %v", err)
+	}
+
+	// 4. SideInput converted to independent map[string]any
+	engReq, _, err := buildEngineRequest(DamageCalcInput{
+		Generation: &gen9,
+		Attacker:   &PokemonCalcInput{PokemonID: "25"},
+		Defender:   &PokemonCalcInput{PokemonID: "6", FormID: "601"},
+		Move:       &MoveCalcInput{ID: "85"},
+		Field: &FieldCalcInput{
+			Weather:      "SUN",
+			Terrain:      "Electric",
+			AttackerSide: &SideInput{IsHelpingHand: true},
+			DefenderSide: &SideInput{IsLightScreen: true, Spikes: 2},
+		},
+	}, bundle)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if engReq.FieldOpts["weather"] != "Sun" || engReq.FieldOpts["terrain"] != "Electric" {
+		t.Fatalf("expected case-insensitive weather/terrain mapping, got %+v", engReq.FieldOpts)
+	}
+	if _, ok := engReq.FieldOpts["defenderSide"].(map[string]any); !ok {
+		t.Fatalf("expected defenderSide to be map[string]any, got %T", engReq.FieldOpts["defenderSide"])
+	}
+}
+
+func TestQuickKOStatefulMechanicsRankingAndErrorSummary(t *testing.T) {
+	// 1. Focus Sash prevents OHKO -> guaranteed 2HKO
+	sashKO := evaluateQuickKO(&battle.EngineResponse{
+		Min: 200, Max: 240, DefenderHP: 150,
+		DamageRolls: []int{200, 202, 204, 206, 208, 210, 212, 214, 216, 218, 220, 222, 224, 226, 228, 240},
+		MoveHits:    1,
+	}, quickKOContext{DefItemEn: "Focus Sash", MoveNameEn: "Thunderbolt"})
+	if sashKO == nil || sashKO.N != 2 || !sashKO.Guaranteed {
+		t.Fatalf("Focus Sash should turn OHKO into guaranteed 2HKO, got: %+v", sashKO)
+	}
+
+	// 2. Multiscale halves hit 1 only; hit 2 deals full damage -> guaranteed 2HKO (60 + 120 = 180 >= 160)
+	msKO := evaluateQuickKO(&battle.EngineResponse{
+		Min: 60, Max: 65, DefenderHP: 160,
+		DamageRolls: []int{60, 60, 61, 61, 61, 62, 62, 62, 63, 63, 63, 64, 64, 64, 65, 65},
+		MoveHits:    1,
+	}, quickKOContext{DefAbilityEn: "Multiscale", MoveNameEn: "Ice Beam"})
+	if msKO == nil || msKO.N != 2 || !msKO.Guaranteed {
+		t.Fatalf("Multiscale should un-halve hit 2 for guaranteed 2HKO, got: %+v", msKO)
+	}
+
+	// 3. Sitrus Berry heals 25% HP once at <=50% -> turns 2HKO (85*2=170 >= 160) into 3HKO (160-85+40=115 > 85)
+	sitrusKO := evaluateQuickKO(&battle.EngineResponse{
+		Min: 85, Max: 85, DefenderHP: 160,
+		DamageRolls: []int{85, 85, 85, 85, 85, 85, 85, 85, 85, 85, 85, 85, 85, 85, 85, 85},
+		MoveHits:    1,
+	}, quickKOContext{DefItemEn: "Sitrus Berry", MoveNameEn: "Earthquake"})
+	if sitrusKO == nil || sitrusKO.N != 3 || !sitrusKO.Guaranteed {
+		t.Fatalf("Sitrus Berry should turn 85-dmg vs 160HP into guaranteed 3HKO, got: %+v", sitrusKO)
+	}
+
+	// 4. pickBestQuickMove: N=150 damaging move beats immune/error, and higher KO percent wins tie
+	pHigh, pLow := 87.5, 12.5
+	bestChip := pickBestQuickMove([]QuickDamageMoveResult{
+		{MoveID: 1, KoResult: nil, failed: true},
+		{MoveID: 2, KoResult: nil},
+		{MoveID: 3, MaxPercent: 0.7, KoResult: &QuickDamageKO{N: 150, Guaranteed: false}},
+	})
+	if bestChip == nil || bestChip.MoveID != 3 {
+		t.Fatalf("expected N=150 damaging move to beat nil KoResult, got %+v", bestChip)
+	}
+	bestPct := pickBestQuickMove([]QuickDamageMoveResult{
+		{MoveID: 10, MaxPercent: 55.0, KoResult: &QuickDamageKO{N: 2, Guaranteed: false, Percent: &pLow}},
+		{MoveID: 11, MaxPercent: 54.0, KoResult: &QuickDamageKO{N: 2, Guaranteed: false, Percent: &pHigh}},
+	})
+	if bestPct == nil || bestPct.MoveID != 11 {
+		t.Fatalf("expected higher KO percent to win over slightly higher maxPercent, got %+v", bestPct)
+	}
+
+	// 5. Failed / missing-usage rows must NOT be counted as Safe in def summary
+	_, defCounts := computeQuickSummary("def", []QuickDamageRow{
+		{Error: "无使用率配置"},
+		{Best: &QuickDamageMoveResult{KoText: "未找到防守方宝可梦", failed: true}},
+		{Best: &QuickDamageMoveResult{KoText: "无法击杀", KoResult: nil}}, // genuine immunity -> Safe
+	})
+	if defCounts.Safe != 1 {
+		t.Fatalf("expected only genuine immune row counted as Safe (1), got %+v", defCounts)
+	}
+}
+
+func TestChineseDescriptionAndBreakdownAccuracy(t *testing.T) {
+	// 1. Negative EV ("0- Atk"), KO after clauses, and digit-containing entity names stay intact
+	if got := evDescToZh("0- Atk"); got != "0- 攻击" {
+		t.Fatalf("evDescToZh(0- Atk) = %q, want %q", got, "0- 攻击")
+	}
+	if got := translateKoChance("guaranteed OHKO after Stealth Rock"); got != "确定一击必杀（计入隐形岩后）" {
+		t.Fatalf("translateKoChance(OHKO after SR) = %q", got)
+	}
+	if got := translateKoChance("68.8% chance to 2HKO after Leftovers recovery"); got != "68.8%概率两次击杀（计入吃剩的东西回复后）" {
+		t.Fatalf("translateKoChance(2HKO after Leftovers) = %q", got)
+	}
+
+	desc := buildChineseDescription(&battle.EngineResponse{
+		Min: 80, Max: 95, MinPercent: 50, MaxPercent: 59.4,
+		KoText: "guaranteed 2HKO after Stealth Rock",
+		RawDesc: battle.RawDesc{
+			AttackEVs:  "0- Atk",
+			MoveBP:     100,
+			MoveType:   "Electric",
+			DefenderTera: "Ground",
+		},
+	}, resolvedCalcContext{
+		AtkNameZh:  "多边兽2",
+		DefNameZh:  "基格尔德-10%形态",
+		MoveNameZh: "1000万伏特",
+	})
+	if !strings.Contains(desc, "多边兽2") || !strings.Contains(desc, "基格尔德-10%形态") || !strings.Contains(desc, "1000万伏特") {
+		t.Fatalf("entity names were mangled in Chinese description: %q", desc)
+	}
+	if !strings.Contains(desc, "0- 攻击") || !strings.Contains(desc, "确定两次击杀（计入隐形岩后）") {
+		t.Fatalf("expected translated negative EV and KO clause, got: %q", desc)
+	}
+
+	// 2. Breakdown mechanics: Tera STAB + Adaptability (x2.25), Harsh Sunshine vs Water (x0),
+	//    Gen 7 Terrain (x1.5), Grassy Terrain does NOT halve Earth Power, Gen 5 Crit (x2), DefenderTera
+	bd1 := buildBreakdown(&battle.EngineResponse{
+		MoveType:          "Water",
+		MoveCategory:      "Special",
+		AttackerTypes:     []string{"Water"},
+		DefenderTypes:     []string{"Fire"},
+		TypeEffectiveness: 2,
+		HasStab:           true,
+		RawDesc: battle.RawDesc{
+			AttackerTera:    "Water",
+			DefenderTera:    "Grass",
+			AttackerAbility: "Adaptability",
+			Weather:         "Harsh Sunshine",
+			IsCritical:      true,
+			IsBeadsOfRuin:   true,
+		},
+	}, resolvedCalcContext{Generation: 9, AtkAbilityEn: "Adaptability"})
+
+	findFactor := func(bd DamageBreakdown, name string) *DamageFactor {
+		for i := range bd.Factors {
+			if bd.Factors[i].Name == name {
+				return &bd.Factors[i]
+			}
+		}
+		return nil
+	}
+	if f := findFactor(bd1, "本属性加成"); f == nil || f.Value != "×2.25" {
+		t.Fatalf("expected Tera+Adaptability STAB ×2.25, got %+v", f)
+	}
+	if f := findFactor(bd1, "大日照"); f == nil || f.Value != "×0" {
+		t.Fatalf("expected Harsh Sunshine vs Water ×0, got %+v", f)
+	}
+	if f := findFactor(bd1, "灾祸之珠"); f == nil || f.Value != "特防×0.75" {
+		t.Fatalf("expected Beads of Ruin value 特防×0.75, got %+v", f)
+	}
+	if f := findFactor(bd1, "防守太晶(草)"); f == nil {
+		t.Fatalf("expected DefenderTera factor, got %+v", bd1.Factors)
+	}
+
+	bdGen7 := buildBreakdown(&battle.EngineResponse{
+		MoveType: "Ground",
+		RawDesc:  battle.RawDesc{Terrain: "Grassy", IsCritical: true},
+	}, resolvedCalcContext{Generation: 5, MoveNameEn: "Earth Power"})
+	if f := findFactor(bdGen7, "青草场地"); f != nil {
+		t.Fatalf("Grassy Terrain must NOT mark Earth Power as halved, got %+v", f)
+	}
+	if f := findFactor(bdGen7, "暴击"); f == nil || f.Value != "×2" {
+		t.Fatalf("Gen 5 Crit should be ×2, got %+v", f)
 	}
 }

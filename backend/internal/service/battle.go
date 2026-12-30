@@ -239,8 +239,18 @@ var statusMap = map[string]string{
 }
 
 type battleEntityNames struct {
-	NameEn string
-	NameZh string
+	PokemonID int // populated for form entries to validate formId -> pokemonId ownership
+	NameEn    string
+	NameZh    string
+}
+
+type battleFormMeta struct {
+	ID             int
+	PokemonID      int
+	NameEn         string
+	NameZh         string
+	IsDefault      bool
+	RequiredItemID int
 }
 
 type battleEntityQuery struct {
@@ -298,8 +308,7 @@ func (s *Service) CalculateDamage(ctx context.Context, input DamageCalcInput) (*
 	collectSideIDs := func(p *PokemonCalcInput) {
 		if fid, ok := p.FormID.Int(); ok {
 			q.formIDs = append(q.formIDs, fid)
-		}
-		if pid, ok := p.PokemonID.Int(); ok {
+		} else if pid, ok := p.PokemonID.Int(); ok {
 			q.pokemonIDs = append(q.pokemonIDs, pid)
 		}
 		if aid, ok := p.AbilityID.Int(); ok {
@@ -410,10 +419,12 @@ func buildPokemonOpts(poke *PokemonCalcInput, abilityEn, itemEn string) map[stri
 		opts["curHP"] = *poke.CurHP
 	}
 	if poke.Status != "" {
-		if mapped := statusMap[poke.Status]; mapped != "" {
+		statusKey := strings.ToLower(strings.TrimSpace(poke.Status))
+		mapped := firstNonEmpty(statusMap[statusKey], statusMap[poke.Status])
+		if mapped != "" {
 			opts["status"] = mapped
 		}
-		if poke.Status == "tox" || poke.Status == "剧毒" {
+		if mapped == "tox" {
 			opts["toxicCounter"] = poke.ToxicCounter
 		}
 	}
@@ -490,6 +501,122 @@ func buildMoveOpts(move *MoveCalcInput, attacker *PokemonCalcInput, atkNameEn, a
 	return moveOpts
 }
 
+func buildSideOpts(side *SideInput) map[string]any {
+	if side == nil {
+		return nil
+	}
+	m := make(map[string]any, 6)
+	if side.IsSR {
+		m["isSR"] = true
+	}
+	if side.Spikes > 0 {
+		m["spikes"] = side.Spikes
+	}
+	if side.Steelsurge {
+		m["steelsurge"] = true
+	}
+	if side.IsReflect {
+		m["isReflect"] = true
+	}
+	if side.IsLightScreen {
+		m["isLightScreen"] = true
+	}
+	if side.IsAuroraVeil {
+		m["isAuroraVeil"] = true
+	}
+	if side.IsProtected {
+		m["isProtected"] = true
+	}
+	if side.IsSeeded {
+		m["isSeeded"] = true
+	}
+	if side.IsSaltCured {
+		m["isSaltCured"] = true
+	}
+	if side.IsForesight {
+		m["isForesight"] = true
+	}
+	if side.IsCharge {
+		m["isCharge"] = true
+	}
+	if side.IsFireBoost {
+		m["isFireBoost"] = true
+	}
+	if side.IsTailwind {
+		m["isTailwind"] = true
+	}
+	if side.IsHelpingHand {
+		m["isHelpingHand"] = true
+	}
+	if side.IsFlowerGift {
+		m["isFlowerGift"] = true
+	}
+	if side.IsPowerTrick {
+		m["isPowerTrick"] = true
+	}
+	if side.IsSteelySpirit {
+		m["isSteelySpirit"] = true
+	}
+	if side.IsFriendGuard {
+		m["isFriendGuard"] = true
+	}
+	if side.IsBattery {
+		m["isBattery"] = true
+	}
+	if side.IsPowerSpot {
+		m["isPowerSpot"] = true
+	}
+	if side.IsSwitching != "" {
+		m["isSwitching"] = side.IsSwitching
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
+func resolveWeatherEn(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if w, ok := weatherKeyToEn[raw]; ok {
+		return w
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "sun":
+		return "Sun"
+	case "rain":
+		return "Rain"
+	case "sand", "sandstorm":
+		return "Sand"
+	case "snow":
+		return "Snow"
+	case "hail":
+		return "Hail"
+	case "harshsunlight", "harsh sunshine", "harsh_sunlight":
+		return "Harsh Sunshine"
+	case "heavyrain", "heavy rain", "heavy_rain":
+		return "Heavy Rain"
+	case "strongwinds", "strong winds", "strong_winds":
+		return "Strong Winds"
+	default:
+		return ""
+	}
+}
+
+func resolveTerrainEn(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if t, ok := terrainKeyToEn[raw]; ok {
+		return t
+	}
+	if t, ok := terrainKeyToEn[strings.ToLower(strings.TrimSpace(raw))]; ok {
+		return t
+	}
+	return ""
+}
+
 func buildFieldOpts(field *FieldCalcInput) (map[string]any, bool) {
 	fieldOpts := map[string]any{"gameType": "Singles"}
 	if field == nil {
@@ -499,10 +626,10 @@ func buildFieldOpts(field *FieldCalcInput) (map[string]any, bool) {
 	if isDoubles {
 		fieldOpts["gameType"] = "Doubles"
 	}
-	if w, ok := weatherKeyToEn[field.Weather]; ok {
+	if w := resolveWeatherEn(field.Weather); w != "" {
 		fieldOpts["weather"] = w
 	}
-	if t, ok := terrainKeyToEn[field.Terrain]; ok {
+	if t := resolveTerrainEn(field.Terrain); t != "" {
 		fieldOpts["terrain"] = t
 	}
 	fieldOpts["isGravity"] = field.IsGravity
@@ -512,37 +639,45 @@ func buildFieldOpts(field *FieldCalcInput) (map[string]any, bool) {
 	fieldOpts["isTabletsOfRuin"] = field.IsTabletsOfRuin
 	fieldOpts["isSwordOfRuin"] = field.IsSwordOfRuin
 	fieldOpts["isVesselOfRuin"] = field.IsVesselOfRuin
-	if field.AttackerSide != nil {
-		fieldOpts["attackerSide"] = field.AttackerSide
+	if side := buildSideOpts(field.AttackerSide); side != nil {
+		fieldOpts["attackerSide"] = side
 	}
-	if field.DefenderSide != nil {
-		fieldOpts["defenderSide"] = field.DefenderSide
+	if side := buildSideOpts(field.DefenderSide); side != nil {
+		fieldOpts["defenderSide"] = side
 	}
 	return fieldOpts, isDoubles
 }
 
-func (b *battleEntityBundle) lookupPokemon(poke *PokemonCalcInput) (battleEntityNames, bool) {
-	if fid, ok := poke.FormID.Int(); ok {
-		if n, exists := b.forms[fid]; exists && n.NameEn != "" {
-			return n, true
+// lookupPokemon strictly resolves formId when provided (never silently falling back
+// to defaultPoke on an invalid formId) and verifies formId belongs to pokemonId.
+func (b *battleEntityBundle) lookupPokemon(label string, poke *PokemonCalcInput) (battleEntityNames, error) {
+	pid, hasPID := poke.PokemonID.Int()
+	if fid, hasFID := poke.FormID.Int(); hasFID {
+		n, exists := b.forms[fid]
+		if !exists || n.NameEn == "" {
+			return battleEntityNames{}, fmt.Errorf("未找到%s形态（formId=%d）", label, fid)
 		}
+		if hasPID && n.PokemonID > 0 && n.PokemonID != pid {
+			return battleEntityNames{}, fmt.Errorf("%s形态（formId=%d）不属于宝可梦（pokemonId=%d）", label, fid, pid)
+		}
+		return n, nil
 	}
-	if pid, ok := poke.PokemonID.Int(); ok {
+	if hasPID {
 		if n, exists := b.defaultPoke[pid]; exists && n.NameEn != "" {
-			return n, true
+			return n, nil
 		}
 	}
-	return battleEntityNames{}, false
+	return battleEntityNames{}, fmt.Errorf("未找到%s宝可梦（pokemonId=%q）", label, string(poke.PokemonID))
 }
 
 func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (battle.EngineRequest, resolvedCalcContext, error) {
-	atkNames, ok := bundle.lookupPokemon(input.Attacker)
-	if !ok {
-		return battle.EngineRequest{}, resolvedCalcContext{}, fmt.Errorf("未找到攻击方宝可梦（pokemonId=%q, formId=%q）", string(input.Attacker.PokemonID), string(input.Attacker.FormID))
+	atkNames, err := bundle.lookupPokemon("攻击方", input.Attacker)
+	if err != nil {
+		return battle.EngineRequest{}, resolvedCalcContext{}, err
 	}
-	defNames, ok := bundle.lookupPokemon(input.Defender)
-	if !ok {
-		return battle.EngineRequest{}, resolvedCalcContext{}, fmt.Errorf("未找到防守方宝可梦（pokemonId=%q, formId=%q）", string(input.Defender.PokemonID), string(input.Defender.FormID))
+	defNames, err := bundle.lookupPokemon("防守方", input.Defender)
+	if err != nil {
+		return battle.EngineRequest{}, resolvedCalcContext{}, err
 	}
 	moveID, _ := input.Move.ID.Int()
 	moveNames, ok := bundle.moves[moveID]
@@ -554,8 +689,21 @@ func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (batt
 	defAbID, _ := input.Defender.AbilityID.Int()
 	atkItID, _ := input.Attacker.ItemID.Int()
 	defItID, _ := input.Defender.ItemID.Int()
+
 	atkAb, defAb := bundle.abilities[atkAbID], bundle.abilities[defAbID]
 	atkIt, defIt := bundle.items[atkItID], bundle.items[defItID]
+	if atkAbID > 0 && atkAb.NameEn == "" {
+		return battle.EngineRequest{}, resolvedCalcContext{}, fmt.Errorf("未找到攻击方特性（abilityId=%d）", atkAbID)
+	}
+	if defAbID > 0 && defAb.NameEn == "" {
+		return battle.EngineRequest{}, resolvedCalcContext{}, fmt.Errorf("未找到防守方特性（abilityId=%d）", defAbID)
+	}
+	if atkItID > 0 && atkIt.NameEn == "" {
+		return battle.EngineRequest{}, resolvedCalcContext{}, fmt.Errorf("未找到攻击方道具（itemId=%d）", atkItID)
+	}
+	if defItID > 0 && defIt.NameEn == "" {
+		return battle.EngineRequest{}, resolvedCalcContext{}, fmt.Errorf("未找到防守方道具（itemId=%d）", defItID)
+	}
 
 	fieldOpts, isDoubles := buildFieldOpts(input.Field)
 	req := battle.EngineRequest{
@@ -571,12 +719,24 @@ func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (batt
 		FieldOpts:      fieldOpts,
 	}
 	rc := resolvedCalcContext{
-		AtkNameZh: atkNames.NameZh, DefNameZh: defNames.NameZh, MoveNameZh: moveNames.NameZh,
-		AtkAbilityZh: atkAb.NameZh, DefAbilityZh: defAb.NameZh,
-		AtkItemZh: atkIt.NameZh, DefItemZh: defIt.NameZh,
-		AtkAbilityID: atkAbID, DefAbilityID: defAbID,
-		AtkItemID: atkItID, DefItemID: defItID,
-		IsDoubles: isDoubles,
+		Generation:   *input.Generation,
+		AtkNameZh:    atkNames.NameZh,
+		DefNameZh:    defNames.NameZh,
+		MoveNameZh:   moveNames.NameZh,
+		MoveNameEn:   moveNames.NameEn,
+		AtkAbilityZh: atkAb.NameZh,
+		DefAbilityZh: defAb.NameZh,
+		AtkAbilityEn: atkAb.NameEn,
+		DefAbilityEn: defAb.NameEn,
+		AtkItemZh:    atkIt.NameZh,
+		DefItemZh:    defIt.NameZh,
+		AtkItemEn:    atkIt.NameEn,
+		DefItemEn:    defIt.NameEn,
+		AtkAbilityID: atkAbID,
+		DefAbilityID: defAbID,
+		AtkItemID:    atkItID,
+		DefItemID:    defItID,
+		IsDoubles:    isDoubles,
 	}
 	return req, rc, nil
 }
@@ -654,12 +814,25 @@ func (s *Service) resolveBattleEntities(ctx context.Context, q battleEntityQuery
 	for _, f := range formRows {
 		species := pokeMap[f.PokemonID]
 		pair := battleEntityNames{
-			NameEn: firstNonEmpty(derefStr(f.NameEn), species.NameEn),
-			NameZh: formDisplayNameZh(derefStr(f.DisplayNameZh), f.NameZh, f.IsDefault != 0, species.NameZh),
+			PokemonID: f.PokemonID,
+			NameEn:    firstNonEmpty(derefStr(f.NameEn), species.NameEn),
+			NameZh:    formDisplayNameZh(derefStr(f.DisplayNameZh), f.NameZh, f.IsDefault != 0, species.NameZh),
 		}
 		bundle.forms[f.ID] = pair
 		if pair.NameEn != "" {
 			s.nameCache.Set("form:"+strconv.Itoa(f.ID), pair)
+			reqItemID := 0
+			if f.RequiredItemID != nil {
+				reqItemID = *f.RequiredItemID
+			}
+			s.formMetaCache.Set("form:"+strconv.Itoa(f.ID), battleFormMeta{
+				ID:             f.ID,
+				PokemonID:      f.PokemonID,
+				NameEn:         pair.NameEn,
+				NameZh:         pair.NameZh,
+				IsDefault:      f.IsDefault != 0,
+				RequiredItemID: reqItemID,
+			})
 		}
 	}
 
@@ -677,8 +850,9 @@ func (s *Service) resolveBattleEntities(ctx context.Context, q battleEntityQuery
 			formZh = formDisplayNameZh(derefStr(f.DisplayNameZh), f.NameZh, true, species.NameZh)
 		}
 		pair := battleEntityNames{
-			NameEn: firstNonEmpty(formEn, species.NameEn),
-			NameZh: firstNonEmpty(species.NameZh, formZh),
+			PokemonID: pid,
+			NameEn:    firstNonEmpty(formEn, species.NameEn),
+			NameZh:    firstNonEmpty(species.NameZh, formZh),
 		}
 		bundle.defaultPoke[pid] = pair
 		if pair.NameEn != "" {

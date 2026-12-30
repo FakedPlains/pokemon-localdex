@@ -77,10 +77,16 @@ type EngineResponse struct {
 	DamageRolls       []int    `json:"damageRolls"`
 	RawDesc           RawDesc  `json:"rawDesc"`
 	MoveType          string   `json:"moveType"`
+	MoveCategory      string   `json:"moveCategory,omitempty"`
+	MoveHits          int      `json:"moveHits,omitempty"`
+	AttackerTypes     []string `json:"attackerTypes,omitempty"`
 	DefenderTypes     []string `json:"defenderTypes"`
 	TypeEffectiveness float64  `json:"typeEffectiveness"`
 	HasStab           bool     `json:"hasStab"`
 	KoText            string   `json:"koText"`
+	KoN               int      `json:"koN,omitempty"`
+	KoChance          *float64 `json:"koChance,omitempty"`
+	KoGuaranteed      bool     `json:"koGuaranteed,omitempty"`
 }
 
 // EngineBatchItem captures the isolated outcome of one slot in EvalBatch.

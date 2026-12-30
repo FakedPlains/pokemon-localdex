@@ -573,29 +573,29 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `pokemonId` | string \| number | 必填，正整数物种 ID |
-| `formId` | string \| number | 可选正整数形态 ID（省略时取默认形态） |
+| `formId` | string \| number | 可选正整数形态 ID（省略时取默认形态；显式传入时严格校验存在且归属 `pokemonId`，不静默回退） |
 | `level` | number | 可选，`1..100`（默认 `50`） |
 | `natureId` | number | 可选，`1..25` 性格 ID（省略或 `0` 默认 `13` 认真） |
-| `abilityId` | string \| number | 可选正整数特性 ID |
+| `abilityId` | string \| number | 可选正整数特性 ID（显式传入不存在的 ID 返回 `code: 42200`） |
 | `abilityOn` | boolean? | |
-| `itemId` | string \| number | 可选正整数道具 ID |
-| `gender` | string | |
-| `evs` / `ivs` / `boosts` | BattleStatsTable | 六维，字段均可选：`hp` `atk` `def` `spa` `spd` `spe` |
-| `curHP` | number? | |
-| `status` | string | |
-| `toxicCounter` | number | |
-| `teraType` | string | |
+| `itemId` | string \| number | 可选正整数道具 ID（显式传入不存在的 ID 返回 `code: 42200`） |
+| `gender` | string | 可选，`M` / `F` / `N`（不区分大小写） |
+| `evs` / `ivs` / `boosts` | BattleStatsTable | 六维，字段均可选：`evs` 在 Gen 0 为 `0..32` 且总和 `≤66`、Gen 3–9 为 `0..252` 且总和 `≤510`、Gen 1–2 为 `0..252`；`ivs` `0..31`；`boosts` `-6..6` |
+| `curHP` | number? | 可选，`0..9999` |
+| `status` | string | 可选，大小写不敏感白名单（`none`/`brn`/`par`/`psn`/`tox`/`slp`/`frz` 及英文/中文别名） |
+| `toxicCounter` | number | 可选，`0..15` |
+| `teraType` | string | 可选，18 属性或 `星晶`/`Stellar`（`none` 视为无，不区分大小写） |
 | `isDynamaxed` | boolean | |
-| `alliesFainted` | number? | |
-| `boostedStat` | string | |
-| `overrides.baseStats` | BattleStatsTable | 覆盖种族值 |
-| `overrides.types` | string[] | 覆盖属性 |
+| `alliesFainted` | number? | 可选，`0..5` |
+| `boostedStat` | string | 可选，`auto`/`atk`/`def`/`spa`/`spd`/`spe` |
+| `overrides.baseStats` | BattleStatsTable | 覆盖种族值（单项 `1..255`） |
+| `overrides.types` | string[] | 覆盖属性（最多 2 个合法非星晶属性） |
 
-**MoveCalcInput**：`id`（必填正整数）、`isCrit`、`hits?`、`timesUsed?`、`timesUsedWithMetronome?`、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`、`overrides.type`、`overrides.category`。
+**MoveCalcInput**：`id`（必填正整数）、`isCrit`、`hits?`（`1..10`）、`timesUsed?`（`1..10`）、`timesUsedWithMetronome?`（`1..10`）、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`（`0..999`）、`overrides.type`、`overrides.category`。
 
-**FieldCalcInput**：`gameType`（`singles` / `doubles`，不区分大小写）、`weather`、`terrain`、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
+**FieldCalcInput**：`gameType`（`singles` / `doubles`，不区分大小写）、`weather`（大小写不敏感白名单，`none` 视为无）、`terrain`（同上）、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
 
-**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`。
+**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`（`0..3`）、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`（`in` / `out`）。
 
 **成功 `200` 的 `data`：DamageCalcResult**
 
@@ -626,9 +626,9 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `seasonId` | number | 是 | Champions 赛季正整数 ID |
 | `format` | string | 是 | `"double"` 或 `"single"` |
 | `pokemonId` | string \| number | 是 | 当前宝可梦正整数 ID |
-| `formId` | string \| number | | 可选正整数形态 ID（省略取默认形态） |
+| `formId` | string \| number | | 可选正整数形态 ID（省略取默认形态；显式传入严格校验存在与归属，不存在返回 `code: 42200`） |
 | `limit` | number | | 可选主流对手数，`1..16`（默认 `10`） |
-| `self` | QuickDamageSelfOverrides | | 可选我方手调配装覆盖（纯 ID/数值：`natureId`、`abilityId`、`itemId`、`sps`、`moveIds`；不传则由后端按使用率自动组装） |
+| `self` | QuickDamageSelfOverrides | | 可选我方手调配装覆盖（纯 ID/数值：`natureId`、`abilityId`、`itemId`、`sps` 单项 `0..32` 且总和 `≤66`、`moveIds`；省略字段按使用率自动组装，显式传 `abilityId: ""` / `itemId: ""` / `moveIds: []` 表示清空对应项） |
 
 **成功 `200` 的 `data`：QuickDamageResult**
 

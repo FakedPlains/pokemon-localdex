@@ -242,6 +242,50 @@ func TestBattleDamageValidationRejectsInvalidIDsAndFields(t *testing.T) {
 			name: "invalid gameType rejected",
 			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"gameType":"triples"}}`,
 		},
+		{
+			name: "invalid weather rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"weather":"fog"}}`,
+		},
+		{
+			name: "invalid terrain rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"terrain":"lava"}}`,
+		},
+		{
+			name: "invalid status rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"status":"confused"},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "evs exceeding 252 rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"evs":{"spa":300}},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "evs total exceeding 510 rejected in gen 9",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"evs":{"hp":252,"atk":252,"spe":10}},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "champions gen 0 sp exceeding 32 rejected",
+			body: `{"generation":0,"attacker":{"pokemonId":25,"evs":{"spa":40}},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "ivs exceeding 31 rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"ivs":{"atk":32}},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "boosts out of range rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"boosts":{"atk":7}},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "spikes out of range rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"defenderSide":{"spikes":4}}}`,
+		},
+		{
+			name: "invalid isSwitching rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"attackerSide":{"isSwitching":"maybe"}}}`,
+		},
+		{
+			name: "move hits out of range rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85,"hits":12}}`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -302,6 +346,10 @@ func TestBattleDamageQuickValidationAndLimits(t *testing.T) {
 		{
 			name: "invalid self sps out of range",
 			body: `{"mode":"atk","seasonId":1,"format":"double","pokemonId":25,"self":{"sps":{"atk":40}}}`,
+		},
+		{
+			name: "invalid self sps total exceeds 66",
+			body: `{"mode":"atk","seasonId":1,"format":"double","pokemonId":25,"self":{"sps":{"hp":32,"atk":32,"spe":10}}}`,
 		},
 		{
 			name: "too many self moveIds",

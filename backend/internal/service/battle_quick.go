@@ -50,6 +50,7 @@ type QuickDamageMoveResult struct {
 	MaxPercent float64        `json:"maxPercent"`
 	KoText     string         `json:"koText"`
 	KoResult   *QuickDamageKO `json:"koResult"`
+	failed     bool           // unexported: distinguishes calc/prep errors from genuine 0-damage immunity
 }
 
 type QuickDamageOpponentSet struct {
@@ -87,16 +88,24 @@ type QuickDamageResult struct {
 	Counts  QuickDamageSummaryCounts `json:"counts"`
 }
 
+type quickKOContext struct {
+	AtkAbilityEn string
+	DefAbilityEn string
+	DefItemEn    string
+	MoveNameEn   string
+}
+
 type quickEvalJob struct {
 	rowIdx   int
 	moveMeta metaMoveMeta
+	koCtx    quickKOContext
 	prepErr  string
 	evalIdx  int // index inside evalReqs, or -1 if prepErr != ""
 }
 
 // CalculateQuickDamage executes the scoped Champions meta quick-calc (进攻速算 / 防守速算)
-// in a single backend round-trip: batch-fetches self & top-N opponent builds, evaluates all
-// opponent-move pairs on one bounded VM slot via battle.EvalBatch, and returns ranked KO rows.
+// in a single backend round-trip: resolves & validates self first, filters exact mirror from
+// cached top-N opponents, evaluates all opponent-move pairs on one bounded VM slot, and aggregates KO rows.
 func (s *Service) CalculateQuickDamage(ctx context.Context, req QuickDamageRequest) (*QuickDamageResult, error) {
 	pokemonID, _ := req.PokemonID.Int()
 	formID, _ := req.FormID.Int()
@@ -106,6 +115,16 @@ func (s *Service) CalculateQuickDamage(ctx context.Context, req QuickDamageReque
 		limit = DefaultQuickCalcLimit
 	}
 
+	// Resolve self FIRST so invalid pokemonId/formId/moveIds fail fast before loading opponents
+	// and so exact mirror filtering uses the resolved default formId instead of excluding sibling forms.
+	selfBuild, err := s.buildSelfQuickBuild(ctx, req, pokemonID, formID)
+	if err != nil {
+		return nil, err
+	}
+	if req.Mode == "atk" && len(selfBuild.Moves) == 0 {
+		return nil, fmt.Errorf("当前未配置招式，请在右侧招式表点击 + 添加招式或点击「恢复主流」")
+	}
+
 	allOpponents, err := s.loadMetaOpponents(ctx, req.SeasonID, req.Format)
 	if err != nil {
 		return nil, err
@@ -113,7 +132,7 @@ func (s *Service) CalculateQuickDamage(ctx context.Context, req QuickDamageReque
 
 	opponents := make([]metaOpponentPreset, 0, limit)
 	for _, opp := range allOpponents {
-		if opp.PokemonID == pokemonID && (formID == 0 || opp.FormID == formID) {
+		if opp.PokemonID == selfBuild.PokemonID && opp.FormID == selfBuild.FormID {
 			continue
 		}
 		opponents = append(opponents, opp)
@@ -125,16 +144,11 @@ func (s *Service) CalculateQuickDamage(ctx context.Context, req QuickDamageReque
 		return nil, fmt.Errorf("当前赛季没有可对战的主流对手")
 	}
 
-	selfBuild, err := s.buildSelfQuickBuild(ctx, req, pokemonID, formID)
+	bundle, err := s.resolveBattleEntities(ctx, collectQuickEntityQuery(selfBuild, opponents))
 	if err != nil {
 		return nil, err
 	}
-	if req.Mode == "atk" && len(selfBuild.Moves) == 0 {
-		return nil, fmt.Errorf("当前未配置招式，请在右侧招式表点击 + 添加招式或点击「恢复主流」")
-	}
-
-	bundle, err := s.resolveBattleEntities(ctx, collectQuickEntityQuery(selfBuild, opponents))
-	if err != nil {
+	if err := validateQuickSelfEntities(req.Self, selfBuild, bundle); err != nil {
 		return nil, err
 	}
 
@@ -161,6 +175,27 @@ func (s *Service) CalculateQuickDamage(ctx context.Context, req QuickDamageReque
 		Summary: summary,
 		Counts:  counts,
 	}, nil
+}
+
+func validateQuickSelfEntities(ov *QuickDamageSelfOverrides, selfBuild *resolvedSelfQuickBuild, bundle *battleEntityBundle) error {
+	selfPoke := &PokemonCalcInput{
+		PokemonID: FlexID(strconv.Itoa(selfBuild.PokemonID)),
+		FormID:    FlexID(strconv.Itoa(selfBuild.FormID)),
+	}
+	if _, err := bundle.lookupPokemon("自身", selfPoke); err != nil {
+		return err
+	}
+	if ov != nil && ov.AbilityID != nil {
+		if aid, ok := ov.AbilityID.Int(); ok && bundle.abilities[aid].NameEn == "" {
+			return fmt.Errorf("未找到特性（abilityId=%d）", aid)
+		}
+	}
+	if ov != nil && ov.ItemID != nil {
+		if iid, ok := ov.ItemID.Int(); ok && bundle.items[iid].NameEn == "" {
+			return fmt.Errorf("未找到道具（itemId=%d）", iid)
+		}
+	}
+	return nil
 }
 
 func collectQuickEntityQuery(self *resolvedSelfQuickBuild, opponents []metaOpponentPreset) battleEntityQuery {
@@ -194,12 +229,12 @@ func collectQuickEntityQuery(self *resolvedSelfQuickBuild, opponents []metaOppon
 	return q
 }
 
-func makeQuickCalcSide(pid, fid, natID, abID, itID int, sps BattleStatsTable, ivs *BattleStatsTable) *PokemonCalcInput {
+func makeQuickCalcSide(pid, fid, natID, abID, itID int, sps StatBlock, ivs *BattleStatsTable) *PokemonCalcInput {
 	side := &PokemonCalcInput{
 		PokemonID: FlexID(strconv.Itoa(pid)),
 		Level:     50,
 		NatureID:  natID,
-		EVs:       &sps,
+		EVs:       statBlockToTable(sps),
 		IVs:       ivs,
 	}
 	if fid > 0 {
@@ -258,7 +293,7 @@ func buildQuickEvalJobs(
 			if mode == "def" {
 				atkSide, defSide = oppSide, selfSide
 			}
-			engReq, _, prepErr := buildEngineRequest(DamageCalcInput{
+			engReq, rc, prepErr := buildEngineRequest(DamageCalcInput{
 				Generation: &gen0,
 				Attacker:   atkSide,
 				Defender:   defSide,
@@ -269,7 +304,17 @@ func buildQuickEvalJobs(
 				jobs = append(jobs, quickEvalJob{rowIdx: i, moveMeta: mv, prepErr: prepErr.Error(), evalIdx: -1})
 				continue
 			}
-			jobs = append(jobs, quickEvalJob{rowIdx: i, moveMeta: mv, evalIdx: len(evalReqs)})
+			jobs = append(jobs, quickEvalJob{
+				rowIdx:   i,
+				moveMeta: mv,
+				koCtx: quickKOContext{
+					AtkAbilityEn: rc.AtkAbilityEn,
+					DefAbilityEn: rc.DefAbilityEn,
+					DefItemEn:    rc.DefItemEn,
+					MoveNameEn:   rc.MoveNameEn,
+				},
+				evalIdx: len(evalReqs),
+			})
 			evalReqs = append(evalReqs, engReq)
 		}
 	}
@@ -285,6 +330,7 @@ func assembleQuickRows(rows []QuickDamageRow, jobs []quickEvalJob, evalItems []b
 				MoveName: job.moveMeta.NameZh,
 				MoveType: job.moveMeta.Type,
 				KoText:   job.prepErr,
+				failed:   true,
 			})
 			continue
 		}
@@ -299,11 +345,12 @@ func assembleQuickRows(rows []QuickDamageRow, jobs []quickEvalJob, evalItems []b
 				MoveName: job.moveMeta.NameZh,
 				MoveType: job.moveMeta.Type,
 				KoText:   errMsg,
+				failed:   true,
 			})
 			continue
 		}
 		resp := item.Response
-		ko := determineQuickKO(resp.DamageRolls, resp.DefenderHP)
+		ko := evaluateQuickKO(resp, job.koCtx)
 		row.Moves = append(row.Moves, QuickDamageMoveResult{
 			MoveID:     job.moveMeta.ID,
 			MoveName:   job.moveMeta.NameZh,
@@ -323,91 +370,215 @@ func assembleQuickRows(rows []QuickDamageRow, jobs []quickEvalJob, evalItems []b
 
 // ── Quick Meta Calc N-HKO Evaluation & Aggregation ──
 
-// determineQuickKO mirrors frontend koCalculation.ts N-HKO probability math over 16 damage rolls.
-func determineQuickKO(rolls []int, defenderHP int) *QuickDamageKO {
-	if len(rolls) == 0 || defenderHP <= 0 {
-		return nil
+var (
+	moldBreakerAbilities = map[string]bool{
+		"Mold Breaker": true, "Teravolt": true, "Turboblaze": true,
 	}
-	minRoll, maxRoll := rolls[0], rolls[0]
-	for _, r := range rolls[1:] {
-		if r < minRoll {
-			minRoll = r
-		}
-		if r > maxRoll {
-			maxRoll = r
-		}
+	moldBreakerMoves = map[string]bool{
+		"Sunsteel Strike": true, "Moongeist Beam": true, "Photon Geyser": true,
+		"Searing Sunraze Smash": true, "Menacing Moonraze Maelstrom": true, "Light That Burns the Sky": true,
 	}
-	if maxRoll <= 0 {
+	pinchHealingBerries = map[string]bool{
+		"Figy Berry": true, "Wiki Berry": true, "Mago Berry": true, "Aguav Berry": true, "Iapapa Berry": true,
+	}
+)
+
+type quickDPState struct {
+	hp        int
+	berryUsed bool
+}
+
+// evaluateQuickKO computes accurate quick-calc N-HKO combining state-aware multi-turn DP
+// (Focus Sash/Sturdy, Multiscale/Shadow Shield first-hit halving, Sitrus/Pinch Berries, Leftovers)
+// with smogon-calc's native kochance() output for standard and multi-hit cases.
+func evaluateQuickKO(resp *battle.EngineResponse, kctx quickKOContext) *QuickDamageKO {
+	if resp == nil || resp.DefenderHP <= 0 || resp.Max <= 0 {
 		return nil
 	}
 
+	ignoresAbility := moldBreakerAbilities[kctx.AtkAbilityEn] || moldBreakerMoves[kctx.MoveNameEn]
+	moveHits := resp.MoveHits
+	if moveHits <= 0 {
+		moveHits = 1
+	}
+
+	hasSashOrSturdy := moveHits <= 1 && (kctx.DefItemEn == "Focus Sash" || (kctx.DefAbilityEn == "Sturdy" && !ignoresAbility))
+	// Shadow Shield cannot be bypassed by Mold Breaker; Multiscale can.
+	hasMultiscale := (kctx.DefAbilityEn == "Multiscale" && !ignoresAbility) || kctx.DefAbilityEn == "Shadow Shield"
+
+	var berryHeal, berryThresh int
+	blocksBerry := kctx.MoveNameEn == "Knock Off" || kctx.AtkAbilityEn == "Unnerve" || kctx.AtkAbilityEn == "As One"
+	if !blocksBerry {
+		switch {
+		case kctx.DefItemEn == "Sitrus Berry":
+			berryHeal = resp.DefenderHP / 4
+			berryThresh = resp.DefenderHP / 2
+		case pinchHealingBerries[kctx.DefItemEn]:
+			berryHeal = resp.DefenderHP / 3
+			berryThresh = resp.DefenderHP / 4
+		}
+	}
+
+	eotHeal := 0
+	if kctx.MoveNameEn != "Knock Off" && kctx.MoveNameEn != "Psychic Noise" &&
+		(kctx.DefItemEn == "Leftovers" || kctx.DefItemEn == "Black Sludge") {
+		eotHeal = resp.DefenderHP / 16
+	}
+
+	if (hasSashOrSturdy || hasMultiscale || berryHeal > 0 || eotHeal > 0) && len(resp.DamageRolls) > 0 {
+		return determineStatefulQuickKO(resp.DamageRolls, resp.DefenderHP, hasSashOrSturdy, hasMultiscale, berryHeal, berryThresh, eotHeal)
+	}
+
+	// Prefer smogon-calc's native kochance() when available (handles multi-hit convolution accurately).
+	if resp.KoN > 0 {
+		if resp.KoGuaranteed {
+			p := 100.0
+			return &QuickDamageKO{N: resp.KoN, Guaranteed: true, Percent: &p}
+		}
+		var pctPtr *float64
+		if resp.KoChance != nil {
+			p := math.Round(*resp.KoChance*1000) / 10
+			if p < 0.1 {
+				p = 0.1
+			} else if p > 99.9 {
+				p = 99.9
+			}
+			pctPtr = &p
+		}
+		return &QuickDamageKO{N: resp.KoN, Guaranteed: false, Percent: pctPtr}
+	}
+
+	return determineQuickKO(resp.DamageRolls, resp.DefenderHP)
+}
+
+func determineStatefulQuickKO(
+	rolls1 []int,
+	defenderHP int,
+	hasSashOrSturdy bool,
+	hasMultiscale bool,
+	berryHeal int,
+	berryThresh int,
+	eotHeal int,
+) *QuickDamageKO {
+	if len(rolls1) == 0 || defenderHP <= 0 {
+		return nil
+	}
+	rolls2 := rolls1
+	if hasMultiscale {
+		// Multiscale / Shadow Shield halves hit 1 only; subsequent hits deal full un-halved damage.
+		rolls2 = make([]int, len(rolls1))
+		for i, r := range rolls1 {
+			rolls2[i] = r * 2
+		}
+	}
+
+	minRoll2, maxRoll2 := rolls2[0], rolls2[0]
+	for _, r := range rolls2[1:] {
+		if r < minRoll2 {
+			minRoll2 = r
+		}
+		if r > maxRoll2 {
+			maxRoll2 = r
+		}
+	}
+	maxRoll1 := rolls1[0]
+	for _, r := range rolls1[1:] {
+		if r > maxRoll1 {
+			maxRoll1 = r
+		}
+	}
+	if maxRoll1 <= 0 && maxRoll2 <= 0 {
+		return nil
+	}
+
+	states := map[quickDPState]float64{{hp: defenderHP, berryUsed: false}: 1.0}
 	pct100 := 100.0
-	nRolls := len(rolls)
+	koProb := 0.0
 
-	if minRoll >= defenderHP {
-		return &QuickDamageKO{N: 1, Guaranteed: true, Percent: &pct100}
-	}
-	if maxRoll >= defenderHP {
-		hits := 0
-		for _, r := range rolls {
-			if r >= defenderHP {
-				hits++
-			}
+	for turn := 1; turn <= 4; turn++ {
+		rolls := rolls2
+		if turn == 1 {
+			rolls = rolls1
 		}
-		p := float64(hits) / float64(nRolls) * 100
-		return &QuickDamageKO{N: 1, Guaranteed: false, Percent: &p}
-	}
+		invN := 1.0 / float64(len(rolls))
+		next := make(map[quickDPState]float64, len(states)*4)
+		turnKO := 0.0
 
-	if minRoll*2 >= defenderHP {
-		return &QuickDamageKO{N: 2, Guaranteed: true, Percent: &pct100}
-	}
-	if maxRoll*2 >= defenderHP {
-		hits := 0
-		for _, r1 := range rolls {
-			for _, r2 := range rolls {
-				if r1+r2 >= defenderHP {
-					hits++
+		for st, prob := range states {
+			for _, r := range rolls {
+				dmg := r
+				if turn == 1 && hasSashOrSturdy && st.hp == defenderHP && dmg >= defenderHP {
+					dmg = defenderHP - 1
 				}
-			}
-		}
-		p := float64(hits) / float64(nRolls*nRolls) * 100
-		return &QuickDamageKO{N: 2, Guaranteed: false, Percent: &p}
-	}
-
-	if minRoll*3 >= defenderHP {
-		return &QuickDamageKO{N: 3, Guaranteed: true, Percent: &pct100}
-	}
-	if maxRoll*3 >= defenderHP {
-		hits := 0
-		for _, r1 := range rolls {
-			for _, r2 := range rolls {
-				for _, r3 := range rolls {
-					if r1+r2+r3 >= defenderHP {
-						hits++
+				rem := st.hp - dmg
+				if rem <= 0 {
+					turnKO += prob * invN
+					continue
+				}
+				used := st.berryUsed
+				if berryHeal > 0 && !used && rem <= berryThresh {
+					rem += berryHeal
+					if rem > defenderHP {
+						rem = defenderHP
+					}
+					used = true
+				}
+				if eotHeal > 0 {
+					rem += eotHeal
+					if rem > defenderHP {
+						rem = defenderHP
 					}
 				}
+				next[quickDPState{hp: rem, berryUsed: used}] += prob * invN
 			}
 		}
-		p := float64(hits) / float64(nRolls*nRolls*nRolls) * 100
-		return &QuickDamageKO{N: 3, Guaranteed: false, Percent: &p}
+
+		koProb += turnKO
+		if koProb > 1e-12 {
+			if koProb >= 1.0-1e-9 {
+				return &QuickDamageKO{N: turn, Guaranteed: true, Percent: &pct100}
+			}
+			if turn <= 3 {
+				p := math.Round(koProb*1000) / 10
+				if p < 0.1 {
+					p = 0.1
+				} else if p > 99.9 {
+					p = 99.9
+				}
+				return &QuickDamageKO{N: turn, Guaranteed: false, Percent: &p}
+			}
+			return &QuickDamageKO{N: turn, Guaranteed: false, Percent: nil}
+		}
+		states = next
 	}
 
-	if minRoll*4 >= defenderHP {
-		return &QuickDamageKO{N: 4, Guaranteed: true, Percent: &pct100}
+	// 5HKO+: derive asymptotic turn count after accounting for per-turn recovery and one-time berry.
+	netMax := maxRoll2 - eotHeal
+	if netMax <= 0 {
+		return nil
 	}
-	if maxRoll*4 >= defenderHP {
-		return &QuickDamageKO{N: 4, Guaranteed: false, Percent: nil}
+	effHP := defenderHP + berryHeal
+	minN := int(math.Ceil(float64(effHP) / float64(netMax)))
+	if minN < 5 {
+		minN = 5
 	}
-
-	minN := int(math.Ceil(float64(defenderHP) / float64(maxRoll)))
-	if minRoll <= 0 {
+	netMin := minRoll2 - eotHeal
+	if netMin <= 0 {
 		return &QuickDamageKO{N: minN, Guaranteed: false, Percent: nil}
 	}
-	maxN := int(math.Ceil(float64(defenderHP) / float64(minRoll)))
+	maxN := int(math.Ceil(float64(effHP) / float64(netMin)))
+	if maxN < 5 {
+		maxN = 5
+	}
 	if minN == maxN {
 		return &QuickDamageKO{N: minN, Guaranteed: true, Percent: &pct100}
 	}
 	return &QuickDamageKO{N: minN, Guaranteed: false, Percent: nil}
+}
+
+// determineQuickKO computes stateless N-HKO probability math over damage rolls.
+func determineQuickKO(rolls []int, defenderHP int) *QuickDamageKO {
+	return determineStatefulQuickKO(rolls, defenderHP, false, false, 0, 0, 0)
 }
 
 func describeQuickKO(ko *QuickDamageKO) string {
@@ -434,23 +605,33 @@ func pickBestQuickMove(moves []QuickDamageMoveResult) *QuickDamageMoveResult {
 	sorted := make([]QuickDamageMoveResult, len(moves))
 	copy(sorted, moves)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		an, bn := 99, 99
-		aGuar, bGuar := false, false
-		if sorted[i].KoResult != nil {
-			an = sorted[i].KoResult.N
-			aGuar = sorted[i].KoResult.Guaranteed
+		a, b := sorted[i], sorted[j]
+		aHasKO, bHasKO := a.KoResult != nil, b.KoResult != nil
+		if aHasKO != bHasKO {
+			return aHasKO
 		}
-		if sorted[j].KoResult != nil {
-			bn = sorted[j].KoResult.N
-			bGuar = sorted[j].KoResult.Guaranteed
+		if aHasKO {
+			if a.KoResult.N != b.KoResult.N {
+				return a.KoResult.N < b.KoResult.N
+			}
+			if a.KoResult.Guaranteed != b.KoResult.Guaranteed {
+				return a.KoResult.Guaranteed
+			}
+			aHasPct, bHasPct := a.KoResult.Percent != nil, b.KoResult.Percent != nil
+			if aHasPct != bHasPct {
+				return aHasPct
+			}
+			if aHasPct && *a.KoResult.Percent != *b.KoResult.Percent {
+				return *a.KoResult.Percent > *b.KoResult.Percent
+			}
+		} else if a.failed != b.failed {
+			// Genuine 0-damage immunity ranks ahead of errored evaluations.
+			return !a.failed
 		}
-		if an != bn {
-			return an < bn
+		if a.MaxPercent != b.MaxPercent {
+			return a.MaxPercent > b.MaxPercent
 		}
-		if aGuar != bGuar {
-			return aGuar
-		}
-		return sorted[i].MaxPercent > sorted[j].MaxPercent
+		return a.MinPercent > b.MinPercent
 	})
 	best := sorted[0]
 	return &best
@@ -460,7 +641,7 @@ func computeQuickSummary(mode string, rows []QuickDamageRow) (string, QuickDamag
 	var counts QuickDamageSummaryCounts
 	if mode == "atk" {
 		for _, row := range rows {
-			if row.Best == nil || row.Best.KoResult == nil {
+			if row.Error != "" || row.Best == nil || row.Best.failed || row.Best.KoResult == nil {
 				continue
 			}
 			ko := row.Best.KoResult
@@ -476,6 +657,10 @@ func computeQuickSummary(mode string, rows []QuickDamageRow) (string, QuickDamag
 	}
 
 	for _, row := range rows {
+		// Rows with missing usage or failed calculation must NOT be misclassified as "Safe".
+		if row.Error != "" || (row.Best != nil && row.Best.failed) {
+			continue
+		}
 		if row.Best == nil || row.Best.KoResult == nil {
 			counts.Safe++
 			continue

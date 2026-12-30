@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 )
@@ -11,6 +12,10 @@ import (
 // metaOpponentPoolFetchSize pre-fetches MaxQuickCalcLimit+2 entries once per (season, format)
 // so all quick-calc limits (1..16) share a single cached snapshot even after excluding self.
 const metaOpponentPoolFetchSize = MaxQuickCalcLimit + 2
+
+// metaOpponentsFlightTimeout bounds a singleflight DB fetch so an upstream leader's
+// request cancellation does not abort waiting peers while preventing hung queries.
+const metaOpponentsFlightTimeout = 15 * time.Second
 
 type metaMoveMeta struct {
 	ID       int
@@ -32,7 +37,7 @@ type metaOpponentPreset struct {
 	AbilityName string
 	ItemID      int
 	ItemName    string
-	SPs         BattleStatsTable
+	SPs         StatBlock
 	Moves       []metaMoveMeta
 }
 
@@ -42,7 +47,15 @@ type resolvedSelfQuickBuild struct {
 	NatureID  int
 	AbilityID int
 	ItemID    int
-	SPs       BattleStatsTable
+	SPs       StatBlock
+	Moves     []metaMoveMeta
+}
+
+type selfQuickDefaultSnapshot struct {
+	NatureID  int
+	AbilityID int
+	ItemID    int
+	SPs       StatBlock
 	Moves     []metaMoveMeta
 }
 
@@ -67,31 +80,34 @@ func fullIVsTable() *BattleStatsTable {
 	}
 }
 
-func spreadToStatsTable(sp *store.ChampionsUsageEvSpreadModel) BattleStatsTable {
+func spreadToStatBlock(sp *store.ChampionsUsageEvSpreadModel) StatBlock {
 	if sp == nil {
-		return BattleStatsTable{
-			HP: intPtrVal(0), Atk: intPtrVal(0), Def: intPtrVal(0),
-			SpA: intPtrVal(0), SpD: intPtrVal(0), Spe: intPtrVal(0),
-		}
+		return StatBlock{}
 	}
-	return BattleStatsTable{
-		HP: intPtrVal(sp.HP), Atk: intPtrVal(sp.Atk), Def: intPtrVal(sp.Def),
-		SpA: intPtrVal(sp.SpA), SpD: intPtrVal(sp.SpD), Spe: intPtrVal(sp.Spe),
+	return StatBlock{
+		HP: sp.HP, Atk: sp.Atk, Def: sp.Def,
+		SpA: sp.SpA, SpD: sp.SpD, Spe: sp.Spe,
 	}
 }
 
-func normalizeSPsTable(in *BattleStatsTable) BattleStatsTable {
+func statBlockToTable(sb StatBlock) *BattleStatsTable {
+	return &BattleStatsTable{
+		HP: intPtrVal(sb.HP), Atk: intPtrVal(sb.Atk), Def: intPtrVal(sb.Def),
+		SpA: intPtrVal(sb.SpA), SpD: intPtrVal(sb.SpD), Spe: intPtrVal(sb.Spe),
+	}
+}
+
+func normalizeSPsBlock(in *BattleStatsTable) StatBlock {
 	if in == nil {
-		return spreadToStatsTable(nil)
+		return StatBlock{}
 	}
-	valOrZero := func(p *int) *int {
+	valOrZero := func(p *int) int {
 		if p == nil {
-			return intPtrVal(0)
+			return 0
 		}
-		v := *p
-		return &v
+		return *p
 	}
-	return BattleStatsTable{
+	return StatBlock{
 		HP: valOrZero(in.HP), Atk: valOrZero(in.Atk), Def: valOrZero(in.Def),
 		SpA: valOrZero(in.SpA), SpD: valOrZero(in.SpD), Spe: valOrZero(in.Spe),
 	}
@@ -116,24 +132,48 @@ func pickDamagingMetaMoves(moves []metaMoveMeta, limit int) []metaMoveMeta {
 	return moves
 }
 
-// loadMetaMovesByIDs batch-fetches move metadata and warms nameCache so subsequent
-// battle engine assembly does not re-query the moves table on cold cache.
+// loadMetaMovesByIDs serves static move metadata from moveMetaCache and only queries DB
+// for missed IDs, warming both moveMetaCache and nameCache in a single pass.
 func (s *Service) loadMetaMovesByIDs(ctx context.Context, moveIDs []int) (map[int]metaMoveMeta, error) {
 	if len(moveIDs) == 0 {
 		return make(map[int]metaMoveMeta), nil
 	}
-	models, err := s.store.FindMovesByIDs(ctx, moveIDs)
+	out := make(map[int]metaMoveMeta, len(moveIDs))
+	var misses []int
+	seenMiss := make(map[int]struct{})
+	for _, id := range moveIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, done := out[id]; done {
+			continue
+		}
+		if cached, ok := s.moveMetaCache.Get("move:" + strconv.Itoa(id)); ok {
+			out[id] = cached
+			continue
+		}
+		if _, dup := seenMiss[id]; !dup {
+			seenMiss[id] = struct{}{}
+			misses = append(misses, id)
+		}
+	}
+	if len(misses) == 0 {
+		return out, nil
+	}
+
+	models, err := s.store.FindMovesByIDs(ctx, misses)
 	if err != nil {
 		return nil, fmt.Errorf("%w: batch moves: %v", ErrBattleInternal, err)
 	}
-	out := make(map[int]metaMoveMeta, len(models))
 	for _, m := range models {
-		out[m.ID] = metaMoveMeta{
+		meta := metaMoveMeta{
 			ID:       m.ID,
 			NameZh:   m.NameZh,
 			Type:     derefStr(m.TypeName),
 			Category: derefStr(m.Category),
 		}
+		out[m.ID] = meta
+		s.moveMetaCache.Set("move:"+strconv.Itoa(m.ID), meta)
 		if en := derefStr(m.NameEn); en != "" {
 			s.nameCache.Set("move:"+strconv.Itoa(m.ID), battleEntityNames{NameEn: en, NameZh: m.NameZh})
 		}
@@ -209,20 +249,27 @@ func (s *Service) loadUsageSubtablesBatch(ctx context.Context, usageIDs []int) (
 		topNat:    make(map[int]int, len(usageIDs)),
 		topSpread: make(map[int]*store.ChampionsUsageEvSpreadModel, len(usageIDs)),
 		mvByUsage: make(map[int][]int, len(usageIDs)),
-		abIDs:     make([]int, 0, len(usageIDs)),
-		itIDs:     make([]int, 0, len(usageIDs)),
-		mvIDs:     make([]int, 0, len(mvRows)),
 	}
+	seenAb := make(map[int]struct{}, len(usageIDs))
+	seenIt := make(map[int]struct{}, len(usageIDs))
+	seenMv := make(map[int]struct{}, len(usageIDs)*4)
+
 	for _, r := range abRows {
 		if _, exists := idx.topAb[r.UsagePokemonID]; !exists && r.AbilityID > 0 {
 			idx.topAb[r.UsagePokemonID] = r.AbilityID
-			idx.abIDs = append(idx.abIDs, r.AbilityID)
+			if _, dup := seenAb[r.AbilityID]; !dup {
+				seenAb[r.AbilityID] = struct{}{}
+				idx.abIDs = append(idx.abIDs, r.AbilityID)
+			}
 		}
 	}
 	for _, r := range itRows {
 		if _, exists := idx.topIt[r.UsagePokemonID]; !exists && r.ItemID > 0 {
 			idx.topIt[r.UsagePokemonID] = r.ItemID
-			idx.itIDs = append(idx.itIDs, r.ItemID)
+			if _, dup := seenIt[r.ItemID]; !dup {
+				seenIt[r.ItemID] = struct{}{}
+				idx.itIDs = append(idx.itIDs, r.ItemID)
+			}
 		}
 	}
 	for _, r := range natRows {
@@ -240,20 +287,46 @@ func (s *Service) loadUsageSubtablesBatch(ctx context.Context, usageIDs []int) (
 	for _, r := range mvRows {
 		if r.MoveID > 0 {
 			idx.mvByUsage[r.UsagePokemonID] = append(idx.mvByUsage[r.UsagePokemonID], r.MoveID)
-			idx.mvIDs = append(idx.mvIDs, r.MoveID)
+			if _, dup := seenMv[r.MoveID]; !dup {
+				seenMv[r.MoveID] = struct{}{}
+				idx.mvIDs = append(idx.mvIDs, r.MoveID)
+			}
 		}
 	}
 	return idx, nil
 }
 
 // loadMetaOpponents fetches and caches the top Champions opponents per (seasonID, format)
-// using batch IN queries, warming nameCache along the way to avoid duplicate DB lookups.
+// behind a singleflight group to prevent cold-cache thundering herds.
+// Returned slice is treated as immutable by callers (SPs is value-typed StatBlock).
 func (s *Service) loadMetaOpponents(ctx context.Context, seasonID int, format string) ([]metaOpponentPreset, error) {
 	cacheKey := fmt.Sprintf("meta:%d:%s", seasonID, format)
 	if cached, ok := s.metaOpponentsCache.Get(cacheKey); ok {
 		return cached, nil
 	}
 
+	ch := s.metaOpponentsGroup.DoChan(cacheKey, func() (any, error) {
+		if cached, ok := s.metaOpponentsCache.Get(cacheKey); ok {
+			return cached, nil
+		}
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), metaOpponentsFlightTimeout)
+		defer cancel()
+		return s.fetchMetaOpponentsUncached(flightCtx, cacheKey, seasonID, format)
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		presets, _ := res.Val.([]metaOpponentPreset)
+		return presets, nil
+	}
+}
+
+func (s *Service) fetchMetaOpponentsUncached(ctx context.Context, cacheKey string, seasonID int, format string) ([]metaOpponentPreset, error) {
 	topRows, err := s.store.ListChampionsUsagePokemonTop(ctx, seasonID, format, metaOpponentPoolFetchSize)
 	if err != nil {
 		return nil, fmt.Errorf("%w: list top usage pokemon: %v", ErrBattleInternal, err)
@@ -267,13 +340,21 @@ func (s *Service) loadMetaOpponents(ctx context.Context, seasonID int, format st
 	usageIDs := make([]int, 0, len(topRows))
 	formIDs := make([]int, 0, len(topRows))
 	pokeIDs := make([]int, 0, len(topRows))
+	seenForm := make(map[int]struct{}, len(topRows))
+	seenPoke := make(map[int]struct{}, len(topRows))
 	for _, r := range topRows {
 		usageIDs = append(usageIDs, r.ID)
 		if r.FormID > 0 {
-			formIDs = append(formIDs, r.FormID)
+			if _, dup := seenForm[r.FormID]; !dup {
+				seenForm[r.FormID] = struct{}{}
+				formIDs = append(formIDs, r.FormID)
+			}
 		}
 		if r.PokemonID > 0 {
-			pokeIDs = append(pokeIDs, r.PokemonID)
+			if _, dup := seenPoke[r.PokemonID]; !dup {
+				seenPoke[r.PokemonID] = struct{}{}
+				pokeIDs = append(pokeIDs, r.PokemonID)
+			}
 		}
 	}
 
@@ -295,13 +376,28 @@ func (s *Service) loadMetaOpponents(ctx context.Context, seasonID int, format st
 		formMap[f.ID] = f
 		species := pokeMap[f.PokemonID]
 		pair := battleEntityNames{
-			NameEn: firstNonEmpty(derefStr(f.NameEn), species.NameEn),
-			NameZh: formDisplayNameZh(derefStr(f.DisplayNameZh), f.NameZh, f.IsDefault != 0, species.NameZh),
+			PokemonID: f.PokemonID,
+			NameEn:    firstNonEmpty(derefStr(f.NameEn), species.NameEn),
+			NameZh:    formDisplayNameZh(derefStr(f.DisplayNameZh), f.NameZh, f.IsDefault != 0, species.NameZh),
 		}
 		if pair.NameEn != "" {
 			s.nameCache.Set("form:"+strconv.Itoa(f.ID), pair)
+			reqItemID := 0
+			if f.RequiredItemID != nil {
+				reqItemID = *f.RequiredItemID
+			}
+			meta := battleFormMeta{
+				ID:             f.ID,
+				PokemonID:      f.PokemonID,
+				NameEn:         pair.NameEn,
+				NameZh:         pair.NameZh,
+				IsDefault:      f.IsDefault != 0,
+				RequiredItemID: reqItemID,
+			}
+			s.formMetaCache.Set("form:"+strconv.Itoa(f.ID), meta)
 			if f.IsDefault != 0 {
 				s.nameCache.Set("pokedef:"+strconv.Itoa(f.PokemonID), pair)
+				s.formMetaCache.Set("formdef:"+strconv.Itoa(f.PokemonID), meta)
 			}
 		}
 	}
@@ -382,7 +478,7 @@ func (s *Service) loadMetaOpponents(ctx context.Context, seasonID int, format st
 			AbilityName: abNameMap[aid],
 			ItemID:      iid,
 			ItemName:    itNameMap[iid],
-			SPs:         spreadToStatsTable(idx.topSpread[row.ID]),
+			SPs:         spreadToStatBlock(idx.topSpread[row.ID]),
 			Moves:       pickDamagingMetaMoves(metas, MaxQuickSelfMoves),
 		})
 	}
@@ -391,146 +487,206 @@ func (s *Service) loadMetaOpponents(ctx context.Context, seasonID int, format st
 	return presets, nil
 }
 
-func (s *Service) resolveSelfTargetForm(ctx context.Context, pokemonID, formID int) (*store.PokemonFormModel, int, error) {
+// resolveSelfTargetForm resolves and caches the target form metadata, strictly validating
+// both existence and formId -> pokemonId ownership so invalid IDs fail fast.
+func (s *Service) resolveSelfTargetForm(ctx context.Context, pokemonID, formID int) (*battleFormMeta, error) {
 	if formID > 0 {
+		key := "form:" + strconv.Itoa(formID)
+		if cached, ok := s.formMetaCache.Get(key); ok {
+			if cached.PokemonID != pokemonID {
+				return nil, fmt.Errorf("形态（formId=%d）不属于宝可梦（pokemonId=%d）", formID, pokemonID)
+			}
+			cp := cached
+			return &cp, nil
+		}
 		forms, err := s.store.FindFormsByIDs(ctx, []int{formID})
 		if err != nil {
-			return nil, formID, fmt.Errorf("%w: find self form: %v", ErrBattleInternal, err)
+			return nil, fmt.Errorf("%w: find self form: %v", ErrBattleInternal, err)
 		}
-		if len(forms) > 0 {
-			f := forms[0]
-			return &f, formID, nil
+		if len(forms) == 0 {
+			return nil, fmt.Errorf("未找到形态（formId=%d）", formID)
 		}
-		return nil, formID, nil
+		f := forms[0]
+		if f.PokemonID != pokemonID {
+			return nil, fmt.Errorf("形态（formId=%d）不属于宝可梦（pokemonId=%d）", formID, pokemonID)
+		}
+		meta, err := s.cacheFormMeta(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		return &meta, nil
 	}
 
+	defKey := "formdef:" + strconv.Itoa(pokemonID)
+	if cached, ok := s.formMetaCache.Get(defKey); ok {
+		cp := cached
+		return &cp, nil
+	}
 	defForms, err := s.store.FindDefaultFormsByPokemonIDs(ctx, []int{pokemonID})
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: find self default form: %v", ErrBattleInternal, err)
+		return nil, fmt.Errorf("%w: find self default form: %v", ErrBattleInternal, err)
 	}
-	if len(defForms) > 0 {
-		f := defForms[0]
-		return &f, f.ID, nil
+	if len(defForms) == 0 {
+		return nil, fmt.Errorf("未找到宝可梦（pokemonId=%d）", pokemonID)
 	}
-	return nil, 0, nil
+	meta, err := s.cacheFormMeta(ctx, defForms[0])
+	if err != nil {
+		return nil, err
+	}
+	return &meta, nil
 }
 
-func (s *Service) loadSelfUsageDefaults(
-	ctx context.Context,
-	req QuickDamageRequest,
-	targetForm *store.PokemonFormModel,
-	build *resolvedSelfQuickBuild,
-	needs selfUsageNeeds,
-) error {
-	var fidPtr *int
-	if build.FormID > 0 {
-		fidPtr = &build.FormID
+func (s *Service) cacheFormMeta(ctx context.Context, f store.PokemonFormModel) (battleFormMeta, error) {
+	var species pokemonBasicRow
+	if derefStr(f.NameEn) == "" || f.IsDefault != 0 {
+		pokeMap, err := s.pokemonMapByID(ctx, []int{f.PokemonID})
+		if err != nil {
+			return battleFormMeta{}, fmt.Errorf("%w: resolve form species: %v", ErrBattleInternal, err)
+		}
+		species = pokeMap[f.PokemonID]
 	}
-	usageRow, err := s.store.FindChampionsUsagePokemon(ctx, req.SeasonID, req.Format, build.PokemonID, fidPtr)
+	reqItemID := 0
+	if f.RequiredItemID != nil {
+		reqItemID = *f.RequiredItemID
+	}
+	meta := battleFormMeta{
+		ID:             f.ID,
+		PokemonID:      f.PokemonID,
+		NameEn:         firstNonEmpty(derefStr(f.NameEn), species.NameEn),
+		NameZh:         formDisplayNameZh(derefStr(f.DisplayNameZh), f.NameZh, f.IsDefault != 0, species.NameZh),
+		IsDefault:      f.IsDefault != 0,
+		RequiredItemID: reqItemID,
+	}
+	s.formMetaCache.Set("form:"+strconv.Itoa(f.ID), meta)
+	if f.IsDefault != 0 {
+		s.formMetaCache.Set("formdef:"+strconv.Itoa(f.PokemonID), meta)
+	}
+	if meta.NameEn != "" {
+		pair := battleEntityNames{PokemonID: f.PokemonID, NameEn: meta.NameEn, NameZh: meta.NameZh}
+		s.nameCache.Set("form:"+strconv.Itoa(f.ID), pair)
+		if f.IsDefault != 0 {
+			s.nameCache.Set("pokedef:"+strconv.Itoa(f.PokemonID), pair)
+		}
+	}
+	return meta, nil
+}
+
+// loadSelfQuickDefaultSnapshot fetches and caches the mainstream default quick-calc build
+// for (season, format, pokemonId, formId) so repeated SP/nature/item/move tweaks hit 0 DB queries.
+func (s *Service) loadSelfQuickDefaultSnapshot(
+	ctx context.Context,
+	seasonID int,
+	format string,
+	targetForm *battleFormMeta,
+) (selfQuickDefaultSnapshot, error) {
+	cacheKey := fmt.Sprintf("self:%d:%s:%d:%d", seasonID, format, targetForm.PokemonID, targetForm.ID)
+	if cached, ok := s.selfQuickDefaultCache.Get(cacheKey); ok {
+		return cached, nil
+	}
+
+	snap := selfQuickDefaultSnapshot{NatureID: 13}
+	fid := targetForm.ID
+	usageRow, err := s.store.FindChampionsUsagePokemon(ctx, seasonID, format, targetForm.PokemonID, &fid)
 	if err != nil {
-		return fmt.Errorf("%w: find self usage: %v", ErrBattleInternal, err)
+		return snap, fmt.Errorf("%w: find self usage: %v", ErrBattleInternal, err)
 	}
 
 	usedFallback := false
-	if usageRow == nil && build.FormID > 0 {
+	if usageRow == nil && !targetForm.IsDefault {
 		// Fallback to species' default form usage when an alternate/Mega form has no standalone entry.
-		defForms, dErr := s.store.FindDefaultFormsByPokemonIDs(ctx, []int{build.PokemonID})
+		defForms, dErr := s.store.FindDefaultFormsByPokemonIDs(ctx, []int{targetForm.PokemonID})
 		if dErr != nil {
-			return fmt.Errorf("%w: find self default form for usage fallback: %v", ErrBattleInternal, dErr)
+			return snap, fmt.Errorf("%w: find self default form for usage fallback: %v", ErrBattleInternal, dErr)
 		}
-		if len(defForms) > 0 && defForms[0].ID != build.FormID {
+		if len(defForms) > 0 && defForms[0].ID != targetForm.ID {
 			dfID := defForms[0].ID
-			usageRow, err = s.store.FindChampionsUsagePokemon(ctx, req.SeasonID, req.Format, build.PokemonID, &dfID)
+			usageRow, err = s.store.FindChampionsUsagePokemon(ctx, seasonID, format, targetForm.PokemonID, &dfID)
 			if err != nil {
-				return fmt.Errorf("%w: find self fallback usage: %v", ErrBattleInternal, err)
+				return snap, fmt.Errorf("%w: find self fallback usage: %v", ErrBattleInternal, err)
 			}
 			usedFallback = usageRow != nil
 		}
 	}
 
-	if needs.item && targetForm != nil && targetForm.RequiredItemID != nil && *targetForm.RequiredItemID > 0 {
-		build.ItemID = *targetForm.RequiredItemID
-		needs.item = false
+	if targetForm.RequiredItemID > 0 {
+		snap.ItemID = targetForm.RequiredItemID
 	}
 
 	if usageRow == nil {
-		if needs.ability {
-			abID, aErr := s.pickFormAbilityID(ctx, build.FormID, nil)
-			if aErr != nil {
-				return aErr
-			}
-			build.AbilityID = abID
+		abID, aErr := s.pickFormAbilityID(ctx, targetForm.ID, nil)
+		if aErr != nil {
+			return snap, aErr
 		}
-		return nil
+		snap.AbilityID = abID
+		s.selfQuickDefaultCache.Set(cacheKey, snap)
+		return snap, nil
 	}
 
 	uid := []int{usageRow.ID}
-	if needs.nature {
-		nRows, nErr := s.store.ListChampionsUsageNaturesByUsageIDs(ctx, uid)
-		if nErr != nil {
-			return fmt.Errorf("%w: load self usage nature: %v", ErrBattleInternal, nErr)
-		}
-		if len(nRows) > 0 && nRows[0].NatureID > 0 {
-			build.NatureID = nRows[0].NatureID
-		}
+	nRows, err := s.store.ListChampionsUsageNaturesByUsageIDs(ctx, uid)
+	if err != nil {
+		return snap, fmt.Errorf("%w: load self usage nature: %v", ErrBattleInternal, err)
 	}
-	if needs.sps {
-		spRows, spErr := s.store.ListChampionsUsageEvSpreadsByUsageIDs(ctx, uid)
-		if spErr != nil {
-			return fmt.Errorf("%w: load self usage spread: %v", ErrBattleInternal, spErr)
-		}
-		if len(spRows) > 0 {
-			build.SPs = spreadToStatsTable(&spRows[0])
-		}
+	if len(nRows) > 0 && nRows[0].NatureID > 0 {
+		snap.NatureID = nRows[0].NatureID
 	}
-	if needs.item {
+
+	spRows, err := s.store.ListChampionsUsageEvSpreadsByUsageIDs(ctx, uid)
+	if err != nil {
+		return snap, fmt.Errorf("%w: load self usage spread: %v", ErrBattleInternal, err)
+	}
+	if len(spRows) > 0 {
+		snap.SPs = spreadToStatBlock(&spRows[0])
+	}
+
+	if snap.ItemID == 0 {
 		itRows, itErr := s.store.ListChampionsUsageItemsByUsageIDs(ctx, uid)
 		if itErr != nil {
-			return fmt.Errorf("%w: load self usage item: %v", ErrBattleInternal, itErr)
+			return snap, fmt.Errorf("%w: load self usage item: %v", ErrBattleInternal, itErr)
 		}
 		if len(itRows) > 0 && itRows[0].ItemID > 0 {
-			build.ItemID = itRows[0].ItemID
+			snap.ItemID = itRows[0].ItemID
 		}
 	}
-	if needs.ability {
-		abRows, abErr := s.store.ListChampionsUsageAbilitiesByUsageIDs(ctx, uid)
-		if abErr != nil {
-			return fmt.Errorf("%w: load self usage ability: %v", ErrBattleInternal, abErr)
+
+	abRows, err := s.store.ListChampionsUsageAbilitiesByUsageIDs(ctx, uid)
+	if err != nil {
+		return snap, fmt.Errorf("%w: load self usage ability: %v", ErrBattleInternal, err)
+	}
+	if usedFallback {
+		abID, pErr := s.pickFormAbilityID(ctx, targetForm.ID, abRows)
+		if pErr != nil {
+			return snap, pErr
 		}
-		if usedFallback {
-			abID, pErr := s.pickFormAbilityID(ctx, build.FormID, abRows)
-			if pErr != nil {
-				return pErr
-			}
-			build.AbilityID = abID
-		} else if len(abRows) > 0 && abRows[0].AbilityID > 0 {
-			build.AbilityID = abRows[0].AbilityID
+		snap.AbilityID = abID
+	} else if len(abRows) > 0 && abRows[0].AbilityID > 0 {
+		snap.AbilityID = abRows[0].AbilityID
+	}
+
+	mvRows, err := s.store.ListChampionsUsageMovesByUsageIDs(ctx, uid)
+	if err != nil {
+		return snap, fmt.Errorf("%w: load self usage moves: %v", ErrBattleInternal, err)
+	}
+	mvIDs := make([]int, 0, len(mvRows))
+	for _, r := range mvRows {
+		if r.MoveID > 0 {
+			mvIDs = append(mvIDs, r.MoveID)
 		}
 	}
-	if needs.moves {
-		mvRows, mvErr := s.store.ListChampionsUsageMovesByUsageIDs(ctx, uid)
-		if mvErr != nil {
-			return fmt.Errorf("%w: load self usage moves: %v", ErrBattleInternal, mvErr)
-		}
-		mvIDs := make([]int, 0, len(mvRows))
-		for _, r := range mvRows {
-			if r.MoveID > 0 {
-				mvIDs = append(mvIDs, r.MoveID)
-			}
-		}
-		mvMap, mErr := s.loadMetaMovesByIDs(ctx, mvIDs)
-		if mErr != nil {
-			return mErr
-		}
-		ordered := make([]metaMoveMeta, 0, len(mvIDs))
-		for _, mid := range mvIDs {
-			if mm, ok := mvMap[mid]; ok {
-				ordered = append(ordered, mm)
-			}
-		}
-		build.Moves = pickDamagingMetaMoves(ordered, MaxQuickSelfMoves)
+	mvMap, err := s.loadMetaMovesByIDs(ctx, mvIDs)
+	if err != nil {
+		return snap, err
 	}
-	return nil
+	ordered := make([]metaMoveMeta, 0, len(mvIDs))
+	for _, mid := range mvIDs {
+		if mm, ok := mvMap[mid]; ok {
+			ordered = append(ordered, mm)
+		}
+	}
+	snap.Moves = pickDamagingMetaMoves(ordered, MaxQuickSelfMoves)
+
+	s.selfQuickDefaultCache.Set(cacheKey, snap)
+	return snap, nil
 }
 
 func (s *Service) applySelfQuickOverrides(ctx context.Context, mode string, ov *QuickDamageSelfOverrides, build *resolvedSelfQuickBuild) error {
@@ -549,9 +705,15 @@ func (s *Service) applySelfQuickOverrides(ctx context.Context, mode string, ov *
 		build.ItemID = iid
 	}
 	if ov.SPs != nil {
-		build.SPs = normalizeSPsTable(ov.SPs)
+		build.SPs = normalizeSPsBlock(ov.SPs)
 	}
-	if mode != "atk" || ov.MoveIDs == nil || len(*ov.MoveIDs) == 0 {
+	if mode != "atk" || ov.MoveIDs == nil {
+		return nil
+	}
+	// Explicit empty slice `moveIds: []` clears moves rather than falling back to usage defaults,
+	// matching the pointer-override semantics of `abilityId: ""` and `itemId: ""`.
+	if len(*ov.MoveIDs) == 0 {
+		build.Moves = nil
 		return nil
 	}
 
@@ -578,16 +740,15 @@ func (s *Service) applySelfQuickOverrides(ctx context.Context, mode string, ov *
 }
 
 func (s *Service) buildSelfQuickBuild(ctx context.Context, req QuickDamageRequest, pokemonID, formID int) (*resolvedSelfQuickBuild, error) {
-	targetForm, effectiveFormID, err := s.resolveSelfTargetForm(ctx, pokemonID, formID)
+	targetForm, err := s.resolveSelfTargetForm(ctx, pokemonID, formID)
 	if err != nil {
 		return nil, err
 	}
 
 	build := &resolvedSelfQuickBuild{
 		PokemonID: pokemonID,
-		FormID:    effectiveFormID,
+		FormID:    targetForm.ID,
 		NatureID:  13,
-		SPs:       spreadToStatsTable(nil),
 	}
 
 	needs := selfUsageNeeds{
@@ -595,11 +756,27 @@ func (s *Service) buildSelfQuickBuild(ctx context.Context, req QuickDamageReques
 		ability: req.Self == nil || req.Self.AbilityID == nil,
 		item:    req.Self == nil || req.Self.ItemID == nil,
 		sps:     req.Self == nil || req.Self.SPs == nil,
-		moves:   req.Mode == "atk" && (req.Self == nil || req.Self.MoveIDs == nil || len(*req.Self.MoveIDs) == 0),
+		moves:   req.Mode == "atk" && (req.Self == nil || req.Self.MoveIDs == nil),
 	}
 	if needs.any() {
-		if err := s.loadSelfUsageDefaults(ctx, req, targetForm, build, needs); err != nil {
-			return nil, err
+		snap, sErr := s.loadSelfQuickDefaultSnapshot(ctx, req.SeasonID, req.Format, targetForm)
+		if sErr != nil {
+			return nil, sErr
+		}
+		if needs.nature {
+			build.NatureID = snap.NatureID
+		}
+		if needs.ability {
+			build.AbilityID = snap.AbilityID
+		}
+		if needs.item {
+			build.ItemID = snap.ItemID
+		}
+		if needs.sps {
+			build.SPs = snap.SPs
+		}
+		if needs.moves && len(snap.Moves) > 0 {
+			build.Moves = append([]metaMoveMeta(nil), snap.Moves...)
 		}
 	}
 	if err := s.applySelfQuickOverrides(ctx, req.Mode, req.Self, build); err != nil {

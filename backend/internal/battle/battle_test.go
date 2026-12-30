@@ -256,3 +256,62 @@ func TestEvalBatchIsolationAndLimit(t *testing.T) {
 		t.Fatalf("expected error when batch exceeds MaxBatchSize")
 	}
 }
+
+func TestBundleEnhancedMetadataAndValidation(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Freeze-Dry vs Water reports 4x typeEffectiveness (Water/Flying) and structured KO fields
+	fdRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Iron Bundle",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}},
+		DefNameEn:    "Pelipper",
+		DefenderOpts: map[string]any{"level": 50, "nature": "Calm"},
+		MoveNameEn:   "Freeze-Dry",
+		FieldOpts:    map[string]any{"gameType": "Singles"},
+	})
+	if err != nil {
+		t.Fatalf("Freeze-Dry eval failed: %v", err)
+	}
+	if fdRes.TypeEffectiveness != 4 {
+		t.Fatalf("Freeze-Dry vs Pelipper TypeEffectiveness = %v, want 4", fdRes.TypeEffectiveness)
+	}
+	if fdRes.KoN != 1 || !fdRes.KoGuaranteed {
+		t.Fatalf("expected guaranteed OHKO structured fields, got koN=%d koGuaranteed=%v koChance=%v", fdRes.KoN, fdRes.KoGuaranteed, fdRes.KoChance)
+	}
+	if len(fdRes.AttackerTypes) == 0 || fdRes.MoveCategory != "Special" {
+		t.Fatalf("expected attackerTypes and moveCategory populated, got types=%v cat=%q", fdRes.AttackerTypes, fdRes.MoveCategory)
+	}
+
+	// 2. Multi-hit move (Surging Strikes) aggregates damageRolls aligned with [min, max]
+	ssRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Urshifu-Rapid-Strike",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}},
+		DefNameEn:    "Incineroar",
+		DefenderOpts: map[string]any{"level": 50, "nature": "Careful", "evs": map[string]int{"hp": 252}},
+		MoveNameEn:   "Surging Strikes",
+		FieldOpts:    map[string]any{"gameType": "Singles"},
+	})
+	if err != nil {
+		t.Fatalf("Surging Strikes eval failed: %v", err)
+	}
+	if ssRes.MoveHits != 3 {
+		t.Fatalf("Surging Strikes MoveHits = %d, want 3", ssRes.MoveHits)
+	}
+	if len(ssRes.DamageRolls) == 0 || ssRes.DamageRolls[0] != ssRes.Min || ssRes.DamageRolls[len(ssRes.DamageRolls)-1] != ssRes.Max {
+		t.Fatalf("expected multi-hit damageRolls endpoints to match [min=%d, max=%d], got %v", ssRes.Min, ssRes.Max, ssRes.DamageRolls)
+	}
+
+	// 3. Unknown move name is rejected instead of silently returning 0 damage
+	if _, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "NotARealMoveXYZ",
+	}); err == nil {
+		t.Fatalf("expected error for unknown move name")
+	}
+}

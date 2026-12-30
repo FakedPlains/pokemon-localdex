@@ -6,7 +6,20 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
 const require = createRequire(resolve(ROOT, "frontend/package.json"));
-const { build } = require("esbuild");
+function loadEsbuild() {
+  const candidates = [
+    "esbuild",
+    resolve(ROOT, "frontend/node_modules/esbuild-loader/node_modules/esbuild"),
+    resolve(ROOT, "node_modules/esbuild-loader/node_modules/esbuild"),
+  ];
+  for (const spec of candidates) {
+    try {
+      return require(spec);
+    } catch {}
+  }
+  throw new Error("Cannot resolve esbuild; install esbuild or run npm install in frontend/");
+}
+const { build } = loadEsbuild();
 const ENTRY = resolve(ROOT, "scripts/.smogon-entry.tmp.mjs");
 const OUT = resolve(ROOT, "backend/internal/battle/smogon_bundle.js");
 
@@ -56,11 +69,84 @@ function resolveCalcImportSpec() {
 const calcSource = resolveCalcImportSpec();
 
 const entryCode = `
-import { calculate, Pokemon, Move, Field } from ${JSON.stringify(calcSource.spec)};
+import { calculate, Pokemon, Move, Field, Generations, toID } from ${JSON.stringify(calcSource.spec)};
+
+function combineMultiHitRolls(hitArrays) {
+  var dist = [0];
+  for (var h = 0; h < hitArrays.length; h++) {
+    var arr = hitArrays[h];
+    if (!Array.isArray(arr) || arr.length === 0) continue;
+    var next = [];
+    for (var i = 0; i < dist.length; i++) {
+      for (var j = 0; j < arr.length; j++) {
+        next.push(dist[i] + arr[j]);
+      }
+    }
+    next.sort(function(a, b) { return a - b; });
+    if (next.length > 256) {
+      var sampled = new Array(256);
+      sampled[0] = next[0];
+      sampled[255] = next[next.length - 1];
+      var step = (next.length - 1) / 255;
+      for (var k = 1; k < 255; k++) {
+        sampled[k] = next[Math.round(k * step)];
+      }
+      dist = sampled;
+    } else {
+      dist = next;
+    }
+  }
+  if (dist.length <= 16) return dist;
+  var out = new Array(16);
+  out[0] = dist[0];
+  out[15] = dist[dist.length - 1];
+  var stride = (dist.length - 1) / 15;
+  for (var m = 1; m < 15; m++) {
+    out[m] = dist[Math.round(m * stride)];
+  }
+  return out;
+}
+
+function calcSingleTypeEffectiveness(genObj, move, moveType, defType, isGhostRevealed, isGravity, isRingTarget) {
+  if (!defType || defType === "???") return 1;
+  if (isGhostRevealed && defType === "Ghost" && (moveType === "Normal" || moveType === "Fighting")) {
+    return 1;
+  }
+  if ((isGravity || move.name === "Thousand Arrows") && defType === "Flying" && moveType === "Ground") {
+    return 1;
+  }
+  if (move.name === "Freeze-Dry" && defType === "Water") {
+    return 2;
+  }
+  if (move.name === "Nihil Light" && defType === "Fairy") {
+    return 1;
+  }
+  var moveTypeEntry = genObj.types.get(toID(moveType));
+  var eff = 1;
+  if (moveTypeEntry && moveTypeEntry.effectiveness && moveTypeEntry.effectiveness[defType] !== undefined) {
+    eff = moveTypeEntry.effectiveness[defType];
+  }
+  if (eff === 0 && isRingTarget) {
+    eff = 1;
+  }
+  if (move.name === "Flying Press") {
+    var flyingEntry = genObj.types.get("flying");
+    if (flyingEntry && flyingEntry.effectiveness && flyingEntry.effectiveness[defType] !== undefined) {
+      eff *= flyingEntry.effectiveness[defType];
+    }
+  }
+  return eff;
+}
 
 function runCalc(payloadJson) {
   var req = JSON.parse(payloadJson);
   var gen = req.generation;
+  var genObj = Generations.get(gen);
+
+  var hasMoveBP = req.moveOpts && req.moveOpts.overrides && req.moveOpts.overrides.basePower !== undefined;
+  if (!req.moveNameEn || (!genObj.moves.get(toID(req.moveNameEn)) && !hasMoveBP)) {
+    throw new Error('招式 "' + (req.moveNameEn || '') + '" 在当前世代不可用');
+  }
 
   var attacker = new Pokemon(gen, req.atkNameEn, req.attackerOpts || {});
   var defender = new Pokemon(gen, req.defNameEn, req.defenderOpts || {});
@@ -81,10 +167,15 @@ function runCalc(payloadJson) {
   var max = range[1];
   var defenderHp = defender.originalCurHP || (defender.rawStats && defender.rawStats.hp) || 0;
 
+  var moveHits = move.hits || 1;
   var damageRolls = [];
   if (Array.isArray(result.damage)) {
     if (Array.isArray(result.damage[0])) {
-      damageRolls = result.damage[0];
+      moveHits = result.damage.length;
+      damageRolls = combineMultiHitRolls(result.damage);
+    } else if (result.damage.length === 2 && (move.hits || 1) > 1) {
+      // Parental Bond / two-hit non-16 pair
+      damageRolls = [result.damage[0] + result.damage[1]];
     } else {
       damageRolls = result.damage;
     }
@@ -109,9 +200,19 @@ function runCalc(payloadJson) {
   }
 
   var koText = "";
+  var koN = 0;
+  var koChance = null;
+  var koGuaranteed = false;
   try {
     var ko = result.kochance();
-    if (ko && ko.text) koText = ko.text;
+    if (ko) {
+      if (ko.text) koText = ko.text;
+      if (typeof ko.n === "number" && ko.n > 0) koN = ko.n;
+      if (typeof ko.chance === "number") {
+        koChance = ko.chance;
+        koGuaranteed = ko.chance === 1;
+      }
+    }
   } catch (e) {
     koText = "";
   }
@@ -124,15 +225,25 @@ function runCalc(payloadJson) {
 
   var typeEffectiveness = 1;
   try {
-    var typeChart = result.gen.types;
-    var moveTypeEntry = typeChart.get(String(moveType).toLowerCase().replace(/\\s/g, ""));
-    if (moveTypeEntry && moveTypeEntry.effectiveness) {
-      for (var j = 0; j < defenderTypes.length; j++) {
-        var defType = defenderTypes[j];
-        if (!defType || defType === "???") continue;
-        var eff = moveTypeEntry.effectiveness[defType];
-        if (eff !== undefined) typeEffectiveness *= eff;
-      }
+    var isGhostRevealed = Boolean(
+      attacker.hasAbility("Scrappy", "Mind's Eye") ||
+      (field.defenderSide && field.defenderSide.isForesight)
+    );
+    var isGravity = Boolean(field.isGravity || defender.hasItem("Iron Ball"));
+    var isRingTarget = Boolean(defender.hasItem("Ring Target"));
+    for (var j = 0; j < defenderTypes.length; j++) {
+      typeEffectiveness *= calcSingleTypeEffectiveness(
+        result.gen, move, moveType, defenderTypes[j], isGhostRevealed, isGravity, isRingTarget
+      );
+    }
+    if (
+      defender.hasAbility("Tera Shell") &&
+      defender.abilityOn !== false &&
+      defender.curHP() === defender.maxHP() &&
+      typeEffectiveness >= 1 &&
+      max > 0
+    ) {
+      typeEffectiveness = 0.5;
     }
   } catch (e) {
     typeEffectiveness = 1;
@@ -154,10 +265,16 @@ function runCalc(payloadJson) {
     damageRolls: damageRolls,
     rawDesc: rawDesc,
     moveType: moveType,
+    moveCategory: move.category || "",
+    moveHits: moveHits,
+    attackerTypes: (result.attacker.types || []).filter(Boolean),
     defenderTypes: result.defender.types || [],
     typeEffectiveness: typeEffectiveness,
     hasStab: hasStab,
-    koText: koText
+    koText: koText,
+    koN: koN,
+    koChance: koChance,
+    koGuaranteed: koGuaranteed
   });
 }
 
@@ -167,7 +284,7 @@ globalThis.__localdexCalc = runCalc;
 const smogonTsShimPlugin = {
   name: "smogon-ts-shim",
   setup(buildApi) {
-    buildApi.onLoad({ filter: /calc\/src\/index\.ts$/ }, (args) => {
+    buildApi.onLoad({ filter: /calc[\\/]src[\\/]index\.ts$/ }, (args) => {
       const contents = readFileSync(args.path, "utf8").replace(
         "const Acalculate = exports.calculate;",
         "const Acalculate = undefined;"

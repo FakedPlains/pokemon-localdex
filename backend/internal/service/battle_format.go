@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,12 +13,9 @@ import (
 // ── Display & Breakdown Constants (co-located with single-calc formatting) ──
 
 const (
-	stabMultiplier        = "×1.5"
 	weatherBoost          = "×1.5"
 	weatherReduce         = "×0.5"
-	terrainBoost          = "×1.3"
 	terrainReduce         = "×0.5"
-	criticalMultiplier    = "×1.5"
 	screenSingles         = "×0.5"
 	screenDoubles         = "×0.67"
 	burnMultiplier        = "×0.5"
@@ -63,6 +61,11 @@ var berryResistType = map[string]string{
 	"Colbur Berry": "Dark", "Babiri Berry": "Steel", "Roseli Berry": "Fairy",
 }
 
+// Grassy Terrain only halves Earthquake, Bulldoze, and Magnitude (not all Ground moves).
+var grassyHalvedMoves = map[string]bool{
+	"Earthquake": true, "Bulldoze": true, "Magnitude": true,
+}
+
 type damageModifierInfo struct {
 	Value        float64
 	EffectType   int
@@ -70,13 +73,19 @@ type damageModifierInfo struct {
 }
 
 type resolvedCalcContext struct {
+	Generation   int
 	AtkNameZh    string
 	DefNameZh    string
 	MoveNameZh   string
+	MoveNameEn   string
 	AtkAbilityZh string
 	DefAbilityZh string
+	AtkAbilityEn string
+	DefAbilityEn string
 	AtkItemZh    string
 	DefItemZh    string
+	AtkItemEn    string
+	DefItemEn    string
 	AtkAbilityID int
 	DefAbilityID int
 	AtkItemID    int
@@ -90,49 +99,116 @@ func formatFloatCompact(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
-func getWeatherEffect(weather, moveType string) string {
-	switch weather {
-	case "Sun", "Harsh Sunshine":
-		if moveType == "Fire" {
-			return "boost"
+func resolveStabDisplay(resp *battle.EngineResponse, rc resolvedCalcContext) (show bool, value string) {
+	moveType := resp.MoveType
+	atkTera := resp.RawDesc.AttackerTera
+	hasOrigType := slices.Contains(resp.AttackerTypes, moveType)
+	isAdaptability := rc.AtkAbilityEn == "Adaptability" || resp.RawDesc.AttackerAbility == "Adaptability"
+
+	if atkTera == "Stellar" {
+		if hasOrigType {
+			return true, "×2"
 		}
-		if moveType == "Water" {
-			return "reduce"
-		}
-	case "Rain", "Heavy Rain":
-		if moveType == "Water" {
-			return "boost"
-		}
-		if moveType == "Fire" {
-			return "reduce"
-		}
+		return true, "×1.2"
 	}
-	return "neutral"
+	if !resp.HasStab {
+		return false, ""
+	}
+	if atkTera != "" && atkTera == moveType && hasOrigType {
+		if isAdaptability {
+			return true, "×2.25"
+		}
+		return true, "×2"
+	}
+	if isAdaptability {
+		return true, "×2"
+	}
+	return true, "×1.5"
 }
 
-func getTerrainEffect(terrain, moveType string) string {
+func resolveWeatherBreakdown(weather, moveType, moveNameEn, moveCategory string, defenderTypes []string) (effect, value string) {
+	switch weather {
+	case "Harsh Sunshine":
+		if moveType == "Fire" || moveNameEn == "Hydro Steam" {
+			return "boost", weatherBoost
+		}
+		if moveType == "Water" {
+			return "reduce", "×0"
+		}
+	case "Sun":
+		if moveType == "Fire" || moveNameEn == "Hydro Steam" {
+			return "boost", weatherBoost
+		}
+		if moveType == "Water" {
+			return "reduce", weatherReduce
+		}
+	case "Heavy Rain":
+		if moveType == "Water" {
+			return "boost", weatherBoost
+		}
+		if moveType == "Fire" {
+			return "reduce", "×0"
+		}
+	case "Rain":
+		if moveType == "Water" {
+			return "boost", weatherBoost
+		}
+		if moveType == "Fire" {
+			return "reduce", weatherReduce
+		}
+	case "Sand":
+		if (moveCategory == "" || moveCategory == "Special") && slices.Contains(defenderTypes, "Rock") {
+			return "reduce", "特防×1.5"
+		}
+	case "Snow":
+		if (moveCategory == "" || moveCategory == "Physical") && slices.Contains(defenderTypes, "Ice") {
+			return "reduce", "防御×1.5"
+		}
+	}
+	return "neutral", ""
+}
+
+func resolveTerrainBreakdown(terrain, moveType, moveNameEn string, generation int) (effect, value string) {
+	boostVal := "×1.3"
+	if generation == 7 {
+		boostVal = "×1.5"
+	}
 	switch terrain {
 	case "Electric":
 		if moveType == "Electric" {
-			return "boost"
+			return "boost", boostVal
 		}
 	case "Grassy":
 		if moveType == "Grass" {
-			return "boost"
+			return "boost", boostVal
 		}
-		if moveType == "Ground" {
-			return "reduce"
+		if moveType == "Ground" && grassyHalvedMoves[moveNameEn] {
+			return "reduce", terrainReduce
 		}
 	case "Psychic":
 		if moveType == "Psychic" {
-			return "boost"
+			return "boost", boostVal
 		}
 	case "Misty":
 		if moveType == "Dragon" {
-			return "reduce"
+			return "reduce", terrainReduce
 		}
 	}
-	return "neutral"
+	return "neutral", ""
+}
+
+func resolveCritMultiplier(generation int, isSniper bool) string {
+	// Gen 1-5 critical hits deal 2x (3x with Sniper); Gen 6+ and Champions (Gen 0) deal 1.5x (2.25x with Sniper).
+	if generation >= 1 && generation <= 5 {
+		if isSniper {
+			return "×3"
+		}
+		return "×2"
+	}
+	if isSniper {
+		return "×2.25"
+	}
+	return "×1.5"
 }
 
 func formatModifierValue(mod *damageModifierInfo) string {
@@ -187,11 +263,14 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 	rawDesc := resp.RawDesc
 	factors := make([]DamageFactor, 0, 8)
 	moveType := resp.MoveType
+	moveNameEn := firstNonEmpty(rc.MoveNameEn, rawDesc.MoveName)
 
 	// 1. Type effectiveness
 	if resp.TypeEffectiveness != 1 {
 		name, effect := "效果不佳", "reduce"
-		if resp.TypeEffectiveness > 1 {
+		if resp.TypeEffectiveness == 0 {
+			name = "无效"
+		} else if resp.TypeEffectiveness > 1 {
 			name, effect = "效果拔群", "boost"
 		}
 		factors = append(factors, DamageFactor{
@@ -202,23 +281,23 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 		})
 	}
 
-	// 2. STAB
-	if resp.HasStab {
+	// 2. STAB (accounts for Adaptability, Tera matching original type, and Stellar Tera)
+	if showStab, stabVal := resolveStabDisplay(resp, rc); showStab {
 		factors = append(factors, DamageFactor{
 			Name:     "本属性加成",
 			Effect:   "boost",
-			Value:    stabMultiplier,
+			Value:    stabVal,
 			Category: "stab",
 		})
 	}
 
 	// 3. Weather
 	if rawDesc.Weather != "" {
-		if we := getWeatherEffect(rawDesc.Weather, moveType); we != "neutral" {
-			val := weatherReduce
-			if we == "boost" {
-				val = weatherBoost
-			}
+		defTypes := resp.DefenderTypes
+		if rawDesc.DefenderTera != "" && rawDesc.DefenderTera != "Stellar" {
+			defTypes = []string{rawDesc.DefenderTera}
+		}
+		if we, val := resolveWeatherBreakdown(rawDesc.Weather, moveType, moveNameEn, resp.MoveCategory, defTypes); we != "neutral" {
 			factors = append(factors, DamageFactor{
 				Name:     mapOrKey(weatherEnToZh, rawDesc.Weather),
 				Effect:   we,
@@ -230,11 +309,7 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 
 	// 4. Terrain
 	if rawDesc.Terrain != "" {
-		if te := getTerrainEffect(rawDesc.Terrain, moveType); te != "neutral" {
-			val := terrainReduce
-			if te == "boost" {
-				val = terrainBoost
-			}
+		if te, val := resolveTerrainBreakdown(rawDesc.Terrain, moveType, moveNameEn, rc.Generation); te != "neutral" {
 			factors = append(factors, DamageFactor{
 				Name:     mapOrKey(terrainEnToZh, rawDesc.Terrain),
 				Effect:   te,
@@ -272,7 +347,8 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 		factors = append(factors, DamageFactor{Name: "烧伤", Effect: "reduce", Value: burnMultiplier, Category: "status"})
 	}
 	if rawDesc.IsCritical {
-		factors = append(factors, DamageFactor{Name: "暴击", Effect: "boost", Value: criticalMultiplier, Category: "critical"})
+		isSniper := rc.AtkAbilityEn == "Sniper" || rawDesc.AttackerAbility == "Sniper"
+		factors = append(factors, DamageFactor{Name: "暴击", Effect: "boost", Value: resolveCritMultiplier(rc.Generation, isSniper), Category: "critical"})
 	}
 
 	// 11. Screens
@@ -301,26 +377,33 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 		factors = append(factors, DamageFactor{Name: "引火增益", Effect: "boost", Value: "×1.5", Category: "field"})
 	}
 	if rawDesc.IsBeadsOfRuin {
-		factors = append(factors, DamageFactor{Name: "灾祸之珠", Effect: "boost", Category: "field"})
+		factors = append(factors, DamageFactor{Name: "灾祸之珠", Effect: "boost", Value: "特防×0.75", Category: "field"})
 	}
 	if rawDesc.IsSwordOfRuin {
-		factors = append(factors, DamageFactor{Name: "灾祸之剑", Effect: "boost", Category: "field"})
+		factors = append(factors, DamageFactor{Name: "灾祸之剑", Effect: "boost", Value: "防御×0.75", Category: "field"})
 	}
 	if rawDesc.IsTabletsOfRuin {
-		factors = append(factors, DamageFactor{Name: "灾祸之碑", Effect: "reduce", Category: "field"})
+		factors = append(factors, DamageFactor{Name: "灾祸之碑", Effect: "reduce", Value: "攻击×0.75", Category: "field"})
 	}
 	if rawDesc.IsVesselOfRuin {
-		factors = append(factors, DamageFactor{Name: "灾祸之鼎", Effect: "reduce", Category: "field"})
+		factors = append(factors, DamageFactor{Name: "灾祸之鼎", Effect: "reduce", Value: "特攻×0.75", Category: "field"})
 	}
 	if rawDesc.IsProtected {
 		factors = append(factors, DamageFactor{Name: "守住", Effect: "reduce", Value: protectMultiplier, Category: "field"})
 	}
 
-	// 15. Attacker Tera
+	// 15. Attacker & Defender Tera
 	if rawDesc.AttackerTera != "" {
 		factors = append(factors, DamageFactor{
 			Name:     fmt.Sprintf("太晶(%s)", mapOrKey(typeEnToZh, rawDesc.AttackerTera)),
 			Effect:   "boost",
+			Category: "type",
+		})
+	}
+	if rawDesc.DefenderTera != "" {
+		factors = append(factors, DamageFactor{
+			Name:     fmt.Sprintf("防守太晶(%s)", mapOrKey(typeEnToZh, rawDesc.DefenderTera)),
+			Effect:   "neutral",
 			Category: "type",
 		})
 	}
@@ -333,22 +416,49 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 }
 
 var (
-	reEvDesc       = regexp.MustCompile(`^(\d+\+?)\s*(\w+)$`)
-	reGuarNHKO     = regexp.MustCompile(`^guaranteed (\d)HKO`)
-	reGuarKOTurns  = regexp.MustCompile(`^guaranteed KO in (\d+) turns`)
-	reChanceOHKO   = regexp.MustCompile(`^(?:approx\. )?(\d+\.?\d*)% chance to OHKO`)
-	reChanceNHKO   = regexp.MustCompile(`^(?:approx\. )?(\d+\.?\d*)% chance to (\d)HKO`)
-	rePossibleNHKO = regexp.MustCompile(`possible (\d)HKO`)
-	reMultiSpace   = regexp.MustCompile(` +`)
-	reNumBeforeZh  = regexp.MustCompile(`([\d%+])([\p{Han}])`)
-	reZhBeforeNum  = regexp.MustCompile(`([\p{Han}])(\d)`)
+	reEvDesc        = regexp.MustCompile(`^(\d+[+-]?)\s*(\w+)$`)
+	reGuarOHKO      = regexp.MustCompile(`^guaranteed OHKO(?:\s+after\s+(.+))?$`)
+	reGuarNHKO      = regexp.MustCompile(`^guaranteed (\d+)HKO(?:\s+after\s+(.+))?$`)
+	reGuarKOTurns   = regexp.MustCompile(`^guaranteed KO in (\d+) turns(?:\s+after\s+(.+))?$`)
+	reChanceOHKO    = regexp.MustCompile(`^(?:approx\. )?(\d+(?:\.\d+)?)% chance to OHKO(?:\s+after\s+(.+))?$`)
+	reChanceNHKO    = regexp.MustCompile(`^(?:approx\. )?(\d+(?:\.\d+)?)% chance to (\d+)HKO(?:\s+after\s+(.+))?$`)
+	reChanceKOTurns = regexp.MustCompile(`^(?:approx\. )?(\d+(?:\.\d+)?)% chance to KO in (\d+) turns(?:\s+after\s+(.+))?$`)
+	rePossibleOHKO  = regexp.MustCompile(`^(?:approx\. )?possible OHKO(?:\s+after\s+(.+))?$`)
+	rePossibleNHKO  = regexp.MustCompile(`^(?:approx\. )?possible (\d+)HKO(?:\s+after\s+(.+))?$`)
+	reSpikesLayers  = regexp.MustCompile(`^(\d+) layers? of Spikes$`)
+	reMultiSpace    = regexp.MustCompile(` +`)
 )
+
+var koAfterTermZh = map[string]string{
+	"Stealth Rock":            "隐形岩",
+	"Spikes":                  "撒菱",
+	"Steelsurge":              "超极巨钢铁阵",
+	"Leftovers recovery":      "吃剩的东西回复",
+	"Black Sludge recovery":   "黑色污泥回复",
+	"Black Sludge damage":     "黑色污泥伤害",
+	"Grassy Terrain recovery": "青草场地回复",
+	"sandstorm damage":        "沙暴伤害",
+	"hail damage":             "冰雹伤害",
+	"burn damage":             "烧伤伤害",
+	"poison damage":           "中毒伤害",
+	"toxic damage":            "剧毒伤害",
+	"Leech Seed damage":       "寄生种子伤害",
+	"Salt Cure damage":        "盐腌伤害",
+	"Dry Skin recovery":       "干燥皮肤回复",
+	"Dry Skin damage":         "干燥皮肤伤害",
+	"Rain Dish recovery":      "雨盘回复",
+	"Ice Body recovery":       "冰冻之躯回复",
+	"Solar Power damage":      "太阳之力伤害",
+	"Poison Heal recovery":    "毒疗回复",
+	"Sticky Barb damage":      "附着针伤害",
+	"trapping damage":         "束缚伤害",
+}
 
 func evDescToZh(evDesc string) string {
 	if evDesc == "" {
 		return ""
 	}
-	m := reEvDesc.FindStringSubmatch(evDesc)
+	m := reEvDesc.FindStringSubmatch(strings.TrimSpace(evDesc))
 	if len(m) != 3 {
 		return evDesc
 	}
@@ -374,35 +484,85 @@ func nToZh(n int) string {
 	}
 }
 
-func translateKoChance(text string) string {
+func translateKoAfterClause(after string) string {
+	after = strings.TrimSpace(after)
+	if after == "" {
+		return ""
+	}
+	// smogon-calc joins conditions via ", " and " and " (e.g. "Stealth Rock and Leftovers recovery").
+	normalized := strings.ReplaceAll(after, ", and ", ",")
+	normalized = strings.ReplaceAll(normalized, " and ", ",")
+	rawParts := strings.Split(normalized, ",")
+	translated := make([]string, 0, len(rawParts))
+	for _, raw := range rawParts {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if zh, ok := koAfterTermZh[item]; ok {
+			translated = append(translated, zh)
+		} else if m := reSpikesLayers.FindStringSubmatch(item); len(m) == 2 {
+			translated = append(translated, m[1]+"层撒菱")
+		} else {
+			translated = append(translated, item)
+		}
+	}
+	if len(translated) == 0 {
+		return ""
+	}
+	return "（计入" + strings.Join(translated, "、") + "后）"
+}
+
+func translateSingleKoClause(text string) string {
+	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
 	}
-	if text == "guaranteed OHKO" {
-		return "确定一击必杀"
+	if m := reGuarOHKO.FindStringSubmatch(text); len(m) == 2 {
+		return "确定一击必杀" + translateKoAfterClause(m[1])
 	}
-	if m := reGuarNHKO.FindStringSubmatch(text); len(m) == 2 {
+	if m := reGuarNHKO.FindStringSubmatch(text); len(m) == 3 {
 		n, _ := strconv.Atoi(m[1])
-		return fmt.Sprintf("确定%s次击杀", nToZh(n))
+		return fmt.Sprintf("确定%s次击杀%s", nToZh(n), translateKoAfterClause(m[2]))
 	}
-	if m := reGuarKOTurns.FindStringSubmatch(text); len(m) == 2 {
-		return fmt.Sprintf("确定%s回合击杀", m[1])
+	if m := reGuarKOTurns.FindStringSubmatch(text); len(m) == 3 {
+		return fmt.Sprintf("确定%s回合击杀%s", m[1], translateKoAfterClause(m[2]))
 	}
-	if m := reChanceOHKO.FindStringSubmatch(text); len(m) == 2 {
-		return fmt.Sprintf("%s%%概率一击必杀", m[1])
+	if m := reChanceOHKO.FindStringSubmatch(text); len(m) == 3 {
+		return fmt.Sprintf("%s%%概率一击必杀%s", m[1], translateKoAfterClause(m[2]))
 	}
-	if m := reChanceNHKO.FindStringSubmatch(text); len(m) == 3 {
+	if m := reChanceNHKO.FindStringSubmatch(text); len(m) == 4 {
 		n, _ := strconv.Atoi(m[2])
-		return fmt.Sprintf("%s%%概率%s次击杀", m[1], nToZh(n))
+		return fmt.Sprintf("%s%%概率%s次击杀%s", m[1], nToZh(n), translateKoAfterClause(m[3]))
 	}
-	if m := rePossibleNHKO.FindStringSubmatch(text); len(m) == 2 {
+	if m := reChanceKOTurns.FindStringSubmatch(text); len(m) == 4 {
+		return fmt.Sprintf("%s%%概率%s回合击杀%s", m[1], m[2], translateKoAfterClause(m[3]))
+	}
+	if m := rePossibleOHKO.FindStringSubmatch(text); len(m) == 2 {
+		return "可能一击必杀" + translateKoAfterClause(m[1])
+	}
+	if m := rePossibleNHKO.FindStringSubmatch(text); len(m) == 3 {
 		n, _ := strconv.Atoi(m[1])
-		return fmt.Sprintf("可能%s次击杀", nToZh(n))
+		return fmt.Sprintf("可能%s次击杀%s", nToZh(n), translateKoAfterClause(m[2]))
 	}
 	if strings.Contains(text, "not a KO") {
 		return "无法击杀"
 	}
 	return text
+}
+
+func translateKoChance(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	// Handle compound smogon-calc output: "<main clause> (<secondary clause>)".
+	if idx := strings.Index(text, " ("); idx > 0 && strings.HasSuffix(text, ")") {
+		mainPart := translateSingleKoClause(text[:idx])
+		subPart := translateSingleKoClause(text[idx+2 : len(text)-1])
+		return fmt.Sprintf("%s（%s）", mainPart, subPart)
+	}
+	return translateSingleKoClause(text)
 }
 
 func formatSignedBoost(boost int) string {
@@ -435,7 +595,8 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 	if rawDesc.AttackerTera != "" {
 		parts = append(parts, "太晶"+mapOrKey(typeEnToZh, rawDesc.AttackerTera))
 	}
-	parts = append(parts, firstNonEmpty(rc.AtkNameZh, rawDesc.AttackerName))
+	atkName := firstNonEmpty(rc.AtkNameZh, rawDesc.AttackerName)
+	parts = append(parts, atkName)
 
 	if rawDesc.IsHelpingHand {
 		parts = append(parts, "(帮助)")
@@ -447,7 +608,9 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 		parts = append(parts, "(引火)")
 	}
 
-	parts = append(parts, "的", firstNonEmpty(rc.MoveNameZh, rawDesc.MoveName))
+	// Attach "的" directly to the attacker segment so entity names are never globally regex-mutated.
+	parts[len(parts)-1] = parts[len(parts)-1] + "的"
+	parts = append(parts, firstNonEmpty(rc.MoveNameZh, rawDesc.MoveName))
 
 	moveDetails := make([]string, 0, 2)
 	if rawDesc.MoveBP != 0 {
@@ -519,18 +682,13 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 		parts = append(parts, fmt.Sprintf("(%s)", strings.Join(conditions, "/")))
 	}
 
-	parts = append(parts, ":", fmt.Sprintf("%d-%d", resp.Min, resp.Max),
+	parts[len(parts)-1] = parts[len(parts)-1] + ":"
+	parts = append(parts, fmt.Sprintf("%d-%d", resp.Min, resp.Max),
 		fmt.Sprintf("(%s%% - %s%%)", formatFloatCompact(resp.MinPercent), formatFloatCompact(resp.MaxPercent)))
 
 	if koText := translateKoChance(resp.KoText); koText != "" {
 		parts = append(parts, "--", koText)
 	}
 
-	s := strings.Join(parts, " ")
-	s = reMultiSpace.ReplaceAllString(s, " ")
-	s = strings.ReplaceAll(s, " : ", ": ")
-	s = strings.ReplaceAll(s, " 的 ", "的")
-	s = reNumBeforeZh.ReplaceAllString(s, "$1 $2")
-	s = reZhBeforeNum.ReplaceAllString(s, "$1 $2")
-	return s
+	return reMultiSpace.ReplaceAllString(strings.Join(parts, " "), " ")
 }
