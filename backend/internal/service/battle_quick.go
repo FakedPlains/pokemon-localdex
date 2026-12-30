@@ -426,7 +426,7 @@ func evaluateQuickKO(resp *battle.EngineResponse, kctx quickKOContext) *QuickDam
 	}
 
 	if (hasSashOrSturdy || hasMultiscale || berryHeal > 0 || eotHeal > 0) && len(resp.DamageRolls) > 0 {
-		return determineStatefulQuickKO(resp.DamageRolls, resp.DefenderHP, hasSashOrSturdy, hasMultiscale, berryHeal, berryThresh, eotHeal)
+		return determineStatefulQuickKO(resp.DamageRolls, resp.DefenderHP, moveHits, hasSashOrSturdy, hasMultiscale, berryHeal, berryThresh, eotHeal)
 	}
 
 	// Prefer smogon-calc's native kochance() when available (handles multi-hit convolution accurately).
@@ -454,6 +454,7 @@ func evaluateQuickKO(resp *battle.EngineResponse, kctx quickKOContext) *QuickDam
 func determineStatefulQuickKO(
 	rolls1 []int,
 	defenderHP int,
+	moveHits int,
 	hasSashOrSturdy bool,
 	hasMultiscale bool,
 	berryHeal int,
@@ -463,12 +464,18 @@ func determineStatefulQuickKO(
 	if len(rolls1) == 0 || defenderHP <= 0 {
 		return nil
 	}
+	if moveHits < 1 {
+		moveHits = 1
+	}
 	rolls2 := rolls1
 	if hasMultiscale {
-		// Multiscale / Shadow Shield halves hit 1 only; subsequent hits deal full un-halved damage.
+		// Multiscale / Shadow Shield halves only the very first hit of turn 1:
+		// single-hit turns deal 0.5x -> 1.0x (scale 2.0), while an N-hit move deals
+		// (N - 0.5)x on turn 1 and Nx on turn 2+ (scale N / (N - 0.5)).
+		scale := float64(moveHits) / (float64(moveHits) - 0.5)
 		rolls2 = make([]int, len(rolls1))
 		for i, r := range rolls1 {
-			rolls2[i] = r * 2
+			rolls2[i] = int(math.Round(float64(r) * scale))
 		}
 	}
 
@@ -578,7 +585,7 @@ func determineStatefulQuickKO(
 
 // determineQuickKO computes stateless N-HKO probability math over damage rolls.
 func determineQuickKO(rolls []int, defenderHP int) *QuickDamageKO {
-	return determineStatefulQuickKO(rolls, defenderHP, false, false, 0, 0, 0)
+	return determineStatefulQuickKO(rolls, defenderHP, 1, false, false, 0, 0, 0)
 }
 
 func describeQuickKO(ko *QuickDamageKO) string {

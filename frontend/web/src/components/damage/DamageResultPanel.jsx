@@ -72,8 +72,23 @@ export default function DamageResultPanel({ result, calculating }) {
     const rolls = Array.isArray(result.damageRolls) ? result.damageRolls : [];
     const maxHp = Number(result.defHp || 0);
     const effectiveHp = result.defCurHp > 0 && result.defCurHp <= maxHp ? Number(result.defCurHp) : maxHp;
-    const koResult = rolls.length > 0 && effectiveHp > 0 ? determineKO(rolls, effectiveHp) : null;
-    const koText = effectiveHp > 0 ? describeKO(koResult) : "";
+    // Prefer smogon-calc's hazard/EOT-aware KO verdict from backend so the hero badge
+    // matches descriptionZh; fall back to local roll math only when backend KO is absent.
+    let koResult = null;
+    let koText = "";
+    if (result.koN > 0 || result.koTextZh) {
+      koResult = result.koN > 0
+        ? {
+            n: result.koN,
+            guaranteed: Boolean(result.koGuaranteed),
+            percent: typeof result.koChance === "number" ? Math.round(result.koChance * 1000) / 10 : null,
+          }
+        : null;
+      koText = result.koTextZh || describeKO(koResult);
+    } else if (rolls.length > 0 && effectiveHp > 0) {
+      koResult = determineKO(rolls, effectiveHp);
+      koText = describeKO(koResult);
+    }
     const killRollCount = effectiveHp > 0 ? rolls.filter((r) => r >= effectiveHp).length : 0;
 
     // Remaining HP range as percentage of defender max HP.
@@ -111,7 +126,9 @@ export default function DamageResultPanel({ result, calculating }) {
             <span className="dc-result-move-tag">
               <span>{result.moveName}</span>
               {result.moveType && <TypeChip type={result.moveType} size="xs" />}
-              <span className="dc-result-category">{result.category === "physical" ? "物理" : "特殊"}</span>
+              <span className="dc-result-category">
+                {result.category === "physical" ? "物理" : result.category === "status" ? "变化" : "特殊"}
+              </span>
             </span>
             <svg className="dc-result-arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 8h10M9 4l4 4-4 4" />

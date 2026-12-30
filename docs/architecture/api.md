@@ -577,7 +577,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `level` | number | 可选，`1..100`（默认 `50`） |
 | `natureId` | number | 可选，`1..25` 性格 ID（省略或 `0` 默认 `13` 认真） |
 | `abilityId` | string \| number | 可选正整数特性 ID（显式传入不存在的 ID 返回 `code: 42200`） |
-| `abilityOn` | boolean? | |
+| `abilityOn` | boolean? | 默认 `false`（对齐 `smogon-calc`，仅条件/开关类特性显式传 `true` 激活） |
 | `itemId` | string \| number | 可选正整数道具 ID（显式传入不存在的 ID 返回 `code: 42200`） |
 | `gender` | string | 可选，`M` / `F` / `N`（不区分大小写） |
 | `evs` / `ivs` / `boosts` | BattleStatsTable | 六维，字段均可选：`evs` 在 Gen 0 为 `0..32` 且总和 `≤66`、Gen 3–9 为 `0..252` 且总和 `≤510`、Gen 1–2 为 `0..252`；`ivs` `0..31`；`boosts` `-6..6` |
@@ -595,7 +595,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 **FieldCalcInput**：`gameType`（`singles` / `doubles`，不区分大小写）、`weather`（大小写不敏感白名单，`none` 视为无）、`terrain`（同上）、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
 
-**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`（`0..3`）、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`（`in` / `out`）。
+**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`（`0..3`）、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isNightmared`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`（`in` / `out`）。
 
 **成功 `200` 的 `data`：DamageCalcResult**
 
@@ -603,8 +603,12 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | --- | --- | --- |
 | `min` / `max` | number | 伤害区间 |
 | `average` | number | |
-| `minPercent` / `maxPercent` | number | 相对防守方 HP 的百分比 |
-| `defenderHp` | number | |
+| `minPercent` / `maxPercent` | number | 相对防守方最大 HP（`defender.maxHP()`）的百分比 |
+| `defenderHp` | number | 防守方最大 HP（极巨化时为翻倍后最大 HP） |
+| `moveType` | string? | 运行时实际招式中文属性（反映皮肤特性/气象球/太晶爆发等变属性） |
+| `moveCategory` | string? | 运行时实际招式分类（`physical` / `special` / `status`） |
+| `koText` / `koTextZh` | string? | 含钉子与回合末结算的原始英文/中文 KO 判定文本 |
+| `koN` / `koChance` / `koGuaranteed` | number / number? / boolean? | 结构化 N-HKO 次数、概率（`0..1`）与是否确定击杀 |
 | `description` | string | 英文描述 |
 | `descriptionZh` | string | 中文描述（实体中文名均由后端按 ID 还原） |
 | `damageRolls` | number[] | 16 档乱数 |

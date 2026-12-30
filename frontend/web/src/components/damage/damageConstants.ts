@@ -88,3 +88,23 @@ export function getAbilityFieldMapping(
   }
   return null;
 }
+
+// Conditional/toggleable abilities whose smogon-calc mechanics depend on Pokemon.abilityOn.
+const TOGGLEABLE_ABILITY_NAMES = new Set([
+  "威吓",
+  "引火",
+  "电力转换",
+  "分析",
+  "监视",
+  "慢启动",
+  "轻装",
+  "不挠之剑",
+  "不屈之盾",
+  "正电",
+  "负电",
+  "归零化境",
+]);
+
+export function isToggleableAbility(abilityName?: string | null): boolean {
+  return Boolean(abilityName && TOGGLEABLE_ABILITY_NAMES.has(abilityName.trim()));
+}

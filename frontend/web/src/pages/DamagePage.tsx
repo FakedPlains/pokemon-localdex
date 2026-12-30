@@ -328,8 +328,8 @@ export default function DamagePage() {
 
   // Debounced recalculation when any combatant, field, or modifier changes.
   const recalcKey = useMemo(() => JSON.stringify({
-    atk: [attacker.pokemonId, attacker.formId, attacker.nature, attacker.abilityId, attacker.itemId, attacker.evs, attacker.sps, attacker.ivs],
-    def: [defender.pokemonId, defender.formId, defender.nature, defender.abilityId, defender.itemId, defender.evs, defender.sps, defender.ivs],
+    atk: [attacker.pokemonId, attacker.formId, attacker.natureId, attacker.nature, attacker.abilityId, attacker.itemId, attacker.evs, attacker.sps, attacker.ivs],
+    def: [defender.pokemonId, defender.formId, defender.natureId, defender.nature, defender.abilityId, defender.itemId, defender.evs, defender.sps, defender.ivs],
     level, generation, calcDirection,
     atkExtras: attackerMoveExtras.recalcKey,
     defExtras: defenderMoveExtras.recalcKey,
@@ -557,7 +557,6 @@ export default function DamagePage() {
                   {...attackerMoveExtras.panelProps}
                   teraType={atkTeraType}
                   itemName={attacker.itemName}
-                  itemId={attacker.itemId}
                 />
               </div>
             )}
@@ -573,6 +572,7 @@ export default function DamagePage() {
                 calcGuardRef.current.invalidate();
                 setCalculating(false);
                 setAttacker({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" });
+                attackerSide.setAbilityOn(false);
                 clearAttackerMoves();
                 setResult(null);
               }}
@@ -582,6 +582,8 @@ export default function DamagePage() {
               onMovesSync={(cfg: Record<string, unknown>) => syncMovesFromConfig(cfg, "atk")}
               curHP={attackerSide.values.curHP}
               onCurHPChange={attackerSide.setCurHP}
+              abilityOn={attackerSide.values.abilityOn}
+              setAbilityOn={attackerSide.setAbilityOn}
               teraType={atkTeraType}
               setTeraType={setAtkTeraType}
               generation={generation}
@@ -646,7 +648,6 @@ export default function DamagePage() {
                   {...defenderMoveExtras.panelProps}
                   teraType={defTeraType}
                   itemName={defender.itemName}
-                  itemId={defender.itemId}
                 />
               </div>
             )}
@@ -662,6 +663,7 @@ export default function DamagePage() {
                 calcGuardRef.current.invalidate();
                 setCalculating(false);
                 setDefender({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" });
+                defenderSide.setAbilityOn(false);
                 clearDefenderMoves();
                 setResult(null);
               }}
@@ -671,6 +673,8 @@ export default function DamagePage() {
               onMovesSync={(cfg: Record<string, unknown>) => syncMovesFromConfig(cfg, "def")}
               curHP={defenderSide.values.curHP}
               onCurHPChange={defenderSide.setCurHP}
+              abilityOn={defenderSide.values.abilityOn}
+              setAbilityOn={defenderSide.setAbilityOn}
               teraType={defTeraType}
               setTeraType={setDefTeraType}
               generation={generation}

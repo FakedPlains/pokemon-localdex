@@ -144,6 +144,7 @@ type SideInput struct {
 	IsAuroraVeil   bool   `json:"isAuroraVeil,omitempty"`
 	IsProtected    bool   `json:"isProtected,omitempty"`
 	IsSeeded       bool   `json:"isSeeded,omitempty"`
+	IsNightmared   bool   `json:"isNightmared,omitempty"`
 	IsSaltCured    bool   `json:"isSaltCured,omitempty"`
 	IsForesight    bool   `json:"isForesight,omitempty"`
 	IsCharge       bool   `json:"isCharge,omitempty"`
@@ -202,6 +203,13 @@ type DamageCalcResult struct {
 	MinPercent    float64         `json:"minPercent"`
 	MaxPercent    float64         `json:"maxPercent"`
 	DefenderHP    int             `json:"defenderHp"`
+	MoveType      string          `json:"moveType,omitempty"`
+	MoveCategory  string          `json:"moveCategory,omitempty"`
+	KoText        string          `json:"koText,omitempty"`
+	KoTextZh      string          `json:"koTextZh,omitempty"`
+	KoN           int             `json:"koN,omitempty"`
+	KoChance      *float64        `json:"koChance,omitempty"`
+	KoGuaranteed  bool            `json:"koGuaranteed,omitempty"`
 	Description   string          `json:"description"`
 	DescriptionZh string          `json:"descriptionZh"`
 	DamageRolls   []int           `json:"damageRolls"`
@@ -387,7 +395,10 @@ func buildPokemonOpts(poke *PokemonCalcInput, abilityEn, itemEn string) map[stri
 	if level == 0 {
 		level = 50
 	}
-	abilityOn := true
+	// Default abilityOn to false to match smogon-calc semantics; conditional abilities
+	// (Intimidate, Electromorphosis, Analytic, Stakeout, Slow Start, Unburden, Intrepid Sword/Dauntless Shield)
+	// must only activate when explicitly toggled on.
+	abilityOn := false
 	if poke.AbilityOn != nil {
 		abilityOn = *poke.AbilityOn
 	}
@@ -460,13 +471,12 @@ func buildPokemonOpts(poke *PokemonCalcInput, abilityEn, itemEn string) map[stri
 	return opts
 }
 
-func buildMoveOpts(move *MoveCalcInput, attacker *PokemonCalcInput, atkNameEn, atkAbilityEn, atkItemEn string) map[string]any {
+func buildMoveOpts(move *MoveCalcInput, attacker *PokemonCalcInput, atkAbilityEn, atkItemEn string) map[string]any {
 	moveOpts := map[string]any{
 		"isCrit":            move.IsCrit,
 		"useZ":              move.UseZ,
 		"useMax":            attacker.IsDynamaxed || move.UseMax,
 		"isStellarFirstUse": move.IsStellarFirstUse,
-		"species":           atkNameEn,
 	}
 	if atkAbilityEn != "" {
 		moveOpts["ability"] = atkAbilityEn
@@ -529,6 +539,9 @@ func buildSideOpts(side *SideInput) map[string]any {
 	}
 	if side.IsSeeded {
 		m["isSeeded"] = true
+	}
+	if side.IsNightmared {
+		m["isNightmared"] = true
 	}
 	if side.IsSaltCured {
 		m["isSaltCured"] = true
@@ -715,7 +728,7 @@ func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (batt
 		DefDisplayName: defNames.NameZh,
 		DefenderOpts:   buildPokemonOpts(input.Defender, defAb.NameEn, defIt.NameEn),
 		MoveNameEn:     moveNames.NameEn,
-		MoveOpts:       buildMoveOpts(input.Move, input.Attacker, atkNames.NameEn, atkAb.NameEn, atkIt.NameEn),
+		MoveOpts:       buildMoveOpts(input.Move, input.Attacker, atkAb.NameEn, atkIt.NameEn),
 		FieldOpts:      fieldOpts,
 	}
 	rc := resolvedCalcContext{

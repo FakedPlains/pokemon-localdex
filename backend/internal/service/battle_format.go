@@ -245,6 +245,11 @@ func assembleCalcResult(resp *battle.EngineResponse, rc resolvedCalcContext) *Da
 	if rolls == nil {
 		rolls = make([]int, 0)
 	}
+	koTextZh := translateKoChance(resp.KoText)
+	var moveTypeZh string
+	if resp.MoveType != "" {
+		moveTypeZh = mapOrKey(typeEnToZh, resp.MoveType)
+	}
 	return &DamageCalcResult{
 		Min:           resp.Min,
 		Max:           resp.Max,
@@ -252,6 +257,13 @@ func assembleCalcResult(resp *battle.EngineResponse, rc resolvedCalcContext) *Da
 		MinPercent:    resp.MinPercent,
 		MaxPercent:    resp.MaxPercent,
 		DefenderHP:    resp.DefenderHP,
+		MoveType:      moveTypeZh,
+		MoveCategory:  strings.ToLower(strings.TrimSpace(resp.MoveCategory)),
+		KoText:        resp.KoText,
+		KoTextZh:      koTextZh,
+		KoN:           resp.KoN,
+		KoChance:      resp.KoChance,
+		KoGuaranteed:  resp.KoGuaranteed,
 		Description:   resp.Description,
 		DescriptionZh: buildChineseDescription(resp, rc),
 		DamageRolls:   rolls,
@@ -376,6 +388,46 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 	if rawDesc.IsFireBoost {
 		factors = append(factors, DamageFactor{Name: "引火增益", Effect: "boost", Value: "×1.5", Category: "field"})
 	}
+	if rawDesc.IsFriendGuard {
+		factors = append(factors, DamageFactor{Name: "友情防守", Effect: "reduce", Value: "×0.75", Category: "field"})
+	}
+	if rawDesc.IsBattery {
+		factors = append(factors, DamageFactor{Name: "蓄电池", Effect: "boost", Value: "×1.3", Category: "field"})
+	}
+	if rawDesc.IsPowerSpot {
+		factors = append(factors, DamageFactor{Name: "能量点", Effect: "boost", Value: "×1.3", Category: "field"})
+	}
+	if rawDesc.IsSteelySpiritAttacker {
+		factors = append(factors, DamageFactor{Name: "钢之意志", Effect: "boost", Value: "×1.5", Category: "field"})
+	}
+	if rawDesc.IsFlowerGiftAttacker {
+		factors = append(factors, DamageFactor{Name: "花之礼(攻)", Effect: "boost", Value: "攻击×1.5", Category: "field"})
+	}
+	if rawDesc.IsFlowerGiftDefender {
+		factors = append(factors, DamageFactor{Name: "花之礼(防)", Effect: "reduce", Value: "特防×1.5", Category: "field"})
+	}
+	if rawDesc.IsPowerTrickAttacker || rawDesc.IsPowerTrickDefender {
+		factors = append(factors, DamageFactor{Name: "力量戏法", Effect: "neutral", Category: "field"})
+	}
+	if rawDesc.IsWonderRoom {
+		factors = append(factors, DamageFactor{Name: "奇妙空间", Effect: "neutral", Category: "field"})
+	}
+	if rawDesc.IsSwitching != "" {
+		factors = append(factors, DamageFactor{Name: "换人增伤", Effect: "boost", Value: "×2", Category: "field"})
+	}
+	if rawDesc.Rivalry == "buffed" {
+		factors = append(factors, DamageFactor{Name: "斗争心", Effect: "boost", Value: "×1.25", Category: "ability"})
+	} else if rawDesc.Rivalry == "nerfed" {
+		factors = append(factors, DamageFactor{Name: "斗争心", Effect: "reduce", Value: "×0.75", Category: "ability"})
+	}
+	if rawDesc.AlliesFainted > 0 {
+		factors = append(factors, DamageFactor{
+			Name:     "倒下队友",
+			Effect:   "boost",
+			Value:    fmt.Sprintf("%d只", rawDesc.AlliesFainted),
+			Category: "ability",
+		})
+	}
 	if rawDesc.IsBeadsOfRuin {
 		factors = append(factors, DamageFactor{Name: "灾祸之珠", Effect: "boost", Value: "特防×0.75", Category: "field"})
 	}
@@ -416,7 +468,9 @@ func buildBreakdown(resp *battle.EngineResponse, rc resolvedCalcContext) DamageB
 }
 
 var (
-	reEvDesc        = regexp.MustCompile(`^(\d+[+-]?)\s*(\w+)$`)
+	// Matches smogon-calc getStatDescriptionText outputs including swapped stats and non-31 IVs,
+	// e.g. "252+ Atk", "0- Atk 0 IVs", "252+ Def (SpD)", "252+ Def (SpD) 0 IVs".
+	reEvDesc        = regexp.MustCompile(`^(\d+[+-]?)\s*([A-Za-z]+)(?:\s*\(([A-Za-z]+)\))?(?:\s+(\d+)\s*IVs)?$`)
 	reGuarOHKO      = regexp.MustCompile(`^guaranteed OHKO(?:\s+after\s+(.+))?$`)
 	reGuarNHKO      = regexp.MustCompile(`^guaranteed (\d+)HKO(?:\s+after\s+(.+))?$`)
 	reGuarKOTurns   = regexp.MustCompile(`^guaranteed KO in (\d+) turns(?:\s+after\s+(.+))?$`)
@@ -452,6 +506,12 @@ var koAfterTermZh = map[string]string{
 	"Poison Heal recovery":    "毒疗回复",
 	"Sticky Barb damage":      "附着针伤害",
 	"trapping damage":         "束缚伤害",
+	"Nightmare damage":        "噩梦伤害",
+	"Bad Dreams damage":       "梦魇伤害",
+	"G-Max Wildfire damage":   "超极巨地狱灭焰伤害",
+	"G-Max Vine Lash damage":  "超极巨灰飞鞭灭伤害",
+	"G-Max Cannonade damage":  "超极巨水炮轰击伤害",
+	"G-Max Volcalith damage":  "超极巨岩阵以待伤害",
 }
 
 func evDescToZh(evDesc string) string {
@@ -459,10 +519,17 @@ func evDescToZh(evDesc string) string {
 		return ""
 	}
 	m := reEvDesc.FindStringSubmatch(strings.TrimSpace(evDesc))
-	if len(m) != 3 {
+	if len(m) != 5 {
 		return evDesc
 	}
-	return m[1] + " " + mapOrKey(statZhMap, m[2])
+	out := m[1] + " " + mapOrKey(statZhMap, m[2])
+	if m[3] != "" {
+		out += "(" + mapOrKey(statZhMap, m[3]) + ")"
+	}
+	if m[4] != "" {
+		out += " " + m[4] + "个体"
+	}
+	return out
 }
 
 func nToZh(n int) string {
@@ -607,6 +674,21 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 	if rawDesc.IsFireBoost {
 		parts = append(parts, "(引火)")
 	}
+	if rawDesc.IsBattery {
+		parts = append(parts, "(蓄电池)")
+	}
+	if rawDesc.IsPowerSpot {
+		parts = append(parts, "(能量点)")
+	}
+	if rawDesc.IsSteelySpiritAttacker {
+		parts = append(parts, "(钢之意志)")
+	}
+	if rawDesc.IsFlowerGiftAttacker {
+		parts = append(parts, "(花之礼)")
+	}
+	if rawDesc.IsSwitching != "" {
+		parts = append(parts, "(换人增伤)")
+	}
 
 	// Attach "的" directly to the attacker segment so entity names are never globally regex-mutated.
 	parts[len(parts)-1] = parts[len(parts)-1] + "的"
@@ -647,7 +729,9 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 	if rawDesc.DefenderTera != "" {
 		parts = append(parts, "太晶"+mapOrKey(typeEnToZh, rawDesc.DefenderTera))
 	}
-	if rawDesc.IsDefenderDynamaxed {
+	if rawDesc.IsDefenderDynamaxed.IsGmax() {
+		parts = append(parts, "超极巨化")
+	} else if rawDesc.IsDefenderDynamaxed.IsActive() {
 		parts = append(parts, "极巨化")
 	}
 	if rawDesc.IsProtected {
@@ -656,7 +740,7 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 	parts = append(parts, firstNonEmpty(rc.DefNameZh, rawDesc.DefenderName))
 
 	// Field conditions
-	conditions := make([]string, 0, 5)
+	conditions := make([]string, 0, 7)
 	if rawDesc.Weather != "" {
 		conditions = append(conditions, mapOrKey(weatherEnToZh, rawDesc.Weather))
 	}
@@ -671,6 +755,12 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 	}
 	if rawDesc.IsAuroraVeil {
 		conditions = append(conditions, "极光幕")
+	}
+	if rawDesc.IsFriendGuard {
+		conditions = append(conditions, "友情防守")
+	}
+	if rawDesc.IsFlowerGiftDefender {
+		conditions = append(conditions, "花之礼")
 	}
 	if rawDesc.IsCritical {
 		conditions = append(conditions, "暴击")

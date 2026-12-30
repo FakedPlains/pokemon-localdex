@@ -18,12 +18,11 @@ export default function MoveExtrasPanel({
   isStellarFirstUse,
   setIsStellarFirstUse,
   itemName,
-  itemId,
   timesUsedWithMetronome,
   setTimesUsedWithMetronome,
 }) {
   const gen = Number(generation);
-  const hasMetronome = itemName === "节拍器" || itemId === "item-节拍器";
+  const hasMetronome = itemName === "节拍器";
   const hasConditionalExtras = gen === 7 || gen === 8 || teraType === "星晶" || hasMetronome;
 
   return (

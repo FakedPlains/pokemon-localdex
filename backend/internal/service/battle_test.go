@@ -419,4 +419,68 @@ func TestChineseDescriptionAndBreakdownAccuracy(t *testing.T) {
 	if f := findFactor(bdGen7, "暴击"); f == nil || f.Value != "×2" {
 		t.Fatalf("Gen 5 Crit should be ×2, got %+v", f)
 	}
+
+	// 3. evDescToZh handles non-31 IVs and Wonder Room/Power Trick swapped stats; koAfter handles Nightmare
+	if got := evDescToZh("0- Atk 0 IVs"); got != "0- 攻击 0个体" {
+		t.Fatalf("evDescToZh(0- Atk 0 IVs) = %q", got)
+	}
+	if got := evDescToZh("252+ Def (SpD)"); got != "252+ 防御(特防)" {
+		t.Fatalf("evDescToZh(252+ Def (SpD)) = %q", got)
+	}
+	if got := evDescToZh("252+ Def (SpD) 0 IVs"); got != "252+ 防御(特防) 0个体" {
+		t.Fatalf("evDescToZh(252+ Def (SpD) 0 IVs) = %q", got)
+	}
+	if got := translateKoChance("guaranteed 2HKO after Nightmare damage"); got != "确定两次击杀（计入噩梦伤害后）" {
+		t.Fatalf("translateKoChance(Nightmare) = %q", got)
+	}
+
+	// 4. assembleCalcResult exposes Chinese runtime MoveType, MoveCategory, and structured KO fields
+	koChance := 0.875
+	assembled := assembleCalcResult(&battle.EngineResponse{
+		Min: 120, Max: 145, DefenderHP: 160,
+		MoveType: "Fairy", MoveCategory: "Special",
+		KoText: "87.5% chance to OHKO after Stealth Rock", KoN: 1, KoChance: &koChance,
+		RawDesc: battle.RawDesc{
+			IsFriendGuard:       true,
+			IsBattery:           true,
+			IsDefenderDynamaxed: "gmax",
+		},
+	}, resolvedCalcContext{AtkNameZh: "仙子伊布", DefNameZh: "喷火龙", MoveNameZh: "巨声"})
+	if assembled.MoveType != "妖精" || assembled.MoveCategory != "special" {
+		t.Fatalf("expected MoveType=妖精 MoveCategory=special, got %q / %q", assembled.MoveType, assembled.MoveCategory)
+	}
+	if assembled.KoN != 1 || assembled.KoChance == nil || *assembled.KoChance != 0.875 || !strings.Contains(assembled.KoTextZh, "隐形岩") {
+		t.Fatalf("expected structured KO fields populated, got n=%d chance=%v textZh=%q", assembled.KoN, assembled.KoChance, assembled.KoTextZh)
+	}
+	if !strings.Contains(assembled.DescriptionZh, "超极巨化") || !strings.Contains(assembled.DescriptionZh, "友情防守") {
+		t.Fatalf("expected Gmax and Friend Guard in descriptionZh, got %q", assembled.DescriptionZh)
+	}
+	if f := findFactor(assembled.Breakdown, "友情防守"); f == nil || f.Value != "×0.75" {
+		t.Fatalf("expected Friend Guard breakdown factor, got %+v", assembled.Breakdown.Factors)
+	}
+	if f := findFactor(assembled.Breakdown, "蓄电池"); f == nil || f.Value != "×1.3" {
+		t.Fatalf("expected Battery breakdown factor, got %+v", assembled.Breakdown.Factors)
+	}
+
+	// 5. buildPokemonOpts defaults abilityOn to false (matching smogon-calc) unless explicitly enabled
+	optsDefault := buildPokemonOpts(&PokemonCalcInput{PokemonID: "25"}, "Electromorphosis", "")
+	if optsDefault["abilityOn"] != false {
+		t.Fatalf("expected default abilityOn=false, got %v", optsDefault["abilityOn"])
+	}
+	onTrue := true
+	optsOn := buildPokemonOpts(&PokemonCalcInput{PokemonID: "25", AbilityOn: &onTrue}, "Electromorphosis", "")
+	if optsOn["abilityOn"] != true {
+		t.Fatalf("expected explicit abilityOn=true, got %v", optsOn["abilityOn"])
+	}
+
+	// 6. Multiscale + 3-hit move scales turn 2 by 3/2.5 (1.2x), NOT 2.0x
+	// Turn 1 total = 100 (0.5+1+1 = 2.5 hits); Turn 2 = 120 (3 hits); total 220 < 250 HP -> 3HKO (not 2HKO!)
+	msMultiKO := evaluateQuickKO(&battle.EngineResponse{
+		Min: 100, Max: 100, DefenderHP: 250,
+		DamageRolls: []int{100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100},
+		MoveHits:    3,
+	}, quickKOContext{DefAbilityEn: "Multiscale", MoveNameEn: "Surging Strikes"})
+	if msMultiKO == nil || msMultiKO.N != 3 || !msMultiKO.Guaranteed {
+		t.Fatalf("Multiscale + 3-hit (100 dmg vs 250 HP) should be guaranteed 3HKO (100+120=220<250), got %+v", msMultiKO)
+	}
 }

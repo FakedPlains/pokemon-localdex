@@ -34,8 +34,11 @@ function buildSideState(values: AnyRecord, switchingDirection: "in" | "out"): Da
     isFriendGuard: values.friendGuard,
     isSwitching: values.switchingOut ? switchingDirection : undefined,
     isSeeded: values.seeded,
+    isNightmared: values.nightmared,
     isSaltCured: values.saltCured,
     isForesight: values.foresight,
+    isCharge: values.charge,
+    isFireBoost: values.fireBoost,
     isFlowerGift: values.flowerGift,
     isPowerTrick: values.powerTrick,
     isSteelySpirit: values.steelySpirit,
@@ -47,6 +50,7 @@ function buildSideState(values: AnyRecord, switchingDirection: "in" | "out"): Da
 function buildPokemonPayload({
   member,
   level,
+  abilityOn,
   boosts,
   curHP,
   status,
@@ -63,6 +67,7 @@ function buildPokemonPayload({
     natureId: member.natureId,
     nature: member.nature || "认真",
     abilityId: member.abilityId,
+    abilityOn: Boolean(abilityOn),
     itemId: member.itemId,
     evs: resolveEvs(member, isChampions),
     ivs: member.ivs || {},
@@ -98,6 +103,7 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
       attacker: buildPokemonPayload({
         member: realAttacker,
         level: state.level,
+        abilityOn: realAtkSideValues.abilityOn,
         boosts: realAtkSideValues.boost,
         curHP: realAtkSideValues.curHP,
         status: realAtkSideValues.status,
@@ -110,6 +116,7 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
       defender: buildPokemonPayload({
         member: realDefender,
         level: state.level,
+        abilityOn: realDefSideValues.abilityOn,
         boosts: realDefSideValues.boost,
         curHP: realDefSideValues.curHP,
         status: realDefSideValues.status,
@@ -158,8 +165,9 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
 
 export function buildDamageResult(data: Partial<DamageCalcResult>, meta: AnyRecord) {
   const record = resolveMoveGenerationRecord(meta.selectedMove, meta.generation);
-  const moveType = record?.type || meta.selectedMove.type || "";
-  const category = record?.category || meta.selectedMove.category || "physical";
+  // Prefer backend runtime moveType/moveCategory (reflects Pixilate, Weather Ball, Tera Blast, etc.).
+  const moveType = data.moveType || record?.type || meta.selectedMove.type || "";
+  const category = data.moveCategory || record?.category || meta.selectedMove.category || "physical";
 
   return {
     min: data.min,
@@ -176,6 +184,11 @@ export function buildDamageResult(data: Partial<DamageCalcResult>, meta: AnyReco
     defCurHp: meta.realDefCurHP || 0,
     minPercent: data.minPercent || 0,
     maxPercent: data.maxPercent || 0,
+    koText: data.koText || "",
+    koTextZh: data.koTextZh || "",
+    koN: data.koN || 0,
+    koChance: data.koChance ?? null,
+    koGuaranteed: Boolean(data.koGuaranteed),
     direction: meta.calcDirection,
     breakdown: data.breakdown || null,
   };

@@ -63,6 +63,7 @@ export interface DamageSideInput {
   isAuroraVeil?: boolean;
   isProtected?: boolean;
   isSeeded?: boolean;
+  isNightmared?: boolean;
   isSaltCured?: boolean;
   isForesight?: boolean;
   isCharge?: boolean;
@@ -121,6 +122,13 @@ export interface DamageCalcResult {
   minPercent: number;
   maxPercent: number;
   defenderHp: number;
+  moveType?: string;
+  moveCategory?: string;
+  koText?: string;
+  koTextZh?: string;
+  koN?: number;
+  koChance?: number | null;
+  koGuaranteed?: boolean;
   description: string;
   descriptionZh: string;
   damageRolls: number[];
@@ -206,6 +214,7 @@ export interface BuildDamagePokemonInputOptions {
   /** Convenience fallback converted to numeric `natureId` via `natureNameToId`; never sent on the wire. */
   nature?: string;
   abilityId?: BattleFlexId | null;
+  abilityOn?: boolean;
   itemId?: BattleFlexId | null;
   evs?: BattleStatsTable;
   ivs?: BattleStatsTable;
@@ -245,6 +254,7 @@ export function buildDamagePokemonInput(opts: BuildDamagePokemonInputOptions): D
     level: Number(opts.level || 50),
     natureId: resolvedNatureId,
     abilityId: normalizePositiveId(opts.abilityId),
+    abilityOn: opts.abilityOn ? true : undefined,
     itemId: normalizePositiveId(opts.itemId),
     evs: opts.evs || {},
     ivs: opts.ivs || {},

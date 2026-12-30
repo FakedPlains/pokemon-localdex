@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
+import { STAT_KEYS, natureNameToId } from "@pokemon-localdex/store-types/constants";
 import {
   createDefaultStats,
   createDraftMember,
@@ -18,7 +18,7 @@ import { useBoxStore, useTeamsStore } from "../../hooks/useBoxStore.ts";
 import { useHydratedConfigs } from "../../utils/entityHydration.ts";
 import SimplePokemonList from "./SimplePokemonList.jsx";
 import SimpleStatEditor from "./SimpleStatEditor.jsx";
-import { NATURE_SELECT_OPTIONS, TERA_TYPE_OPTIONS } from "./damageConstants.ts";
+import { NATURE_SELECT_OPTIONS, TERA_TYPE_OPTIONS, isToggleableAbility } from "./damageConstants.ts";
 import { buildConfigWithUsagePreset, buildMemberPatchFromUsage } from "../../utils/usagePreset.ts";
 
 function formatSeasonShort(s) {
@@ -48,6 +48,8 @@ export default function PokemonConfigPanel({
   onMovesSync,
   curHP,
   onCurHPChange,
+  abilityOn = false,
+  setAbilityOn,
   teraType,
   setTeraType,
   generation,
@@ -162,6 +164,9 @@ export default function PokemonConfigPanel({
         updates.itemImageUrl = "";
       }
     }
+    if (setAbilityOn && !isToggleableAbility(defaultAbilityName)) {
+      setAbilityOn(false);
+    }
     onChange({ ...member, ...updates });
   };
 
@@ -209,6 +214,7 @@ export default function PokemonConfigPanel({
     const nextMember = {
       ...member,
       nature: patch.nature,
+      natureId: patch.natureId || natureNameToId(patch.nature) || 13,
       champNature: patch.champNature,
       abilityId: patch.abilityId || member.abilityId,
       abilityName: patch.abilityName || member.abilityName,
@@ -291,6 +297,7 @@ export default function PokemonConfigPanel({
 
   const handlePickPokemon = (p) => {
     const pImg = getPokemonPreviewImage(p);
+    if (setAbilityOn) setAbilityOn(false);
     onChange({
       ...createDraftMember(),
       pokemonId: String(p.id),
@@ -363,6 +370,7 @@ export default function PokemonConfigPanel({
       imageUrl: cfg.imageUrl || "",
       level: cfg.level || 50,
       nature: finalNature,
+      natureId: natureNameToId(finalNature) || 13,
       abilityId: cfg.abilityId || "",
       abilityName: cfg.abilityName || "",
       itemId: cfg.itemId || "",
@@ -604,7 +612,10 @@ export default function PokemonConfigPanel({
                       type="button"
                       className={"dc-ability-btn" + (isActive ? " dc-ability-btn-active" : "") + (ab.isHidden ? " dc-ability-btn-hidden" : "")}
                       aria-pressed={isActive}
-                      onClick={() => onChange({ ...member, abilityId: ab.id || "", abilityName: ab.name })}
+                      onClick={() => {
+                        if (setAbilityOn && !isToggleableAbility(ab.name)) setAbilityOn(false);
+                        onChange({ ...member, abilityId: ab.id || "", abilityName: ab.name });
+                      }}
                     >
                       {ab.name}{ab.isHidden ? " (隐)" : ""}
                     </button>
@@ -617,6 +628,17 @@ export default function PokemonConfigPanel({
                     placeholder="输入特性"
                     onChange={(e) => onChange({ ...member, abilityId: e.target.value })}
                   />
+                )}
+                {setAbilityOn && isToggleableAbility(member.abilityName) && (
+                  <button
+                    type="button"
+                    className={"dc-chip" + (abilityOn ? " dc-chip-on" : "")}
+                    aria-pressed={abilityOn}
+                    title="切换条件特性是否触发（如威吓、分析、电力转换、监视、慢启动等）"
+                    onClick={() => setAbilityOn(!abilityOn)}
+                  >
+                    特性触发
+                  </button>
                 )}
               </div>
             </div>
@@ -671,7 +693,7 @@ export default function PokemonConfigPanel({
               <SearchSelect
                 value={member.nature || "认真"}
                 options={NATURE_SELECT_OPTIONS}
-                onChange={(val) => onChange({ ...member, nature: val })}
+                onChange={(val) => onChange({ ...member, nature: val, natureId: natureNameToId(val) || 13 })}
                 placeholder="选择性格"
               />
             </div>

@@ -7,6 +7,7 @@ function emptySide(overrides = {}) {
   return {
     boost: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
     curHP: 0,
+    abilityOn: false,
     status: "none",
     toxicCounter: 1,
     isDynamaxed: false,
@@ -23,8 +24,11 @@ function emptySide(overrides = {}) {
     friendGuard: false,
     switchingOut: false,
     seeded: false,
+    nightmared: false,
     saltCured: false,
     foresight: false,
+    charge: false,
+    fireBoost: false,
     flowerGift: false,
     powerTrick: false,
     steelySpirit: false,
@@ -77,8 +81,8 @@ test("buildDamageRequest handles Champions SP mode, pure IDs, and reverse def di
     defender: { pokemonId: 25, formId: 2501, nameZh: "皮卡丘", nature: "内敛", evs: { spa: 252, spe: 252 } },
     attackerDetail: { nameZh: "喷火龙" },
     defenderDetail: { nameZh: "皮卡丘" },
-    atkSide: emptySide({ reflect: true }),
-    defSide: emptySide({ helpingHand: true }),
+    atkSide: emptySide({ reflect: true, nightmared: true }),
+    defSide: emptySide({ helpingHand: true, abilityOn: true, charge: true, fireBoost: true }),
     critical: false,
     defCritical: true,
     moveHits: 0,
@@ -103,24 +107,48 @@ test("buildDamageRequest handles Champions SP mode, pure IDs, and reverse def di
   // Reverse direction swaps defender into realAttacker and converts classic EVs to Champions SPs
   assert.equal(payload.attacker.pokemonId, "25");
   assert.equal(payload.attacker.natureId, 16);
+  assert.equal(payload.attacker.abilityOn, true);
   assert.equal(payload.attacker.evs?.spa, 32);
   assert.equal(payload.attacker.teraType, "电");
   assert.equal(payload.defender.pokemonId, "6");
   assert.equal(payload.defender.natureId, 11);
+  assert.equal(payload.defender.abilityOn, undefined);
   assert.equal(payload.defender.evs?.spa, 32);
   assert.equal(payload.move.id, 85);
   assert.equal("name" in payload.move, false);
   assert.equal(payload.move.isCrit, true);
   assert.equal(payload.field?.attackerSide?.isHelpingHand, true);
+  assert.equal(payload.field?.attackerSide?.isCharge, true);
+  assert.equal(payload.field?.attackerSide?.isFireBoost, true);
   assert.equal(payload.field?.defenderSide?.isReflect, true);
+  assert.equal(payload.field?.defenderSide?.isNightmared, true);
   assert.equal(meta.isReverse, true);
 
   const result = buildDamageResult(
-    { min: 120, max: 144, average: 132, descriptionZh: "测试描述", defenderHp: 153, minPercent: 78.4, maxPercent: 94.1 },
+    {
+      min: 120,
+      max: 144,
+      average: 132,
+      descriptionZh: "测试描述",
+      defenderHp: 153,
+      minPercent: 78.4,
+      maxPercent: 94.1,
+      moveType: "妖精",
+      moveCategory: "special",
+      koText: "guaranteed OHKO after Stealth Rock",
+      koTextZh: "确定一击必杀（计入隐形岩后）",
+      koN: 1,
+      koChance: 1,
+      koGuaranteed: true,
+    },
     meta,
   );
   assert.equal(result.attackerName, "皮卡丘");
   assert.equal(result.defenderName, "喷火龙");
-  assert.equal(result.moveType, "电");
+  assert.equal(result.moveType, "妖精");
+  assert.equal(result.category, "special");
+  assert.equal(result.koN, 1);
+  assert.equal(result.koGuaranteed, true);
+  assert.equal(result.koTextZh, "确定一击必杀（计入隐形岩后）");
   assert.equal(result.defHp, 153);
 });

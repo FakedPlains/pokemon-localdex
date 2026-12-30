@@ -38,6 +38,9 @@ func (s *Store) FindBattleEffectModifier(ctx context.Context, kind string, entit
 		Where(idCol+" = ? AND modifier_type = 1 AND effect_type IN ?", entityID, []int{101, 201, 202, 203, 204, 305})
 	if generation > 0 {
 		tx = tx.Where("generation_start <= ? AND (generation_end IS NULL OR generation_end >= ?)", generation, generation)
+	} else {
+		// Champions (Gen 0) uses current/latest mechanics; avoid picking superseded historical generation rows.
+		tx = tx.Where("generation_end IS NULL")
 	}
 
 	var row BattleEffectModifierRow
@@ -70,6 +73,9 @@ func (s *Store) FindBattleEffectModifiersByIDs(ctx context.Context, kind string,
 			Where(idCol+" IN ? AND modifier_type = 1 AND effect_type IN ?", chunk, effectTypes)
 		if generation > 0 {
 			tx = tx.Where("generation_start <= ? AND (generation_end IS NULL OR generation_end >= ?)", generation, generation)
+		} else {
+			// Champions (Gen 0) uses current/latest mechanics; avoid picking superseded historical generation rows.
+			tx = tx.Where("generation_end IS NULL")
 		}
 		var rows []BattleEffectModifierRow
 		if err := tx.Order("priority ASC").Find(&rows).Error; err != nil {

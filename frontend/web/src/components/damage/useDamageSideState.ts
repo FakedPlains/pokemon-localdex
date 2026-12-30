@@ -3,6 +3,7 @@ import { DEFAULT_BOOSTS } from "./damageConstants";
 
 export type DamageSideValues = {
   curHP: number;
+  abilityOn: boolean;
   status: string;
   toxicCounter: number;
   stealthRock: boolean;
@@ -18,8 +19,11 @@ export type DamageSideValues = {
   boost: Record<string, number>;
   switchingOut: boolean;
   seeded: boolean;
+  nightmared: boolean;
   saltCured: boolean;
   foresight: boolean;
+  charge: boolean;
+  fireBoost: boolean;
   flowerGift: boolean;
   powerTrick: boolean;
   steelySpirit: boolean;
@@ -44,8 +48,11 @@ export function countActiveSideModifiers(values: DamageSideValues): number {
   if (values.friendGuard) count++;
   if (values.switchingOut) count++;
   if (values.seeded) count++;
+  if (values.nightmared) count++;
   if (values.saltCured) count++;
   if (values.foresight) count++;
+  if (values.charge) count++;
+  if (values.fireBoost) count++;
   if (values.flowerGift) count++;
   if (values.powerTrick) count++;
   if (values.steelySpirit) count++;
@@ -58,6 +65,7 @@ export function countActiveSideModifiers(values: DamageSideValues): number {
 
 export default function useDamageSideState() {
   const [curHP, setCurHP] = useState(0);
+  const [abilityOn, setAbilityOn] = useState(false);
   const [status, setStatus] = useState("none");
   const [toxicCounter, setToxicCounter] = useState(0);
   const [stealthRock, setStealthRock] = useState(false);
@@ -73,8 +81,11 @@ export default function useDamageSideState() {
   const [boost, setBoost] = useState<Record<string, number>>({ ...DEFAULT_BOOSTS });
   const [switchingOut, setSwitchingOut] = useState(false);
   const [seeded, setSeeded] = useState(false);
+  const [nightmared, setNightmared] = useState(false);
   const [saltCured, setSaltCured] = useState(false);
   const [foresight, setForesight] = useState(false);
+  const [charge, setCharge] = useState(false);
+  const [fireBoost, setFireBoost] = useState(false);
   const [flowerGift, setFlowerGift] = useState(false);
   const [powerTrick, setPowerTrick] = useState(false);
   const [steelySpirit, setSteelySpirit] = useState(false);
@@ -94,6 +105,7 @@ export default function useDamageSideState() {
 
   const resetAll = useCallback(() => {
     setCurHP(0);
+    setAbilityOn(false);
     setStatus("none");
     setToxicCounter(0);
     setStealthRock(false);
@@ -109,8 +121,11 @@ export default function useDamageSideState() {
     setBoost({ ...DEFAULT_BOOSTS });
     setSwitchingOut(false);
     setSeeded(false);
+    setNightmared(false);
     setSaltCured(false);
     setForesight(false);
+    setCharge(false);
+    setFireBoost(false);
     setFlowerGift(false);
     setPowerTrick(false);
     setSteelySpirit(false);
@@ -122,6 +137,7 @@ export default function useDamageSideState() {
 
   const replaceValues = useCallback((next: DamageSideValues) => {
     setCurHP(next.curHP);
+    setAbilityOn(Boolean(next.abilityOn));
     setStatus(next.status);
     setToxicCounter(next.toxicCounter);
     setStealthRock(next.stealthRock);
@@ -137,8 +153,11 @@ export default function useDamageSideState() {
     setBoost({ ...DEFAULT_BOOSTS, ...next.boost });
     setSwitchingOut(next.switchingOut);
     setSeeded(next.seeded);
+    setNightmared(Boolean(next.nightmared));
     setSaltCured(next.saltCured);
     setForesight(next.foresight);
+    setCharge(Boolean(next.charge));
+    setFireBoost(Boolean(next.fireBoost));
     setFlowerGift(next.flowerGift);
     setPowerTrick(next.powerTrick);
     setSteelySpirit(next.steelySpirit);
@@ -150,6 +169,7 @@ export default function useDamageSideState() {
 
   const values = useMemo<DamageSideValues>(() => ({
     curHP,
+    abilityOn,
     status,
     toxicCounter,
     stealthRock,
@@ -165,8 +185,11 @@ export default function useDamageSideState() {
     boost,
     switchingOut,
     seeded,
+    nightmared,
     saltCured,
     foresight,
+    charge,
+    fireBoost,
     flowerGift,
     powerTrick,
     steelySpirit,
@@ -176,6 +199,7 @@ export default function useDamageSideState() {
     alliesFainted,
   }), [
     curHP,
+    abilityOn,
     status,
     toxicCounter,
     stealthRock,
@@ -191,8 +215,11 @@ export default function useDamageSideState() {
     boost,
     switchingOut,
     seeded,
+    nightmared,
     saltCured,
     foresight,
+    charge,
+    fireBoost,
     flowerGift,
     powerTrick,
     steelySpirit,
@@ -217,8 +244,11 @@ export default function useDamageSideState() {
     friendGuard, setFriendGuard,
     switchingOut, setSwitchingOut,
     seeded, setSeeded,
+    nightmared, setNightmared,
     saltCured, setSaltCured,
     foresight, setForesight,
+    charge, setCharge,
+    fireBoost, setFireBoost,
     flowerGift, setFlowerGift,
     powerTrick, setPowerTrick,
     steelySpirit, setSteelySpirit,
@@ -233,6 +263,7 @@ export default function useDamageSideState() {
     panelProps,
     recalcKey: JSON.stringify(values),
     setCurHP,
+    setAbilityOn,
     onBoostChange,
     clearBattleSpecials,
     resetAll,

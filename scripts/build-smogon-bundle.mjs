@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,7 +34,13 @@ function resolveCalcImportSpec() {
       resolve(absBase, "dist/index.js"),
       absBase,
     ];
-    const entry = candidates.find((p) => existsSync(p) && !p.endsWith("/calc") && !p.endsWith("/damage-calc"));
+    const entry = candidates.find((p) => {
+      try {
+        return existsSync(p) && statSync(p).isFile();
+      } catch {
+        return false;
+      }
+    });
     if (!entry) {
       throw new Error(`Cannot find smogon-calc entry under local path: ${absBase}`);
     }
@@ -107,7 +113,37 @@ function combineMultiHitRolls(hitArrays) {
   return out;
 }
 
-function calcSingleTypeEffectiveness(genObj, move, moveType, defType, isGhostRevealed, isGravity, isRingTarget) {
+var TYPE_IMMUNITY_ABILITIES = {
+  "Levitate": true,
+  "Eelevate": true,
+  "Earth Eater": true,
+  "Flash Fire": true,
+  "Well-Baked Body": true,
+  "Water Absorb": true,
+  "Dry Skin": true,
+  "Storm Drain": true,
+  "Volt Absorb": true,
+  "Lightning Rod": true,
+  "Motor Drive": true,
+  "Sap Sipper": true,
+  "Wonder Guard": true
+};
+
+// Upstream smogon/damage-calc (#805) removed standalone *-Gmax species entries in favor of
+// isDynamaxed: "gmax" + overrideMove: species.canGigantamax on the base species.
+function normalizeGmaxSide(genObj, nameEn, opts) {
+  var nextOpts = opts ? Object.assign({}, opts) : {};
+  if (nameEn && !genObj.species.get(toID(nameEn)) && /-Gmax$/i.test(nameEn)) {
+    var baseName = nameEn.replace(/-Gmax$/i, "");
+    if (genObj.species.get(toID(baseName))) {
+      nextOpts.isDynamaxed = "gmax";
+      return { nameEn: baseName, opts: nextOpts };
+    }
+  }
+  return { nameEn: nameEn, opts: nextOpts };
+}
+
+function calcSingleTypeEffectiveness(genObj, move, moveType, defType, isGhostRevealed, isGravity, isRingTarget, weather) {
   if (!defType || defType === "???") return 1;
   if (isGhostRevealed && defType === "Ghost" && (moveType === "Normal" || moveType === "Fighting")) {
     return 1;
@@ -135,6 +171,9 @@ function calcSingleTypeEffectiveness(genObj, move, moveType, defType, isGhostRev
       eff *= flyingEntry.effectiveness[defType];
     }
   }
+  if (weather === "Strong Winds" && defType === "Flying" && eff > 1) {
+    eff = 1;
+  }
   return eff;
 }
 
@@ -148,9 +187,10 @@ function runCalc(payloadJson) {
     throw new Error('招式 "' + (req.moveNameEn || '') + '" 在当前世代不可用');
   }
 
-  var attacker = new Pokemon(gen, req.atkNameEn, req.attackerOpts || {});
-  var defender = new Pokemon(gen, req.defNameEn, req.defenderOpts || {});
-  var move = new Move(gen, req.moveNameEn, req.moveOpts || {});
+  var atkSide = normalizeGmaxSide(genObj, req.atkNameEn, req.attackerOpts);
+  var defSide = normalizeGmaxSide(genObj, req.defNameEn, req.defenderOpts);
+  var attacker = new Pokemon(gen, atkSide.nameEn, atkSide.opts);
+  var defender = new Pokemon(gen, defSide.nameEn, defSide.opts);
 
   if (!attacker.rawStats) {
     throw new Error('攻击方宝可梦 "' + (req.atkDisplayName || '') + '" 无法识别（英文名解析为 "' + req.atkNameEn + '"）');
@@ -159,13 +199,24 @@ function runCalc(payloadJson) {
     throw new Error('防守方宝可梦 "' + (req.defDisplayName || '') + '" 无法识别（英文名解析为 "' + req.defNameEn + '"）');
   }
 
+  var moveOpts = req.moveOpts ? Object.assign({}, req.moveOpts) : {};
+  delete moveOpts.species;
+  if (attacker.isDynamaxed === "gmax" || moveOpts.useMax === "gmax") {
+    moveOpts.useMax = "gmax";
+    if (!moveOpts.overrideMove && attacker.species && attacker.species.canGigantamax) {
+      moveOpts.overrideMove = attacker.species.canGigantamax;
+    }
+  }
+  var move = new Move(gen, req.moveNameEn, moveOpts);
+
   var field = new Field(req.fieldOpts || {});
   var result = calculate(gen, attacker, defender, move, field);
 
   var range = result.range();
   var min = range[0];
   var max = range[1];
-  var defenderHp = defender.originalCurHP || (defender.rawStats && defender.rawStats.hp) || 0;
+  // Use defender.maxHP() (not originalCurHP) so percentages match result.fullDesc() even with partial curHP or Dynamax.
+  var defenderHp = (typeof defender.maxHP === "function" ? defender.maxHP() : 0) || (defender.rawStats && defender.rawStats.hp) || 0;
 
   var moveHits = move.hits || 1;
   var damageRolls = [];
@@ -173,9 +224,12 @@ function runCalc(payloadJson) {
     if (Array.isArray(result.damage[0])) {
       moveHits = result.damage.length;
       damageRolls = combineMultiHitRolls(result.damage);
-    } else if (result.damage.length === 2 && (move.hits || 1) > 1) {
-      // Parental Bond / two-hit non-16 pair
-      damageRolls = [result.damage[0] + result.damage[1]];
+    } else if (result.damage.length < 16 && (move.hits || 1) > 1) {
+      // Fixed multi-hit damage array (e.g., 2-5 hits dealing fixed 1 HP each)
+      moveHits = result.damage.length;
+      var fixedSum = 0;
+      for (var fi = 0; fi < result.damage.length; fi++) fixedSum += result.damage[fi];
+      damageRolls = [fixedSum];
     } else {
       damageRolls = result.damage;
     }
@@ -229,20 +283,27 @@ function runCalc(payloadJson) {
       attacker.hasAbility("Scrappy", "Mind's Eye") ||
       (field.defenderSide && field.defenderSide.isForesight)
     );
-    var isGravity = Boolean(field.isGravity || defender.hasItem("Iron Ball"));
-    var isRingTarget = Boolean(defender.hasItem("Ring Target"));
-    for (var j = 0; j < defenderTypes.length; j++) {
-      typeEffectiveness *= calcSingleTypeEffectiveness(
-        result.gen, move, moveType, defenderTypes[j], isGhostRevealed, isGravity, isRingTarget
-      );
+    var itemsActive = !field.isMagicRoom && !defender.hasAbility("Klutz");
+    var isGravity = Boolean(field.isGravity || (itemsActive && defender.hasItem("Iron Ball")));
+    var isRingTarget = Boolean(itemsActive && defender.hasItem("Ring Target"));
+    if (moveType === "Stellar") {
+      typeEffectiveness = result.defender.teraType ? 2 : 1;
+    } else {
+      for (var j = 0; j < defenderTypes.length; j++) {
+        typeEffectiveness *= calcSingleTypeEffectiveness(
+          result.gen, move, moveType, defenderTypes[j], isGhostRevealed, isGravity, isRingTarget, field.weather
+        );
+      }
     }
     if (
-      defender.hasAbility("Tera Shell") &&
-      defender.abilityOn !== false &&
-      defender.curHP() === defender.maxHP() &&
-      typeEffectiveness >= 1 &&
-      max > 0
+      max === 0 &&
+      move.category !== "Status" &&
+      ((rawDesc.defenderAbility && TYPE_IMMUNITY_ABILITIES[rawDesc.defenderAbility]) ||
+        rawDesc.defenderItem === "Air Balloon")
     ) {
+      typeEffectiveness = 0;
+    }
+    if (rawDesc.defenderAbility === "Tera Shell" && typeEffectiveness >= 1 && max > 0) {
       typeEffectiveness = 0.5;
     }
   } catch (e) {
