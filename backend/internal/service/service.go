@@ -5,29 +5,38 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fakedplains/pokemon-localdex/internal/battle"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"golang.org/x/sync/singleflight"
 )
 
 // Service encapsulates all business logic, cross-table assembly, DTO mapping,
 // and battle engine orchestration above the single-table store layer.
 type Service struct {
-	store             *store.Store
-	nameCache         *ttlCache[string]
-	modifierCache     *ttlCache[*battle.DamageModifierInfo]
-	usageCache        *ttlCache[*PokemonUsageData]
-	usageHistoryCache *ttlCache[*PokemonUsageRankHistoryData]
-	resolveIndexCache *ttlCache[any]
+	store                 *store.Store
+	nameCache             *ttlCache[battleEntityNames]
+	formMetaCache         *ttlCache[battleFormMeta]
+	moveMetaCache         *ttlCache[metaMoveMeta]
+	modifierCache         *ttlCache[*damageModifierInfo]
+	usageCache            *ttlCache[*PokemonUsageData]
+	usageHistoryCache     *ttlCache[*PokemonUsageRankHistoryData]
+	metaOpponentsCache    *ttlCache[[]metaOpponentPreset]
+	selfQuickDefaultCache *ttlCache[selfQuickDefaultSnapshot]
+	resolveIndexCache     *ttlCache[any]
+	metaOpponentsGroup    singleflight.Group
 }
 
 func New(st *store.Store) *Service {
 	return &Service{
-		store:             st,
-		nameCache:         newTTLCache[string](10*time.Minute, 2048),
-		modifierCache:     newTTLCache[*battle.DamageModifierInfo](10*time.Minute, 1024),
-		usageCache:        newTTLCache[*PokemonUsageData](5*time.Minute, 256),
-		usageHistoryCache: newTTLCache[*PokemonUsageRankHistoryData](5*time.Minute, 256),
-		resolveIndexCache: newTTLCache[any](10*time.Minute, 8),
+		store:                 st,
+		nameCache:             newTTLCache[battleEntityNames](10*time.Minute, 4096),
+		formMetaCache:         newTTLCache[battleFormMeta](10*time.Minute, 2048),
+		moveMetaCache:         newTTLCache[metaMoveMeta](10*time.Minute, 1024),
+		modifierCache:         newTTLCache[*damageModifierInfo](10*time.Minute, 1024),
+		usageCache:            newTTLCache[*PokemonUsageData](5*time.Minute, 256),
+		usageHistoryCache:     newTTLCache[*PokemonUsageRankHistoryData](5*time.Minute, 256),
+		metaOpponentsCache:    newTTLCache[[]metaOpponentPreset](5*time.Minute, 64),
+		selfQuickDefaultCache: newTTLCache[selfQuickDefaultSnapshot](5*time.Minute, 256),
+		resolveIndexCache:     newTTLCache[any](10*time.Minute, 8),
 	}
 }
 

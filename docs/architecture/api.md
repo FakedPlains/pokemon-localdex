@@ -3,7 +3,7 @@
 > **权威来源**：路由与状态码以 `backend/internal/api/` 为准，响应字段以 `backend/internal/service/` 的 JSON tag 与 `backend/internal/battle/types.go` 为准。
 > 本文是前后端联调的接口约定。架构分层与部署见 [`overview.md`](./overview.md)，表结构见 [`database.md`](./database.md)。
 
-实现落点：`backend/internal/api/server.go`（路由与中间件）、`handler_*.go`、`image_proxy.go`、`backend/internal/service/`（DTO）、`backend/cmd/api/main.go`（组合根）。
+实现落点：`backend/internal/api/server.go`（路由与中间件）、`handler_*.go`、`rate_limit.go`、`backend/internal/imageproxy/`（图片代理引擎）、`backend/internal/service/`（DTO）、`backend/cmd/api/main.go`（组合根）。
 
 ---
 
@@ -13,7 +13,7 @@
 - **未知路由**：HTTP `200`，统一错误信封 `{"code":40400,"msg":"接口不存在","data":null}`。
 - **CORS**：`ALLOWED_ORIGINS` 逗号分隔，默认 `*`。允许方法 `GET, HEAD, POST, DELETE, OPTIONS`。
 - **Gzip**：全局开启；排除图片后缀与 `/image-proxy`、`/api/image-proxy`。
-- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /battle/damage/batch`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
+- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /battle/damage/quick`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
 - **请求体与分页保护**：`POST` / `PUT` / `PATCH` 请求体大小上限 `2 MiB`（超限返回 HTTP `200` + `code: 41300`）；所有列表接口显式传入的 `limit` 钳制在 `1..200`，负 `offset` 钳制为 `0`（未传 `limit` 仍按既有契约返回当前筛选下的全部行）；`POST /resolve-names` 每类数组上限 `200` 条。
 - **零值省略**：带 `omitempty` 的字段在零值时不出现。文档里的示例展示有值形态。
 - **资源定位**：宝可梦、招式、特性、道具的详情 `:id` 接受正整数主键或精确中文名 `name_zh`。列表定位接口（`/position`、反查）的 `:id` 必须是正整数。
@@ -118,7 +118,7 @@
 | 场地 | `GET /field-effects` | `{ list: FieldEffectSummary[] }` |
 | | `GET /field-effects/:id` | `FieldEffectDetail` \| `null` |
 | 对战 | `POST /battle/damage` | `DamageCalcResult` |
-| | `POST /battle/damage/batch` | `{ list: DamageCalcBatchItemResult[] }` |
+| | `POST /battle/damage/quick` | `QuickDamageResult` |
 | 名称解析 | `POST /resolve-names` | `ResolveNamesResponse` |
 | 图片 | `GET` / `HEAD /image-proxy` | 图片字节，非 JSON |
 
@@ -556,47 +556,46 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 ### 5.1 `POST /battle/damage`
 
-`Content-Type: application/json`。ID 字段（`FlexID`）接受 JSON 数字或字符串，如 `25` 或 `"25"`。
+`Content-Type: application/json`。**纯 ID 与整数枚举契约**：所有实体（宝可梦、形态、特性、道具、招式、性格）及对战枚举（属性/太晶、异常状态、招式分类、天气、场地、单双打、性别、强化能力、换人状态）均以整数传递，后端不做字符串文本匹配；`0` 或省略表示无/默认。ID 字段（`FlexID`）接受 JSON 正整数或数字字符串（如 `25` 或 `"25"`）。
 
 **请求体 DamageCalcInput**
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `generation` | number | 是 | 0–9 |
-| `attacker` | PokemonCalcInput | 是 | 须有 `pokemonId` 或 `name` |
+| `generation` | number | 是 | `0..9`（`0` 为 Champions） |
+| `attacker` | PokemonCalcInput | 是 | 须提供有效正整数 `pokemonId` |
 | `defender` | PokemonCalcInput | 是 | 同上 |
-| `move` | MoveCalcInput | 是 | 须有 `id` 或 `name` |
-| `field` | FieldCalcInput | | 省略则按空场地 |
+| `move` | MoveCalcInput | 是 | 须提供有效正整数 `id` |
+| `field` | FieldCalcInput | | 省略则按单打空场地 |
 
 **PokemonCalcInput**（攻防共用）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `pokemonId` | string \| number | 物种 ID |
-| `formId` | string \| number | 建议始终传入 |
-| `name` | string | 中文名或可解析英文名 |
-| `level` | number | |
-| `nature` | string | 性格 |
-| `abilityId` / `ability` | ID / string | 特性 |
-| `abilityOn` | boolean? | |
-| `itemId` / `item` | ID / string | 道具 |
-| `gender` | string | |
-| `evs` / `ivs` / `boosts` | StatsTable | 六维，字段均可选：`hp` `atk` `def` `spa` `spd` `spe` |
-| `curHP` | number? | |
-| `status` | string | |
-| `toxicCounter` | number | |
-| `teraType` | string | |
+| `pokemonId` | string \| number | 必填，正整数物种 ID |
+| `formId` | string \| number | 可选正整数形态 ID（省略时取默认形态；显式传入时严格校验存在且归属 `pokemonId`，不静默回退） |
+| `level` | number | 可选，`1..100`（默认 `50`） |
+| `natureId` | number | 可选，`1..25` 性格 ID（省略或 `0` 默认 `13` 认真） |
+| `abilityId` | string \| number | 可选正整数特性 ID（显式传入不存在的 ID 返回 `code: 42200`） |
+| `abilityOn` | boolean? | 默认 `false`（对齐 `smogon-calc`，仅条件/开关类特性显式传 `true` 激活） |
+| `itemId` | string \| number | 可选正整数道具 ID（显式传入不存在的 ID 返回 `code: 42200`） |
+| `gender` | number | 可选，整数枚举：`0`=默认、`1`=雄性(M)、`2`=雌性(F)、`3`=无性别(N) |
+| `evs` / `ivs` / `boosts` | BattleStatsTable | 六维，字段均可选：`evs` 在 Gen 0 为 `0..32` 且总和 `≤66`、Gen 3–9 为 `0..252` 且总和 `≤510`、Gen 1–2 为 `0..252`；`ivs` `0..31`；`boosts` `-6..6` |
+| `curHP` | number? | 可选，`0..9999` |
+| `status` | number | 可选，整数枚举：`0`=健康、`1`=烧伤、`2`=麻痹、`3`=中毒、`4`=剧毒、`5`=睡眠、`6`=冰冻 |
+| `toxicCounter` | number | 可选，`0..15`（仅 `status=4` 生效） |
+| `teraType` | number | 可选，整数枚举：`0`=无、`1..18`=标准属性 ID、`99`=星晶(Stellar) |
 | `isDynamaxed` | boolean | |
-| `alliesFainted` | number? | |
-| `boostedStat` | string | |
-| `overrides.baseStats` | StatsTable | 覆盖种族值 |
-| `overrides.types` | string[] | 覆盖属性 |
+| `alliesFainted` | number? | 可选，`0..5` |
+| `boostedStat` | number | 可选，整数枚举：`0`=无、`2..6`=攻/防/特攻/特防/速、`99`=自动(auto) |
+| `overrides.baseStats` | BattleStatsTable | 覆盖种族值（单项 `1..255`） |
+| `overrides.types` | number[] | 覆盖属性 ID 数组（最多 2 个，每项 `1..18`，不可传 `99`） |
 
-**MoveCalcInput**：`id`、`name`、`isCrit`、`hits?`、`timesUsed?`、`timesUsedWithMetronome?`、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`、`overrides.type`、`overrides.category`。
+**MoveCalcInput**：`id`（必填正整数）、`isCrit`、`hits?`（`1..10`）、`timesUsed?`（`1..10`）、`timesUsedWithMetronome?`（`1..10`）、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`（`0..999`）、`overrides.type`（`0 | 1..18 | 99`）、`overrides.category`（`0`=无、`1`=物理、`2`=特殊、`3`=变化）。
 
-**FieldCalcInput**：`gameType`（`Singles` / `Doubles`，不区分大小写）、`weather`、`terrain`、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
+**FieldCalcInput**：`gameType`（`0`/`1`=单打、`2`=双打）、`weather`（`0`=无、`1`=晴天、`2`=雨天、`3`=沙暴、`4`=雪、`5`=大日照、`6`=大雨、`7`=乱流、`8`=冰雹）、`terrain`（`0`=无、`1`=电气、`2`=青草、`3`=薄雾、`4`=精神）、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
 
-**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`。
+**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`（`0..3`）、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isNightmared`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`（`0`=无、`1`=换入、`2`=换出）。
 
 **成功 `200` 的 `data`：DamageCalcResult**
 
@@ -604,39 +603,56 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | --- | --- | --- |
 | `min` / `max` | number | 伤害区间 |
 | `average` | number | |
-| `minPercent` / `maxPercent` | number | 相对防守方 HP 的百分比 |
-| `defenderHp` | number | |
+| `minPercent` / `maxPercent` | number | 相对防守方最大 HP（`defender.maxHP()`）的百分比 |
+| `attackerHp` | number? | 攻击方最大 HP（极巨化时为翻倍后最大 HP） |
+| `defenderHp` | number | 防守方最大 HP（极巨化时为翻倍后最大 HP） |
+| `defenderCurHp` | number? | 防守方当前 HP（`defender.curHP()`） |
+| `moveType` | string? | 运行时实际招式中文属性（反映皮肤特性/气象球/太晶爆发等变属性） |
+| `moveCategory` | string? | 运行时实际招式分类（`physical` / `special` / `status`） |
+| `movePower` | number? | 运行时实际招式威力（反映扫墓/拍落/打草结/杂技/太晶保底等动态威力） |
+| `moveHits` | number? | 实际命中段数（连击招式 `> 1`） |
+| `survivesAtOneHp` | boolean? | 是否触发满血保命（`气势披带` / `结实` 留 1 HP；若回合末伤害仍补刀则 `koN = 1`） |
+| `koText` / `koTextZh` | string? | 含钉子、满血保命与回合末结算的原始英文/中文 KO 判定文本 |
+| `koN` / `koChance` / `koGuaranteed` | number / number? / boolean? | 结构化 N-HKO 次数、概率（`0..1`）与是否确定击杀 |
+| `recovery` | DamageRecoveryInfo? | 吸取/贝壳之铃/分担痛楚/超极巨幸福圆满回复信息（`min`、`max`、`minPercent`、`maxPercent`、`text`、`textZh`） |
+| `recoil` | DamageRecoilInfo? | 反伤/踢空/挣扎反伤信息（`kind`：`recoil`/`crash`/`struggle`，及 `min`、`max`、`minPercent`、`maxPercent`、`text`、`textZh`） |
+| `hazardDamage` | number? | 防守方入场场地钉子伤害 HP（隐形岩/撒菱/超极巨钢铁阵，计入厚底靴与魔法防守） |
+| `eotDamage` | number? | 防守方单回合末净 HP 变动（不含剧毒递增；正值为回复、负值为扣血） |
 | `description` | string | 英文描述 |
-| `descriptionZh` | string | 中文描述 |
-| `damageRolls` | number[] | 16 档乱数 |
+| `descriptionZh` | string | 中文描述（实体中文名均由后端按 ID 还原，并与保命修正后的 `koTextZh` 保持一致） |
+| `damageRolls` | number[] | 16 档乱数（触发满血保命时保留原始溢出乱数） |
 | `breakdown.typeEffectiveness` | number | |
 | `breakdown.stab` | boolean | |
 | `breakdown.factors` | DamageFactor[] | `name` `effect` `value?` `category` |
 
-非 JSON 对象：`400` `请求体必须是 JSON 对象`。缺必填字段：`400` `缺少必填字段：generation, attacker, defender, move`。攻/防都没有 `pokemonId` 与 `name`，或 `move` 没有 `id` 与 `name`，或传入 ID/名称无法解析出有效宝可梦/招式：`400` 对应中文提示。计算失败：`400`，`error` 为引擎错误原文。计算超时或客户端断开：`504`。
+错误信封均为 HTTP `200`：非 JSON/参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；未找到实体或引擎业务异常 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
 
-### 5.1.1 `POST /battle/damage/batch`
+### 5.1.1 `POST /battle/damage/quick`
 
-`Content-Type: application/json`。单次批量执行 `1..64` 条伤害计算，后端复用单个有界 `goja` VM 槽位顺序计算，单条失败不中断整批。
+`Content-Type: application/json`。收口后的 Champions 攻/守主流速算接口（原泛用 `POST /battle/damage/batch` 已下线）。前端仅需传当前宝可梦 `pokemonId`（及可选 `formId`）与赛季赛制，后端自动批量查库拉取我方及赛季 TOP `limit` 主流对手配置，复用单个有界 `goja` VM 槽位完成全量算伤与 KO 判定。
 
-**请求体**
+**请求体 QuickDamageRequest**
 
-```json
-{
-  "items": [
-    { "generation": 0, "attacker": { ... }, "defender": { ... }, "move": { ... }, "field": { "gameType": "doubles" } }
-  ]
-}
-```
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `mode` | string | 是 | `"atk"`（进攻速算）或 `"def"`（防守速算） |
+| `seasonId` | number | 是 | Champions 赛季正整数 ID |
+| `format` | string | 是 | `"double"` 或 `"single"` |
+| `pokemonId` | string \| number | 是 | 当前宝可梦正整数 ID |
+| `formId` | string \| number | | 可选正整数形态 ID（省略取默认形态；显式传入严格校验存在与归属，不存在返回 `code: 42200`） |
+| `limit` | number | | 可选主流对手数，`1..16`（默认 `10`） |
+| `self` | QuickDamageSelfOverrides | | 可选我方手调配装覆盖（纯 ID/数值：`natureId`、`abilityId`、`itemId`、`sps` 单项 `0..32` 且总和 `≤66`、`moveIds`；省略字段按使用率自动组装，显式传 `abilityId: ""` / `itemId: ""` / `moveIds: []` 表示清空对应项） |
 
-**成功 `200` 的 `data`：`{ list: DamageCalcBatchItemResult[] }`**（`list` 长度与顺序和输入 `items` 一一对应）：
+**成功 `200` 的 `data`：QuickDamageResult**
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `data` | DamageCalcResult? | 该条计算成功时返回 |
-| `error` | string? | 该条校验或计算失败时的错误提示 |
+| `mode` / `format` | string | 与入参一致 |
+| `rows` | QuickDamageRow[] | 逐个主流对手结果（含 `pokemonId`、`formId`、`nameZh`、`rank`、`imageUrl`、`opponentSet`、`best`、`moves`、`error?`） |
+| `summary` | string | 顶部汇总文案 |
+| `counts` | QuickDamageSummaryCounts | `ohko` / `probable` / `two`（进攻）或 `fatal` / `risk` / `safe`（防守） |
 
-错误信封均为 HTTP `200`：参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；引擎业务错误 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
+错误信封均为 HTTP `200`：参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；无可用对手/未配置招式/引擎业务错误 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
 
 ### 5.2 `POST /resolve-names`
 
@@ -666,7 +682,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 **Query**：`url`（必填，原始图片 URL，需 URL 编码）。
 
-约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅 80/443；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。代理会规范化剥离 52Poké 静态图 URL 的 query 与 fragment（防随机参数穿透缓存 DoS）；按客户端 IP 做令牌桶限流（默认 30 req/s，突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配，超限返回 `429`）。响应内容按二进制魔数校验，仅允许安全位图格式（`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`），拒绝 `image/svg+xml` 与伪造 `Content-Type` 的非图片响应。上游拉取受全局并发信号量限制（默认 `6`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配，超限时按最久修改时间淘汰至 80% 水位）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体，`GET` 流式输出。
+约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅允许与协议匹配的默认端口（`http` 仅空/`:80`，`https` 仅空/`:443`）；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。代理会将合法 URL 规范化为统一 `https` + 小写无端口主机，并剥离 query 与 fragment（消除 `http`/`https`、大小写与随机 `?v=...` 造成的重复缓存与缓存穿透 DoS）；按客户端真实 IP 做有界 O(1) LRU 令牌桶限流（默认 30 req/s，突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配；反向代理信任边界由 `TRUSTED_PROXIES` 控制，默认不信任伪造 `X-Forwarded-For`，超限返回 `429`）。上游回源受全局并发信号量限制（默认 `6`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），同 URL 单飞协程脱离单个调用方 `ctx`（仅全员取消排队时提前放弃，避免首请求取消连坐等待者）；前置拦截超大 `Content-Length`（> 10 MiB）与前 512 字节二进制魔数校验（仅允许安全位图 `image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`，拒绝 `image/svg+xml` 与伪造 `Content-Type`），开启磁盘缓存时直接流式写入同卷临时文件并原子落盘，所有响应统一流式输出。磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配），命中时按 1 小时节流异步刷新 `mtime` 实现伪 LRU，超限时淘汰最久未用文件至 80% 水位并清理超时孤立 `.tmp-*`；对确定性上游 `404`/`410` 提供有界内存负缓存（上限 2048 条、TTL 5 分钟，严禁落盘）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体。
 
 成功：响应体为图片字节（HEAD 无 body）。响应头：
 
@@ -679,7 +695,9 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `X-Content-Type-Options` | `nosniff` |
 | `Cross-Origin-Resource-Policy` | `cross-origin` |
 
-校验失败 `400`，`error` 为 `missing url parameter` / `url is too long` / `invalid url` / `unsupported url scheme` / `userinfo is not allowed in url` / `non-standard port is not allowed` / `host "..." is not allowed`。上游失败时 `error` 为拉取错误，状态码由代理返回。
+错误响应与缓存头：
+- 上游 `404`/`410`（含服务端负缓存命中）：返回 `404` + `Cache-Control: public, max-age=60, s-maxage=300`（边缘短缓存 5 分钟、浏览器 1 分钟，不加 `immutable`）；
+- 校验失败 `400`（`missing url parameter` / `url is too long` / `invalid url` / `unsupported url scheme` / `userinfo is not allowed in url` / `non-standard port is not allowed` / `host "..." is not allowed`）、限流 `429`、上游非图/5xx `502`、排队/请求超时 `504`：一律显式返回 `Cache-Control: no-store`（禁止边缘与浏览器缓存瞬态异常）。
 
 ---
 

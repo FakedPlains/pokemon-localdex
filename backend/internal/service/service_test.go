@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fakedplains/pokemon-localdex/internal/battle"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 )
 
@@ -281,17 +280,34 @@ func TestServiceAgainstPostgres(t *testing.T) {
 		t.Fatalf("ListPokemon(dex desc): err=%v items=%+v", err, descRes.Items)
 	}
 
-	// End-to-end battle calculation backed by PostgreSQL via service.CalculateDamage
-	dmg, err := s.CalculateDamage(ctx, battle.DamageCalcInput{
+	// End-to-end battle calculation backed by PostgreSQL via ID-only service.CalculateDamage
+	dmg, err := s.CalculateDamage(ctx, DamageCalcInput{
 		Generation: &gen9,
-		Attacker:   &battle.PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &battle.PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &battle.MoveCalcInput{Name: "十万伏特"},
+		Attacker:   &PokemonCalcInput{PokemonID: FlexID(strconv.Itoa(pika.ID)), Level: 50, NatureID: 11},
+		Defender:   &PokemonCalcInput{PokemonID: "6", Level: 50, NatureID: 13},
+		Move:       &MoveCalcInput{ID: FlexID(strconv.Itoa(moveID))},
 	})
 	if err != nil || dmg.Min <= 0 {
 		t.Fatalf("CalculateDamage with service: err=%v dmg=%+v", err, dmg)
 	}
 	t.Logf("PostgreSQL-backed damage calc: %s", dmg.DescriptionZh)
+
+	// End-to-end Champions quick meta damage calculation (minimal ID-only request)
+	if len(seasons) > 0 {
+		sid := seasons[0].ID
+		quickRes, qErr := s.CalculateQuickDamage(ctx, QuickDamageRequest{
+			Mode:      "atk",
+			SeasonID:  sid,
+			Format:    "double",
+			PokemonID: FlexID(strconv.Itoa(pika.ID)),
+		})
+		if qErr != nil && !strings.Contains(qErr.Error(), "当前未配置招式") && !strings.Contains(qErr.Error(), "没有可对战") {
+			t.Fatalf("CalculateQuickDamage unexpected error: %v", qErr)
+		}
+		if quickRes != nil && len(quickRes.Rows) == 0 {
+			t.Fatalf("expected non-empty rows when quickRes succeeded")
+		}
+	}
 
 	// Verify ShinyImage is populated on detail (from shinyOfficial/shinySprite)
 	if pika.ShinyImage == nil || pika.ShinyImage.URL == "" {

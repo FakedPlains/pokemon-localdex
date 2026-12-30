@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { STAT_KEYS, natureNameToId } from "@pokemon-localdex/store-types/constants";
-import type { PokemonUsageData } from "@pokemon-localdex/store-types";
+import type { PokemonUsageData, QuickDamageSelfOverrides } from "@pokemon-localdex/store-types";
 import { getPokemonPreviewImage } from "../../utils/helpers.js";
 import { createTeamMemberSnapshot, saveBoxConfig, saveTeam } from "../../utils/teamStorage.js";
 import { flyPokemonToBox } from "../../utils/boxFly.ts";
@@ -196,39 +196,88 @@ export function useStatsWorkbench({
   }, [buildConfig, toast]);
 
   const selfDamageConfig = useMemo(() => {
-    const moves = loadout.moves.length > 0
-      ? loadout.moves
-      : pickDamagingUsageMoves(usageData?.moves, 4).map((m) => ({
-        id: m.id,
-        nameZh: m.nameZh,
-        type: m.type,
-      }));
+    const loadoutMoveIds = loadout.moves
+      .map((m) => (m.id ? Number(m.id) : 0))
+      .filter((id) => id > 0);
+    const usageMoveIds = pickDamagingUsageMoves(usageData?.moves, 4)
+      .map((m) => (m.id ? Number(m.id) : 0))
+      .filter((id) => id > 0);
+    const moveIds = loadoutMoveIds.length > 0 ? loadoutMoveIds : usageMoveIds;
+
     const effectiveSps = calcValues?.statMode === "classic"
       ? convertEvsToSps(calcValues.evs || {})
       : (calcValues?.sps || { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 });
+    const natureName = calcValues?.statMode === "classic"
+      ? (calcValues?.nature || "认真")
+      : (calcValues?.champNature || calcValues?.nature || "认真");
+    const natureId = natureNameToId(natureName) || 13;
+
+    // Detect whether workbench state differs from the backend's auto-assembled mainstream preset.
+    // When unchanged, omit `self` so the quick-calc request sends only pokemonId + formId.
+    const defaultNatureId = usageData?.natures?.[0]?.natureId || 13;
+    const formAbilities = display.abilitiesDetailed || [];
+    const matchedUsageAb = (usageData?.abilities || []).find((ua) =>
+      formAbilities.some((fa) => fa.nameZh === ua.nameZh),
+    );
+    const defaultAbilityId = matchedUsageAb?.id
+      ? String(matchedUsageAb.id)
+      : (usageData?.abilities?.[0]?.id && formAbilities.length === 0
+        ? String(usageData.abilities[0].id)
+        : (formAbilities[0]?.abilityId ? String(formAbilities[0].abilityId) : ""));
+    const defaultItemId = display.form?.requiredItem?.id
+      ? String(display.form.requiredItem.id)
+      : (usageData?.items?.[0]?.id ? String(usageData.items[0].id) : "");
+    const topSpread = usageData?.spreads?.[0];
+    const defaultSps: Record<string, number> = {
+      hp: topSpread?.hp ?? 0,
+      atk: topSpread?.atk ?? 0,
+      def: topSpread?.def ?? 0,
+      spa: topSpread?.spa ?? 0,
+      spd: topSpread?.spd ?? 0,
+      spe: topSpread?.spe ?? 0,
+    };
+
+    const spsDiffers = STAT_KEYS.some((k) => (effectiveSps[k] || 0) !== (defaultSps[k] || 0));
+    const movesDiffer =
+      loadoutMoveIds.length > 0 &&
+      (loadoutMoveIds.length !== usageMoveIds.length || loadoutMoveIds.some((id, idx) => id !== usageMoveIds[idx]));
+    const abilityDiffers = (loadout.abilityId || "") !== defaultAbilityId;
+    const itemDiffers = (loadout.itemId || "") !== defaultItemId;
+    const natureDiffers = natureId !== defaultNatureId;
+
+    let selfOverrides: QuickDamageSelfOverrides | undefined;
+    if (spsDiffers || movesDiffer || abilityDiffers || itemDiffers || natureDiffers) {
+      selfOverrides = {
+        natureId,
+        abilityId: loadout.abilityId || "",
+        itemId: loadout.itemId || "",
+        sps: effectiveSps,
+        ...(loadoutMoveIds.length > 0 ? { moveIds: loadoutMoveIds } : {}),
+      };
+    }
+
     return {
-      pokemonId: detail.id,
-      formId: display.form?.id ?? null,
-      nameZh: display.form?.nameZh || detail.nameZh || "",
-      nature: calcValues?.statMode === "classic"
-        ? (calcValues?.nature || "认真")
-        : (calcValues?.champNature || calcValues?.nature || "认真"),
-      sps: effectiveSps,
-      abilityId: loadout.abilityId,
-      abilityName: loadout.abilityName,
-      itemId: loadout.itemId,
-      itemName: loadout.itemName,
-      moves,
+      fingerprintInput: {
+        pokemonId: detail.id,
+        formId: display.form?.id ?? null,
+        natureId,
+        sps: effectiveSps,
+        abilityId: loadout.abilityId || "",
+        itemId: loadout.itemId || "",
+        moveIds,
+      },
+      selfOverrides,
     };
   }, [loadout, usageData, detail, display, calcValues]);
 
   const currentFingerprint = preview.mode
-    ? buildMetaDamageFingerprint(selfDamageConfig, preview.mode, championsSeasonId, battleFormat)
+    ? buildMetaDamageFingerprint(selfDamageConfig.fingerprintInput, preview.mode, championsSeasonId, battleFormat)
     : "";
 
   const runPreview = useCallback((mode: "atk" | "def") => {
     if (!championsSeasonId) return;
-    if (preview.mode === mode && !preview.loading && preview.fingerprint === buildMetaDamageFingerprint(selfDamageConfig, mode, championsSeasonId, battleFormat)) {
+    const fp = buildMetaDamageFingerprint(selfDamageConfig.fingerprintInput, mode, championsSeasonId, battleFormat);
+    if (preview.mode === mode && !preview.loading && preview.fingerprint === fp) {
       preview.reset();
       return;
     }
@@ -236,9 +285,12 @@ export function useStatsWorkbench({
       mode,
       seasonId: championsSeasonId,
       format: battleFormat,
-      self: selfDamageConfig,
+      pokemonId: detail.id,
+      formId: display.form?.id ?? null,
+      selfOverrides: selfDamageConfig.selfOverrides,
+      fingerprint: fp,
     });
-  }, [championsSeasonId, battleFormat, preview, selfDamageConfig]);
+  }, [championsSeasonId, battleFormat, preview, selfDamageConfig, detail.id, display.form?.id]);
 
   const openFullCalculator = useCallback(() => {
     const member = buildConfig();

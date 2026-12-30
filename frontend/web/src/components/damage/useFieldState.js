@@ -1,8 +1,8 @@
 import { useReducer, useCallback } from "react";
 
 const initialFieldState = {
-  weather: "none",
-  terrain: "none",
+  weather: 0,
+  terrain: 0,
   gravity: false,
   magicRoom: false,
   wonderRoom: false,

@@ -204,7 +204,7 @@ export type MoveCategory = 1 | 2 | 3;
 // 定义已收口到 constants.ts 的 WEATHER_DEFS / TERRAIN_DEFS，此处仅复用类型 ID。
 // ══════════════════════════════════════════════════════════════════════════════
 
-export type Weather = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type Weather = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export type Terrain = 1 | 2 | 3 | 4;
 
 // ══════════════════════════════════════════════════════════════════════════════

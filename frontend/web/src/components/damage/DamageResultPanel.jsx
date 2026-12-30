@@ -72,14 +72,35 @@ export default function DamageResultPanel({ result, calculating }) {
     const rolls = Array.isArray(result.damageRolls) ? result.damageRolls : [];
     const maxHp = Number(result.defHp || 0);
     const effectiveHp = result.defCurHp > 0 && result.defCurHp <= maxHp ? Number(result.defCurHp) : maxHp;
-    const koResult = rolls.length > 0 && effectiveHp > 0 ? determineKO(rolls, effectiveHp) : null;
-    const koText = effectiveHp > 0 ? describeKO(koResult) : "";
+    // Prefer smogon-calc's hazard/EOT-aware KO verdict from backend so the hero badge
+    // matches descriptionZh; fall back to local roll math only when backend KO is absent.
+    let koResult = null;
+    let koText = "";
+    if (result.koN > 0 || result.koTextZh) {
+      koResult = result.koN > 0
+        ? {
+            n: result.koN,
+            guaranteed: Boolean(result.koGuaranteed),
+            percent: typeof result.koChance === "number" ? Math.round(result.koChance * 1000) / 10 : null,
+          }
+        : null;
+      koText = result.koTextZh || describeKO(koResult);
+    } else if (rolls.length > 0 && effectiveHp > 0) {
+      koResult = determineKO(rolls, effectiveHp);
+      koText = describeKO(koResult);
+    }
     const killRollCount = effectiveHp > 0 ? rolls.filter((r) => r >= effectiveHp).length : 0;
+    // When Focus Sash / Sturdy prevents a turn-1 OHKO (koN > 1), floor remaining HP at 1
+    // so the HP bar and roll highlights stay consistent with the 2HKO+ verdict.
+    const survivalPreventsOhko = Boolean(result.survivesAtOneHp && result.koN > 1);
+    const remainFloor = survivalPreventsOhko ? 1 : 0;
+    const minRemainHp = Math.max(remainFloor, effectiveHp - result.max);
+    const maxRemainHp = Math.max(remainFloor, effectiveHp - result.min);
 
     // Remaining HP range as percentage of defender max HP.
     const startPct = maxHp > 0 ? Math.min(100, (effectiveHp / maxHp) * 100) : 100;
-    const minRemainPct = maxHp > 0 ? Math.max(0, ((effectiveHp - result.max) / maxHp) * 100) : 0;
-    const maxRemainPct = maxHp > 0 ? Math.max(0, ((effectiveHp - result.min) / maxHp) * 100) : 0;
+    const minRemainPct = maxHp > 0 ? (minRemainHp / maxHp) * 100 : 0;
+    const maxRemainPct = maxHp > 0 ? (maxRemainHp / maxHp) * 100 : 0;
 
     return {
       rolls,
@@ -88,6 +109,9 @@ export default function DamageResultPanel({ result, calculating }) {
       koResult,
       koText,
       killRollCount,
+      survivalPreventsOhko,
+      minRemainHp,
+      maxRemainHp,
       startPct,
       minRemainPct,
       maxRemainPct,
@@ -111,7 +135,15 @@ export default function DamageResultPanel({ result, calculating }) {
             <span className="dc-result-move-tag">
               <span>{result.moveName}</span>
               {result.moveType && <TypeChip type={result.moveType} size="xs" />}
-              <span className="dc-result-category">{result.category === "physical" ? "物理" : "特殊"}</span>
+              <span className="dc-result-category">
+                {result.category === "physical" ? "物理" : result.category === "status" ? "变化" : "特殊"}
+              </span>
+              {result.movePower > 0 && (
+                <span className="dc-result-move-meta">威力 {result.movePower}</span>
+              )}
+              {result.moveHits > 1 && (
+                <span className="dc-result-move-meta">×{result.moveHits}</span>
+              )}
             </span>
             <svg className="dc-result-arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 8h10M9 4l4 4-4 4" />
@@ -152,9 +184,11 @@ export default function DamageResultPanel({ result, calculating }) {
                 </div>
                 <div className="dc-hp-bar-meta">
                   <span>
-                    残余 HP：{Math.max(0, rollAnalysis.effectiveHp - result.max)}–{Math.max(0, rollAnalysis.effectiveHp - result.min)} / {rollAnalysis.maxHp}
+                    残余 HP：{rollAnalysis.minRemainHp}–{rollAnalysis.maxRemainHp} / {rollAnalysis.maxHp}
                   </span>
-                  {rollAnalysis.killRollCount > 0 && rollAnalysis.rolls.length > 0 && (
+                  {rollAnalysis.survivalPreventsOhko ? (
+                    <span className="dc-hp-survive-note">满血保命留 1 HP</span>
+                  ) : rollAnalysis.killRollCount > 0 && rollAnalysis.rolls.length > 0 && (
                     <span className="dc-hp-kill-count">
                       {rollAnalysis.killRollCount}/{rollAnalysis.rolls.length} 乱数击杀
                     </span>
@@ -180,6 +214,26 @@ export default function DamageResultPanel({ result, calculating }) {
             </div>
           </div>
 
+          {(result.recovery?.textZh || result.recoil?.textZh || result.hazardDamage > 0) && (
+            <div className="dc-result-extras">
+              {result.recovery?.textZh && (
+                <span className={`dc-result-extra-chip ${result.recovery.min < 0 ? "is-recoil" : "is-heal"}`}>
+                  {result.recovery.textZh}
+                </span>
+              )}
+              {result.recoil?.textZh && (
+                <span className="dc-result-extra-chip is-recoil">
+                  {result.recoil.textZh}
+                </span>
+              )}
+              {result.hazardDamage > 0 && (
+                <span className="dc-result-extra-chip is-hazard">
+                  钉子 -{result.hazardDamage} HP
+                </span>
+              )}
+            </div>
+          )}
+
           <BreakdownSection breakdown={result.breakdown} />
 
           {/* 16 乱数明细 */}
@@ -199,7 +253,7 @@ export default function DamageResultPanel({ result, calculating }) {
               {rollsExpanded && (
                 <div className="dc-rolls-grid">
                   {rollAnalysis.rolls.map((val, idx) => {
-                    const isKill = rollAnalysis.effectiveHp > 0 && val >= rollAnalysis.effectiveHp;
+                    const isKill = !rollAnalysis.survivalPreventsOhko && rollAnalysis.effectiveHp > 0 && val >= rollAnalysis.effectiveHp;
                     return (
                       <span
                         key={idx}

@@ -115,9 +115,9 @@ export default function DamagePage() {
   const attackerSide = useDamageSideState();
   const defenderSide = useDamageSideState();
 
-  // ── 攻守双方太晶属性 ──
-  const [atkTeraType, setAtkTeraType] = useState("none");
-  const [defTeraType, setDefTeraType] = useState("none");
+  // ── 攻守双方太晶属性 (0=无, 1..18=标准属性, 99=星晶) ──
+  const [atkTeraType, setAtkTeraType] = useState(0);
+  const [defTeraType, setDefTeraType] = useState(0);
 
   // ── 计算结果 ──
   const [result, setResult] = useState<DamageResult | null>(null);
@@ -182,7 +182,7 @@ export default function DamagePage() {
 
   // ── 特性 → 天气/场地自动联动 ──
   // autoFieldRef tracks fields set automatically by abilities; once user manually overrides a field, auto-sync yields control.
-  const autoFieldRef = useRef<{ weather: string; terrain: string }>({ weather: "", terrain: "" });
+  const autoFieldRef = useRef<{ weather: number; terrain: number }>({ weather: 0, terrain: 0 });
   const prevAtkAbilityRef = useRef(attacker.abilityId);
   const prevDefAbilityRef = useRef(defender.abilityId);
   const prevGenerationRef = useRef(generation);
@@ -192,7 +192,7 @@ export default function DamagePage() {
 
   // Defender's entry ability overrides attacker's, matching battle send-out order.
   const resolveAutoValue = useCallback(
-    (fieldType: "weather" | "terrain", gen: string | number): string | null => {
+    (fieldType: "weather" | "terrain", gen: string | number): number => {
       const sides = [defender.abilityId, attacker.abilityId];
       for (const abilityId of sides) {
         if (!abilityId) continue;
@@ -201,7 +201,7 @@ export default function DamagePage() {
           return mapping.value;
         }
       }
-      return null;
+      return 0;
     },
     [attacker.abilityId, defender.abilityId],
   );
@@ -226,28 +226,28 @@ export default function DamagePage() {
       const prevAutoValue = autoFieldRef.current[fieldType];
       const currentValue = currentField[fieldType];
 
-      if (prevAutoValue && currentValue !== prevAutoValue) {
-        autoFieldRef.current[fieldType] = "";
+      if (prevAutoValue > 0 && currentValue !== prevAutoValue) {
+        autoFieldRef.current[fieldType] = 0;
         continue;
       }
 
       const resolved = resolveAutoValue(fieldType, generation);
 
-      if (resolved) {
+      if (resolved > 0) {
         if (resolved !== prevAutoValue) {
           setField(fieldType, resolved);
           autoFieldRef.current[fieldType] = resolved;
         }
-      } else if (prevAutoValue) {
-        setField(fieldType, "none");
-        autoFieldRef.current[fieldType] = "";
+      } else if (prevAutoValue > 0) {
+        setField(fieldType, 0);
+        autoFieldRef.current[fieldType] = 0;
       }
     }
   }, [attacker.abilityId, defender.abilityId, generation, setField, resolveAutoValue]);
 
   // ── 伤害计算（支持双向：calcDirection 决定谁攻谁守） ──
   const handleCalculate = useCallback(async () => {
-    if (!selectedMove || !attacker.pokemonId || !defender.pokemonId) return;
+    if (!selectedMove?.id || !attacker.pokemonId || !defender.pokemonId) return;
 
     const token = calcGuardRef.current.next();
     setCalculating(true);
@@ -328,8 +328,8 @@ export default function DamagePage() {
 
   // Debounced recalculation when any combatant, field, or modifier changes.
   const recalcKey = useMemo(() => JSON.stringify({
-    atk: [attacker.pokemonId, attacker.formId, attacker.nature, attacker.abilityId, attacker.itemId, attacker.evs, attacker.sps, attacker.ivs],
-    def: [defender.pokemonId, defender.formId, defender.nature, defender.abilityId, defender.itemId, defender.evs, defender.sps, defender.ivs],
+    atk: [attacker.pokemonId, attacker.formId, attacker.natureId, attacker.nature, attacker.champNatureId, attacker.champNature, attacker.abilityId, attacker.itemId, attacker.evs, attacker.sps, attacker.ivs],
+    def: [defender.pokemonId, defender.formId, defender.natureId, defender.nature, defender.champNatureId, defender.champNature, defender.abilityId, defender.itemId, defender.evs, defender.sps, defender.ivs],
     level, generation, calcDirection,
     atkExtras: attackerMoveExtras.recalcKey,
     defExtras: defenderMoveExtras.recalcKey,
@@ -380,19 +380,19 @@ export default function DamagePage() {
     resetMoves();
     attackerMoveExtras.reset();
     defenderMoveExtras.reset();
-    setAtkTeraType("none");
-    setDefTeraType("none");
+    setAtkTeraType(0);
+    setDefTeraType(0);
     attackerSide.resetAll();
     defenderSide.resetAll();
-    autoFieldRef.current = { weather: "", terrain: "" };
+    autoFieldRef.current = { weather: 0, terrain: 0 };
     resetField();
     setResult(null);
   }, [attackerMoveExtras, attackerSide, defenderMoveExtras, defenderSide, isChampions, resetMoves, resetField]);
 
   const activeFieldAndStatusCount = useMemo(() => {
     const fieldCount =
-      (field.weather && field.weather !== "none" ? 1 : 0) +
-      (field.terrain && field.terrain !== "none" ? 1 : 0) +
+      (field.weather > 0 ? 1 : 0) +
+      (field.terrain > 0 ? 1 : 0) +
       (field.gravity ? 1 : 0) +
       (field.magicRoom ? 1 : 0) +
       (field.wonderRoom ? 1 : 0) +
@@ -557,7 +557,6 @@ export default function DamagePage() {
                   {...attackerMoveExtras.panelProps}
                   teraType={atkTeraType}
                   itemName={attacker.itemName}
-                  itemId={attacker.itemId}
                 />
               </div>
             )}
@@ -573,6 +572,7 @@ export default function DamagePage() {
                 calcGuardRef.current.invalidate();
                 setCalculating(false);
                 setAttacker({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" });
+                attackerSide.setAbilityOn(false);
                 clearAttackerMoves();
                 setResult(null);
               }}
@@ -582,6 +582,8 @@ export default function DamagePage() {
               onMovesSync={(cfg: Record<string, unknown>) => syncMovesFromConfig(cfg, "atk")}
               curHP={attackerSide.values.curHP}
               onCurHPChange={attackerSide.setCurHP}
+              abilityOn={attackerSide.values.abilityOn}
+              setAbilityOn={attackerSide.setAbilityOn}
               teraType={atkTeraType}
               setTeraType={setAtkTeraType}
               generation={generation}
@@ -646,7 +648,6 @@ export default function DamagePage() {
                   {...defenderMoveExtras.panelProps}
                   teraType={defTeraType}
                   itemName={defender.itemName}
-                  itemId={defender.itemId}
                 />
               </div>
             )}
@@ -662,6 +663,7 @@ export default function DamagePage() {
                 calcGuardRef.current.invalidate();
                 setCalculating(false);
                 setDefender({ ...createDraftMember(), statMode: isChampions ? "champions" : "classic" });
+                defenderSide.setAbilityOn(false);
                 clearDefenderMoves();
                 setResult(null);
               }}
@@ -671,6 +673,8 @@ export default function DamagePage() {
               onMovesSync={(cfg: Record<string, unknown>) => syncMovesFromConfig(cfg, "def")}
               curHP={defenderSide.values.curHP}
               onCurHPChange={defenderSide.setCurHP}
+              abilityOn={defenderSide.values.abilityOn}
+              setAbilityOn={defenderSide.setAbilityOn}
               teraType={defTeraType}
               setTeraType={setDefTeraType}
               generation={generation}

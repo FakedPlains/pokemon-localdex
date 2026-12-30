@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | **了解全局架构 / 部署与网络调整** | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/architecture/deployment.md`](docs/architecture/deployment.md) | `Makefile`, `docker-compose.yml`, `deploy/`, `.github/` | 按涉及服务验证并同步更新 `deployment.md` |
 | **Schema / Store / Service 变更** | [`docs/architecture/database.md`](docs/architecture/database.md), [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) | `backend/schema/`, `backend/internal/store/`, `backend/internal/service/` | `make test-go` |
-| **API 路由 / 中间件 / 图片代理** | [`docs/architecture/api.md`](docs/architecture/api.md) | `backend/internal/api/`, `backend/cmd/api/` | `make test-go` |
+| **API 路由 / 中间件 / 图片代理** | [`docs/architecture/api.md`](docs/architecture/api.md) | `backend/internal/api/`, `backend/internal/imageproxy/`, `backend/cmd/api/` | `make test-go` |
 | **Worker 定时任务 / 运维探针** | [`docs/architecture/worker.md`](docs/architecture/worker.md) | `backend/cmd/worker/`, `backend/internal/worker/`, `backend/internal/scheduler/` | `cd backend && go test -v ./internal/worker/... ./internal/scheduler/...` |
 | **伤害计算引擎 / Smogon Bundle** | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) | `backend/internal/battle/`, `scripts/build-smogon-bundle.mjs` | `cd backend && go test -v ./internal/battle/...` |
 | **Go 爬虫解析 / 写库 / 形态规则** | [`docs/architecture/crawler.md`](docs/architecture/crawler.md) | `backend/cmd/crawler/`, `backend/internal/crawler/` | 小范围 `--dry-run` + `cd backend && go test -v ./internal/crawler/...` |
@@ -32,12 +32,13 @@
   - `backend/cmd/api`：纯 Go HTTP API 入口（Cobra，通过 `DATABASE_URL` 连接 PostgreSQL 16；**不托管前端静态资源**）。
   - `backend/cmd/worker`：独立后台定时任务服务薄入口（Cobra，解析全局配置并调用 `internal/worker.New`）。
   - `backend/cmd/crawler`：一次性 Go 爬虫 CLI（Cobra + Colly + goquery，用于手动或按需采集 52Poké Wiki 与 pokechamdb.com）。
-  - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、图片代理与中间件（仅依赖 `internal/service`，严禁导入 `internal/store` 或 `internal/battle`）。
+  - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、限流与 HTTP 入口转发（仅依赖 `internal/service` 及无领域/无 DB 的独立基础设施包如 `internal/imageproxy`，严禁导入 `internal/store` 或 `internal/battle`）。
+  - `backend/internal/imageproxy`：独立的 52Poké 图片代理与缓存引擎（纯 Go 标准库，零 Gin/DB/领域依赖；提供 URL 规范化、位图魔数检测、单飞并发信号量、流式磁盘伪 LRU 缓存与有界内存负缓存）。
   - `backend/internal/worker`：定时任务应用装配与插件注册层（`worker.go`、`module.go`、`job_*.go`，支持 `jobs.json` 声明式配置，与 `internal/api` 对称）。
   - `backend/internal/scheduler`：通用多任务 Cron 调度器与运维探针 HTTP 层（`robfig/cron/v3`，按任务独立单飞锁、`/healthz` `/status` `POST /trigger[/{job}]`、优雅停机，零业务耦合）。
-  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步与 `battle.NameLookup` 适配器（单向依赖 `internal/store` 与 `internal/battle`）。
+  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步及伤害计算参数组装/攻守速算（单向依赖 `internal/store` 与 `internal/battle`）。
   - `backend/internal/store`：纯单表 GORM ORM 模型与原子查询层（PostgreSQL 16，全链路锁定 `Asia/Shanghai` 时区，零跨模型调用、零 `internal/battle` 依赖）。
-  - `backend/internal/battle`：纯 Go 伤害计算引擎（内嵌 `goja` + `//go:embed smogon_bundle.js`，通过 `NameLookup` 接口解耦存储）。
+  - `backend/internal/battle`：纯 Goja JS 伤害计算执行引擎（内嵌 `goja` + `//go:embed smogon_bundle.js` + 有界 VM 池，零业务组装与存储依赖）。
   - `backend/internal/crawler`：四层爬虫实现（基础工具 / 解析层 / 写库层 / `source/pokechamdb` / `form_name_rules.json`）。
   - `backend/schema/`：DDL 唯一真实来源（`schema.postgres.sql` + `migrations/`，共 34 张表）。
 - `frontend/`：前端 npm workspace
@@ -54,10 +55,11 @@
 - **先出方案、再动手**：每次需要进行功能开发、Bug 修复、重构或任何代码修改之前，必须先完成必要调研（含相关文档、backlog、公共方法登记与 GitNexus 影响面分析），针对要更改或实现的内容输出一份清晰的**技术方案**并向用户确认，获得明确同意后方可开始修改代码。
 - **严禁直接改代码**：在用户确认技术方案之前，严禁直接编辑源码或执行实质性代码变更。
 - **技术方案要点**：应涵盖改动目标与范围、涉及的文件/模块与关键设计、数据/接口兼容性与影响面，以及验证方式；如存在多种实现方案或权衡点，需同步说明并给出推荐选项。
+- **第一性原理思考，拒绝教条套用旧规范**：制定架构与代码设计方案时，须**先跳出既有文档的惯性束缚，结合当前项目真实体量、依赖方向与工程合理性独立判断**，不得死板套用已过时或不适用于现状的约定。除安全、正确性与依赖锁定等硬底线（如密钥安全、参数化查询、爬虫 DML-only、React 18 锁定、先确认后改代码）不可突破外，若发现 `AGENTS.md` 或 `docs/rules/` 中的结构/分层约定已落后于架构演进，应在技术方案中**主动指出问题并给出更优方案**，经用户确认后在同一改动内同步更新规范文档，让规则随代码架构持续演进（细则见 [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) 第四节）。
 
 ### 1. 职责边界红线
-- 后端严格遵守单向分层：`cmd/api → internal/api → internal/service → internal/store & internal/battle`。不得把 SQL 查询或 `internal/store` 引入 `backend/internal/api`；不得在 `backend/internal/store` 中做跨模型组装或引入 `internal/battle` / `internal/service`。
-- 不得让 `backend/internal/battle` 直接依赖 SQL、HTTP 或磁盘 I/O；唯一入口为 `battle.CalculateDamage(ctx, input, lookup)`。
+- 后端严格遵守单向分层：入口组合根（`cmd/api` / `cmd/worker`）→ 传输/运行时壳（`internal/api` / `internal/worker`）→ 领域服务层（`internal/service`）与无领域/无 DB 的独立基础设施引擎（如 `internal/imageproxy`、`internal/scheduler`）→ 持久化与纯计算层（`internal/store` & `internal/battle`）。不得把 SQL 查询、`internal/store` 或 `internal/battle` 引入 `backend/internal/api`；不得在 `backend/internal/store` 中做跨模型组装或引入 `internal/battle` / `internal/service`。
+- 不得让 `backend/internal/battle` 直接依赖 SQL、HTTP 或磁盘 I/O；只负责与内嵌 JS 引擎交互，对外入口为 `battle.Eval` / `battle.EvalBatch`（参数组装与 ID 解析收口在 `internal/service/battle.go`）。
 - 不得让前端直接访问数据库；Web 请求必须走 `frontend/web/src/utils/api.ts`（`unifiedApi`），小程序必须走 `frontend/miniprogram/src/utils/api.js`。
 - 爬虫严格保持四层隔离：Parser 不写库，Upsert 不解析 HTML，CLI 负责串联管道。
 
@@ -130,6 +132,11 @@
 ### 11. Git 分支管理红线
 - **新需求统一从 `main` 拉取**：开发新需求或新任务需要创建分支时，必须先确保基于最新 `main`（如 `git fetch origin main` 后从 `main` / `origin/main` 切出），严禁在未合并的其他 `feat/*`、`fix/*` 或 `dev` 分支上直接拉取新需求分支（除非用户明确指定基准分支）。
 
+### 12. 文件规模、克制抽象与 Go 工程规范红线
+- **严控单文件与函数规模（规划期即拆分）**：输出技术方案与编写代码时，须提前按领域职责规划文件边界，**单个源码文件尽量控制在 500–600 行以内**，避免写出 800–1000+ 行的超级大文件/超级大类；函数保持单一职责与浅层嵌套（优先使用 early return / guard clause），不写动辄数百行的巨型函数。
+- **合并实质重复，拒绝过度抽象**：当 2–3 处以上存在相同业务规则或样板逻辑（如批量映射、缓存查漏、字段回退）时，主动合并抽取为清晰的内聚 helper；**严禁为了抽象而抽象**——不建只有单一实现的空壳接口，不堆砌无收益的泛型/高阶包装或过度切碎的微型文件，坚持可读性与直白表达优先（*Clear is better than clever*）。
+- **遵守 Google Go Style 与大厂系统架构实践**：Go 后端开发须遵循 [Google Go Style Guide](https://google.github.io/styleguide/go/) 与 Effective Go（按职责高内聚组织文件与包、接收者命名一致、错误显式返回并用 `%w` 包装上下文且不无故吞错、消费方按需定义小接口、显式依赖注入、`context.Context` 贯穿 I/O 与计算链路、严控并发边界与资源生命周期），详细细则见 [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md)。
+
 ---
 
 ## 四、常用命令速查
@@ -184,5 +191,5 @@ gitnexus status
 
 ## 六、后续工作与验证要求
 
-- **接口、待办、公共方法、注释与质量红线**：遵守第三节第 5、7、8、9、10 条。API / 定时任务的对外约定与文档同一改动落地，响应信封与入参校验、性能安全要求达标；完成待办闭环（改造前拉取核对并勾选一致条目，相似条目先询问；收尾时将遗留未完成项、约定后续事项及新发现问题登记回 `docs/backlog/INDEX.md`）；实现前先查公共方法登记，新写的通用方法同一改动内登记；复杂逻辑已补充以英文为主、关键中文领域词括注的必要注释并清理过时注释。
+- **接口、待办、公共方法、注释与质量红线**：遵守第三节第 5、7、8、9、10、12 条。API / 定时任务的对外约定与文档同一改动落地，响应信封与入参校验、性能安全要求达标；控制单文件规模（尽量 ≤ 500–600 行）、消除实质重复且不为了抽象而抽象，Go 代码符合 Google Go Style；完成待办闭环（改造前拉取核对并勾选一致条目，相似条目先询问；收尾时将遗留未完成项、约定后续事项及新发现问题登记回 `docs/backlog/INDEX.md`）；实现前先查公共方法登记，新写的通用方法同一改动内登记；复杂逻辑已补充以英文为主、关键中文领域词括注的必要注释并清理过时注释。
 - **验证底线**：修改后必须运行对应模块的测试/构建命令；若因本地数据库、密钥、网络或工具缺失无法执行某项验证，必须在最终回复中**明确说明未验证范围与剩余风险**。

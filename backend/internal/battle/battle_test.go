@@ -2,557 +2,78 @@ package battle
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"sync"
 	"testing"
 )
 
-type mockLookup struct {
-	withModifiers bool
-}
-
-var mockPokemonNames = map[string]string{
-	"皮卡丘":  "Pikachu",
-	"喷火龙":  "Charizard",
-	"暴鲤龙":  "Gyarados",
-	"水箭龟":  "Blastoise",
-	"妙蛙种子": "Bulbasaur",
-	"玛力露丽": "Azumarill",
-	"冰鬼护":  "Glalie",
-}
-
-var mockEntityNames = map[string]map[string]string{
-	"move": {
-		"十万伏特": "Thunderbolt",
-		"冲浪":   "Surf",
-		"火焰放射": "Flamethrower",
-		"飞叶快刀": "Razor Leaf",
-		"龙爪":   "Dragon Claw",
-		"水流喷射": "Aqua Jet",
-		"气象球":  "Weather Ball",
-	},
-	"ability": {
-		"硬爪":  "Tough Claws",
-		"厚脂肪": "Thick Fat",
-		"大力士": "Huge Power",
-	},
-	"item": {
-		"命玉":   "Life Orb",
-		"突击背心": "Assault Vest",
-		"烛火果":  "Occa Berry",
-		"讲究眼镜": "Choice Specs",
-	},
-}
-
-func intPtr(v int) *int { return &v }
-
-var mockModifiers = map[string]*DamageModifierInfo{
-	"ability:硬爪":  {Value: 1.3, EffectType: 201},
-	"ability:大力士": {Value: 2, EffectType: 101, AffectedStat: intPtr(2)},
-	"ability:厚脂肪": {Value: 0.5, EffectType: 201},
-	"item:命玉":     {Value: 1.3, EffectType: 202},
-	"item:突击背心":   {Value: 1.5, EffectType: 101, AffectedStat: intPtr(5)},
-}
-
-func (m mockLookup) PokemonNameEn(_ context.Context, opts PokemonLookupOpts) (string, error) {
-	return mockPokemonNames[opts.Name], nil
-}
-
-func (m mockLookup) EntityNameEn(_ context.Context, kind, _ string, nameZh string) (string, error) {
-	return mockEntityNames[kind][nameZh], nil
-}
-
-func (m mockLookup) GetDamageModifier(_ context.Context, kind, _ string, nameZh string, _ int) (*DamageModifierInfo, error) {
-	if !m.withModifiers {
-		return nil, nil
-	}
-	return mockModifiers[kind+":"+nameZh], nil
-}
-
-func findFactor(factors []DamageFactor, pred func(DamageFactor) bool) *DamageFactor {
-	for i := range factors {
-		if pred(factors[i]) {
-			return &factors[i]
-		}
-	}
-	return nil
-}
-
-func TestBattleSmokeParity(t *testing.T) {
+func TestEngineEvalSmokeAndParity(t *testing.T) {
 	ctx := context.Background()
-	basic := mockLookup{withModifiers: false}
-	withMod := mockLookup{withModifiers: true}
-	gen9 := 9
 
-	// Test 1, 2, 3: Basic + STAB + Type effectiveness
-	r1, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, basic)
+	// Basic Gen 9 STAB + super-effective calculation
+	res, err := Eval(ctx, EngineRequest{
+		Generation:     9,
+		AtkNameEn:      "Pikachu",
+		AtkDisplayName: "皮卡丘",
+		AttackerOpts:   map[string]any{"level": 50, "nature": "Serious"},
+		DefNameEn:      "Charizard",
+		DefDisplayName: "喷火龙",
+		DefenderOpts:   map[string]any{"level": 50, "nature": "Serious"},
+		MoveNameEn:     "Thunderbolt",
+		MoveOpts:       map[string]any{"species": "Pikachu"},
+		FieldOpts:      map[string]any{"gameType": "Singles"},
+	})
 	if err != nil {
-		t.Fatalf("Test 1 failed: %v", err)
+		t.Fatalf("Eval basic failed: %v", err)
 	}
-	if r1.Min <= 0 || r1.Max < r1.Min || r1.DefenderHP <= 0 || len(r1.DamageRolls) != 16 || r1.DescriptionZh == "" {
-		t.Fatalf("Test 1 invalid result: %+v", r1)
+	if res.Min <= 0 || res.Max < res.Min || res.DefenderHP <= 0 || len(res.DamageRolls) != 16 {
+		t.Fatalf("unexpected basic result: %+v", res)
 	}
-	stab := findFactor(r1.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "stab" })
-	if stab == nil || stab.Effect != "boost" || stab.Value != "×1.5" {
-		t.Fatalf("Test 2 STAB mismatch: %+v", stab)
-	}
-	typeF := findFactor(r1.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "type" })
-	if typeF == nil || typeF.Effect != "boost" || typeF.Value != "×2" {
-		t.Fatalf("Test 3 Type mismatch: %+v", typeF)
+	if !res.HasStab || res.TypeEffectiveness != 2 {
+		t.Fatalf("expected STAB=true and TypeEffectiveness=2, got stab=%v eff=%v", res.HasStab, res.TypeEffectiveness)
 	}
 
-	// Test 4: Sun boosts Fire
-	r4, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-		Field:      &FieldCalcInput{Weather: "sun"},
-	}, basic)
+	// Doubles spread move reduces damage vs Singles
+	surfSingles, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Blastoise",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Surf",
+		FieldOpts:    map[string]any{"gameType": "Singles"},
+	})
 	if err != nil {
-		t.Fatalf("Test 4 failed: %v", err)
+		t.Fatalf("Eval Singles Surf failed: %v", err)
 	}
-	wf4 := findFactor(r4.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "weather" })
-	if wf4 == nil || wf4.Effect != "boost" || wf4.Value != "×1.5" {
-		t.Fatalf("Test 4 weather mismatch: %+v", wf4)
+	surfDoubles, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Blastoise",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Surf",
+		FieldOpts:    map[string]any{"gameType": "Doubles"},
+	})
+	if err != nil {
+		t.Fatalf("Eval Doubles Surf failed: %v", err)
+	}
+	if surfDoubles.Max >= surfSingles.Max {
+		t.Fatalf("expected Doubles Surf (%d) < Singles Surf (%d)", surfDoubles.Max, surfSingles.Max)
 	}
 
-	// Test 5: Rain reduces Fire
-	r5, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-		Field:      &FieldCalcInput{Weather: "rain"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 5 failed: %v", err)
-	}
-	wf5 := findFactor(r5.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "weather" })
-	if wf5 == nil || wf5.Effect != "reduce" || wf5.Value != "×0.5" {
-		t.Fatalf("Test 5 weather mismatch: %+v", wf5)
-	}
-
-	// Test 6: Neutral terrain omitted
-	r6, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-		Field:      &FieldCalcInput{Terrain: "grassy"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 6 failed: %v", err)
-	}
-	if tf6 := findFactor(r6.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "terrain" }); tf6 != nil {
-		t.Fatalf("Test 6 expected no terrain factor, got: %+v", tf6)
-	}
-
-	// Test 7: Critical hit
-	r7, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特", IsCrit: true},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 7 failed: %v", err)
-	}
-	crit := findFactor(r7.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "critical" })
-	if crit == nil || crit.Effect != "boost" || crit.Value != "×1.5" || r7.Min <= r1.Min {
-		t.Fatalf("Test 7 crit mismatch: %+v, min=%d vs %d", crit, r7.Min, r1.Min)
-	}
-
-	// Test 8: Tough Claws modifier
-	r8, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50, Ability: "硬爪"},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Move:       &MoveCalcInput{Name: "龙爪"},
-	}, withMod)
-	if err != nil {
-		t.Fatalf("Test 8 failed: %v", err)
-	}
-	ab8 := findFactor(r8.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "ability" && f.Name == "硬爪" })
-	if ab8 == nil || ab8.Value != "×1.3" {
-		t.Fatalf("Test 8 Tough Claws mismatch: %+v", ab8)
-	}
-
-	// Test 9: Huge Power STAT_MULTIPLY
-	r9, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "玛力露丽", Level: 50, Ability: "大力士"},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "水流喷射"},
-	}, withMod)
-	if err != nil {
-		t.Fatalf("Test 9 failed: %v", err)
-	}
-	ab9 := findFactor(r9.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "ability" && f.Name == "大力士" })
-	if ab9 == nil || ab9.Value != "攻击×2" {
-		t.Fatalf("Test 9 Huge Power mismatch: %+v", ab9)
-	}
-
-	// Test 10: Life Orb
-	r10, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50, Item: "命玉"},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, withMod)
-	if err != nil {
-		t.Fatalf("Test 10 failed: %v", err)
-	}
-	it10 := findFactor(r10.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "item" && f.Name == "命玉" })
-	if it10 == nil || it10.Effect != "boost" || it10.Value != "×1.3" {
-		t.Fatalf("Test 10 Life Orb mismatch: %+v", it10)
-	}
-
-	// Test 11: Assault Vest
-	r11, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50, Item: "突击背心"},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, withMod)
-	if err != nil {
-		t.Fatalf("Test 11 failed: %v", err)
-	}
-	it11 := findFactor(r11.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "item" && f.Name == "突击背心" })
-	if it11 == nil || it11.Effect != "reduce" || it11.Value != "特防×1.5" {
-		t.Fatalf("Test 11 Assault Vest mismatch: %+v", it11)
-	}
-
-	// Test 12: Light Screen singles vs doubles
-	r12s, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-		Field:      &FieldCalcInput{DefenderSide: &SideInput{IsLightScreen: true}},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 12s failed: %v", err)
-	}
-	if sc := findFactor(r12s.Breakdown.Factors, func(f DamageFactor) bool { return f.Name == "光墙" }); sc == nil || sc.Value != "×0.5" {
-		t.Fatalf("Test 12s screen mismatch: %+v", sc)
-	}
-
-	r12d, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-		Field:      &FieldCalcInput{GameType: "doubles", DefenderSide: &SideInput{IsLightScreen: true}},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 12d failed: %v", err)
-	}
-	if sc := findFactor(r12d.Breakdown.Factors, func(f DamageFactor) bool { return f.Name == "光墙" }); sc == nil || sc.Value != "×0.67" {
-		t.Fatalf("Test 12d screen mismatch: %+v", sc)
-	}
-
-	// Test 13: Weather Ball in sun
-	r13, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "妙蛙种子", Level: 50},
-		Move:       &MoveCalcInput{Name: "气象球"},
-		Field:      &FieldCalcInput{Weather: "sun"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 13 failed: %v", err)
-	}
-	if tf13 := findFactor(r13.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "type" }); tf13 == nil || tf13.Effect != "boost" {
-		t.Fatalf("Test 13 type mismatch: %+v", tf13)
-	}
-	if wf13 := findFactor(r13.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "weather" }); wf13 == nil || wf13.Effect != "boost" {
-		t.Fatalf("Test 13 weather mismatch: %+v", wf13)
-	}
-
-	// Test 14: Occa Berry
-	r14, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "妙蛙种子", Level: 50, Item: "烛火果"},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 14 failed: %v", err)
-	}
-	bf14 := findFactor(r14.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "item" && f.Name == "烛火果" })
-	if bf14 == nil || bf14.Effect != "reduce" || bf14.Value != "×0.5" {
-		t.Fatalf("Test 14 Occa Berry mismatch: %+v", bf14)
-	}
-
-	// Test 15: Defender damage-reducing ability (Thick Fat, effect_type 201, value 0.5) must have Effect == "reduce"
-	r15, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50, Ability: "厚脂肪"},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-	}, withMod)
-	if err != nil {
-		t.Fatalf("Test 15 failed: %v", err)
-	}
-	ab15 := findFactor(r15.Breakdown.Factors, func(f DamageFactor) bool { return f.Category == "ability" && f.Name == "厚脂肪" })
-	if ab15 == nil || ab15.Effect != "reduce" || ab15.Value != "×0.5" {
-		t.Fatalf("Test 15 Thick Fat mismatch: %+v", ab15)
-	}
-
-	// Test 16: Stellar Tera type (星晶) boosts attacker first-use STAB and does not fail on defender
-	r16Base, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 16 base failed: %v", err)
-	}
-	r16Stellar, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50, TeraType: "星晶"},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50, TeraType: "星晶"},
-		Move:       &MoveCalcInput{Name: "十万伏特", IsStellarFirstUse: true},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 16 stellar failed: %v", err)
-	}
-	if r16Stellar.Max <= r16Base.Max {
-		t.Fatalf("Test 16 expected Stellar first-use boost (%d > %d)", r16Stellar.Max, r16Base.Max)
-	}
-
-	// Test 17: Weather hail vs snow distinction on Ice-type physical defense
-	r17Snow, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "冰鬼护", Level: 50},
-		Move:       &MoveCalcInput{Name: "龙爪"},
-		Field:      &FieldCalcInput{Weather: "snow"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 17 snow failed: %v", err)
-	}
-	r17Hail, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "冰鬼护", Level: 50},
-		Move:       &MoveCalcInput{Name: "龙爪"},
-		Field:      &FieldCalcInput{Weather: "hail"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 17 hail failed: %v", err)
-	}
-	if r17Snow.Max >= r17Hail.Max {
-		t.Fatalf("Test 17 expected Snow defense boost to reduce damage vs Hail (snow=%d, hail=%d)", r17Snow.Max, r17Hail.Max)
-	}
-
-	// Test 18: Move.Overrides.Category maps Chinese category ("物理") to English ("Physical")
-	r18Special, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 18 special failed: %v", err)
-	}
-	r18Physical, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Move: &MoveCalcInput{
-			Name:      "火焰放射",
-			Overrides: &MoveOverrides{Category: "物理"},
-		},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Test 18 physical override failed: %v", err)
-	}
-	if r18Physical.Max == r18Special.Max {
-		t.Fatalf("Test 18 expected physical override to change Charizard Flamethrower damage (both %d)", r18Physical.Max)
-	}
-}
-
-func TestChampionsRegMD(t *testing.T) {
-	ctx := context.Background()
-	basic := mockLookup{withModifiers: false}
-	championsGen := 0
-
-	// 1. Choice Specs & Assault Vest work in Champions (Reg M-D)
-	baseRes, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &championsGen,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Champions base calc failed: %v", err)
-	}
-	specsRes, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &championsGen,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50, Item: "讲究眼镜"},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Champions Choice Specs calc failed: %v", err)
-	}
-	if specsRes.Max <= baseRes.Max {
-		t.Fatalf("expected Choice Specs to boost damage in Champions: base=%d specs=%d", baseRes.Max, specsRes.Max)
-	}
-	avRes, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &championsGen,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50, Item: "突击背心"},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Champions Assault Vest calc failed: %v", err)
-	}
-	if avRes.Max >= baseRes.Max {
-		t.Fatalf("expected Assault Vest to reduce special damage in Champions: base=%d av=%d", baseRes.Max, avRes.Max)
-	}
-
-	// 2. isFireBoost boosts Fire move in Champions
-	fireBoostRes, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &championsGen,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-		Field:      &FieldCalcInput{AttackerSide: &SideInput{IsFireBoost: true}},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Champions isFireBoost calc failed: %v", err)
-	}
-	if fireBoostRes.Max <= baseRes.Max {
-		t.Fatalf("expected isFireBoost to boost Fire damage in Champions: base=%d boosted=%d", baseRes.Max, fireBoostRes.Max)
-	}
-	if fb := findFactor(fireBoostRes.Breakdown.Factors, func(f DamageFactor) bool { return f.Name == "引火增益" }); fb == nil {
-		t.Fatalf("expected 引火增益 factor in breakdown: %+v", fireBoostRes.Breakdown.Factors)
-	}
-
-	// 3. isCharge boosts Electric move in Champions
-	baseElec, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &championsGen,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Champions base electric calc failed: %v", err)
-	}
-	chargedElec, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &championsGen,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-		Field:      &FieldCalcInput{AttackerSide: &SideInput{IsCharge: true}},
-	}, basic)
-	if err != nil {
-		t.Fatalf("Champions isCharge calc failed: %v", err)
-	}
-	if chargedElec.Max <= baseElec.Max {
-		t.Fatalf("expected isCharge to boost Electric damage in Champions: base=%d charged=%d", baseElec.Max, chargedElec.Max)
-	}
-	if ch := findFactor(chargedElec.Breakdown.Factors, func(f DamageFactor) bool { return f.Name == "充电" }); ch == nil {
-		t.Fatalf("expected 充电 factor in breakdown: %+v", chargedElec.Breakdown.Factors)
-	}
-
-	// 4. Unrecognized item does not crash
-	if _, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &championsGen,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50, Item: "Unknown Custom Item"},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50, Item: "Another Fake Item"},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, basic); err != nil {
-		t.Fatalf("unrecognized item should not crash: %v", err)
-	}
-}
-
-func TestBattleConcurrent(t *testing.T) {
-	ctx := context.Background()
-	basic := mockLookup{withModifiers: false}
-	gen9 := 9
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res, err := CalculateDamage(ctx, DamageCalcInput{
-				Generation: &gen9,
-				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-				Move:       &MoveCalcInput{Name: "十万伏特"},
-			}, basic)
-			if err != nil || res.Min <= 0 {
-				t.Errorf("concurrent calc failed: err=%v res=%+v", err, res)
-			}
-		}()
-	}
-	wg.Wait()
-}
-
-func TestInvalidPokemonAndMoveRejected(t *testing.T) {
-	ctx := context.Background()
-	basic := mockLookup{withModifiers: false}
-	gen9 := 9
-
-	cases := []struct {
-		name  string
-		input DamageCalcInput
-	}{
-		{
-			name: "invalid attacker pokemonId without name",
-			input: DamageCalcInput{
-				Generation: &gen9,
-				Attacker:   &PokemonCalcInput{PokemonID: "999999", Level: 50},
-				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-				Move:       &MoveCalcInput{Name: "十万伏特"},
-			},
-		},
-		{
-			name: "invalid defender pokemonId without name",
-			input: DamageCalcInput{
-				Generation: &gen9,
-				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-				Defender:   &PokemonCalcInput{PokemonID: "999999", Level: 50},
-				Move:       &MoveCalcInput{Name: "十万伏特"},
-			},
-		},
-		{
-			name: "empty move id and name",
-			input: DamageCalcInput{
-				Generation: &gen9,
-				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-				Move:       &MoveCalcInput{},
-			},
-		},
-		{
-			name: "invalid move id without name",
-			input: DamageCalcInput{
-				Generation: &gen9,
-				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-				Move:       &MoveCalcInput{ID: "999999"},
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := CalculateDamage(ctx, tc.input, basic)
-			if err == nil {
-				t.Fatalf("expected error for %s, got result: %+v", tc.name, res)
-			}
-		})
+	// Champions Gen 0 SP stat calculation
+	gen0Res, err := Eval(ctx, EngineRequest{
+		Generation:   0,
+		AtkNameEn:    "Charizard",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Timid", "evs": map[string]int{"spa": 32, "spe": 32}},
+		DefNameEn:    "Gyarados",
+		DefenderOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"hp": 32}},
+		MoveNameEn:   "Flamethrower",
+		FieldOpts:    map[string]any{"gameType": "Doubles"},
+	})
+	if err != nil || gen0Res.Min <= 0 {
+		t.Fatalf("Eval Gen 0 Champions failed: res=%+v err=%v", gen0Res, err)
 	}
 }
 
@@ -567,7 +88,6 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 		t.Fatalf("Warmup failed: %v", err)
 	}
 
-	// Capture the warm VM pointer to verify normal JS business exceptions reuse it without rebuilding.
 	pool := getVMPool()
 	warmInst, err := pool.acquire(context.Background())
 	if err != nil {
@@ -576,38 +96,43 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 	warmRT := warmInst.rt
 	pool.release(warmInst, false)
 
-	// Cancelled context should fail fast without consuming or leaking a slot.
+	validReq := EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Thunderbolt",
+		FieldOpts:    map[string]any{"gameType": "Singles"},
+	}
+
+	// Cancelled context fails fast without leaking a slot.
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	gen9 := 9
-	_, err = CalculateDamage(canceledCtx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, mockLookup{})
-	if err == nil {
+	if _, err := Eval(canceledCtx, validReq); err == nil {
 		t.Fatalf("expected error on cancelled context")
 	}
 
-	// Normal JS exceptions (unknown species or unsupported Champions Gen 0 species) must NOT
-	// poison/destroy the warm VM; the exact same goja.Runtime instance should stay in the pool.
-	_, err = CalculateDamage(context.Background(), DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "NotARealPokemonNameXYZ", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, mockLookup{})
+	// Normal JS exceptions must keep the warm VM alive without rebuilding.
+	_, err = Eval(context.Background(), EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "NotARealPokemonNameXYZ",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Thunderbolt",
+	})
 	if err == nil {
 		t.Fatalf("expected JS error for unknown species")
 	}
-	gen0 := 0
-	_, err = CalculateDamage(context.Background(), DamageCalcInput{
-		Generation: &gen0,
-		Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "妙蛙种子", Level: 50},
-		Move:       &MoveCalcInput{Name: "火焰放射"},
-	}, mockLookup{})
+	_, err = Eval(context.Background(), EngineRequest{
+		Generation:   0,
+		AtkNameEn:    "Charizard",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Bulbasaur",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Flamethrower",
+	})
 	if err == nil {
 		t.Fatalf("expected JS error for unsupported Gen 0 species Bulbasaur")
 	}
@@ -618,30 +143,20 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 	}
 	if afterErrInst.rt != warmRT {
 		pool.release(afterErrInst, false)
-		t.Fatalf("expected warm VM to be reused after normal JS exception, but runtime was rebuilt")
+		t.Fatalf("expected warm VM to be reused after normal JS exception")
 	}
 	pool.release(afterErrInst, false)
 
-	// Subsequent valid calculation must still succeed on the reused warm VM.
-	res, err := CalculateDamage(context.Background(), DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, mockLookup{})
+	// Valid eval still works on the reused warm VM.
+	res, err := Eval(context.Background(), validReq)
 	if err != nil || res == nil || res.Min <= 0 {
-		t.Fatalf("expected valid calc after JS exception, got res=%+v err=%v", res, err)
+		t.Fatalf("expected valid eval after JS exception, got res=%+v err=%v", res, err)
 	}
 
-	// Interrupted execution (goja.InterruptedError) MUST poison and discard the VM, then recover.
-	payloadBytes, err := prepareCalcPayload(context.Background(), DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, mockLookup{})
+	// Interrupted execution MUST poison & replace the VM.
+	payloadBytes, err := json.Marshal(validReq)
 	if err != nil {
-		t.Fatalf("prepareCalcPayload failed: %v", err)
+		t.Fatalf("marshal validReq: %v", err)
 	}
 	intInst, err := pool.acquire(context.Background())
 	if err != nil {
@@ -651,18 +166,12 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 	_, poisoned, execErr := execCalcInVM(context.Background(), intInst, payloadBytes)
 	pool.release(intInst, poisoned)
 	if execErr == nil || !poisoned {
-		t.Fatalf("expected interrupted calc to fail and poison VM, got poisoned=%v err=%v", poisoned, execErr)
+		t.Fatalf("expected interrupted eval to fail and poison VM, got poisoned=%v err=%v", poisoned, execErr)
 	}
 
-	// Next request must lazily recreate a fresh VM and succeed without leaking a slot.
-	res, err = CalculateDamage(context.Background(), DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "十万伏特"},
-	}, mockLookup{})
+	res, err = Eval(context.Background(), validReq)
 	if err != nil || res == nil || res.Min <= 0 {
-		t.Fatalf("expected lazy VM recovery after interrupt poison, got res=%+v err=%v", res, err)
+		t.Fatalf("expected lazy VM recovery after poison, got res=%+v err=%v", res, err)
 	}
 	recoveredInst, err := pool.acquire(context.Background())
 	if err != nil {
@@ -670,7 +179,7 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 	}
 	if recoveredInst.rt == warmRT {
 		pool.release(recoveredInst, false)
-		t.Fatalf("expected poisoned VM to be replaced with a fresh runtime")
+		t.Fatalf("expected poisoned VM to be replaced with fresh runtime")
 	}
 	pool.release(recoveredInst, false)
 
@@ -681,12 +190,7 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r, calcErr := CalculateDamage(context.Background(), DamageCalcInput{
-				Generation: &gen9,
-				Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-				Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-				Move:       &MoveCalcInput{Name: "十万伏特"},
-			}, mockLookup{})
+			r, calcErr := Eval(context.Background(), validReq)
 			if calcErr != nil || r == nil || r.Min <= 0 {
 				errCh <- calcErr
 			}
@@ -695,119 +199,365 @@ func TestBoundedPoolWarmupCancelAndRecovery(t *testing.T) {
 	wg.Wait()
 	close(errCh)
 	for e := range errCh {
-		t.Fatalf("concurrent calc failed: %v", e)
+		t.Fatalf("concurrent eval failed: %v", e)
 	}
 }
 
-func TestCalculateDamageBatchAndDoublesCaseInsensitive(t *testing.T) {
+func TestEvalBatchIsolationAndLimit(t *testing.T) {
 	ctx := context.Background()
-	gen9 := 9
 
-	// Surf is a spread move: Doubles (capitalized) must apply 0.75 spread multiplier just like lowercase "doubles".
-	surfDoublesLower, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "冲浪"},
-		Field:      &FieldCalcInput{GameType: "doubles"},
-	}, mockLookup{})
-	if err != nil {
-		t.Fatalf("doubles lower calc failed: %v", err)
-	}
-	surfDoublesUpper, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "冲浪"},
-		Field:      &FieldCalcInput{GameType: "Doubles"},
-	}, mockLookup{})
-	if err != nil {
-		t.Fatalf("Doubles upper calc failed: %v", err)
-	}
-	surfSingles, err := CalculateDamage(ctx, DamageCalcInput{
-		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-		Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-		Move:       &MoveCalcInput{Name: "冲浪"},
-		Field:      &FieldCalcInput{GameType: "Singles"},
-	}, mockLookup{})
-	if err != nil {
-		t.Fatalf("Singles calc failed: %v", err)
-	}
-	if surfDoublesUpper.Max != surfDoublesLower.Max || surfDoublesUpper.Max >= surfSingles.Max {
-		t.Fatalf("expected Doubles(%d) == doubles(%d) < Singles(%d)", surfDoublesUpper.Max, surfDoublesLower.Max, surfSingles.Max)
-	}
-
-	// Batch calculation isolates invalid entries without aborting valid ones.
-	batchInputs := []DamageCalcInput{
+	batchReqs := []EngineRequest{
 		{
-			Generation: &gen9,
-			Attacker:   &PokemonCalcInput{Name: "皮卡丘", Level: 50},
-			Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-			Move:       &MoveCalcInput{Name: "十万伏特"},
+			Generation:   9,
+			AtkNameEn:    "Pikachu",
+			AttackerOpts: map[string]any{"level": 50},
+			DefNameEn:    "Charizard",
+			DefenderOpts: map[string]any{"level": 50},
+			MoveNameEn:   "Thunderbolt",
 		},
 		{
-			Generation: &gen9,
-			Attacker:   &PokemonCalcInput{Name: "UnknownMonXYZ", Level: 50},
-			Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-			Move:       &MoveCalcInput{Name: "十万伏特"},
+			Generation:   9,
+			AtkNameEn:    "UnknownMonXYZ",
+			AttackerOpts: map[string]any{"level": 50},
+			DefNameEn:    "Charizard",
+			DefenderOpts: map[string]any{"level": 50},
+			MoveNameEn:   "Thunderbolt",
 		},
 		{
-			Generation: &gen9,
-			Attacker:   &PokemonCalcInput{Name: "水箭龟", Level: 50},
-			Defender:   &PokemonCalcInput{Name: "喷火龙", Level: 50},
-			Move:       &MoveCalcInput{Name: "冲浪"},
-			Field:      &FieldCalcInput{GameType: "Doubles"},
+			Generation:   9,
+			AtkNameEn:    "Blastoise",
+			AttackerOpts: map[string]any{"level": 50},
+			DefNameEn:    "Charizard",
+			DefenderOpts: map[string]any{"level": 50},
+			MoveNameEn:   "Surf",
+			FieldOpts:    map[string]any{"gameType": "Doubles"},
 		},
 	}
-	batchRes, err := CalculateDamageBatch(ctx, batchInputs, mockLookup{})
+
+	items, err := EvalBatch(ctx, batchReqs)
 	if err != nil {
-		t.Fatalf("CalculateDamageBatch failed: %v", err)
+		t.Fatalf("EvalBatch failed: %v", err)
 	}
-	if len(batchRes) != 3 {
-		t.Fatalf("batch len = %d, want 3", len(batchRes))
+	if len(items) != 3 {
+		t.Fatalf("batch len = %d, want 3", len(items))
 	}
-	if batchRes[0].Error != "" || batchRes[0].Data == nil || batchRes[0].Data.Min <= 0 {
-		t.Fatalf("item 0 unexpected: %+v", batchRes[0])
+	if items[0].Err != nil || items[0].Response == nil || items[0].Response.Min <= 0 {
+		t.Fatalf("item 0 unexpected: %+v", items[0])
 	}
-	if batchRes[1].Error == "" || batchRes[1].Data != nil {
-		t.Fatalf("item 1 expected error, got: %+v", batchRes[1])
+	if items[1].Err == nil || items[1].Response != nil {
+		t.Fatalf("item 1 expected error, got: %+v", items[1])
 	}
-	if batchRes[2].Error != "" || batchRes[2].Data == nil || batchRes[2].Data.Max != surfDoublesUpper.Max {
-		t.Fatalf("item 2 unexpected: %+v", batchRes[2])
+	if items[2].Err != nil || items[2].Response == nil || items[2].Response.Min <= 0 {
+		t.Fatalf("item 2 unexpected: %+v", items[2])
 	}
 
-	// Batch exceeding MaxBatchSize must fail cleanly.
-	tooMany := make([]DamageCalcInput, MaxBatchSize+1)
-	if _, err := CalculateDamageBatch(ctx, tooMany, mockLookup{}); err == nil {
+	tooMany := make([]EngineRequest, MaxBatchSize+1)
+	if _, err := EvalBatch(ctx, tooMany); err == nil {
 		t.Fatalf("expected error when batch exceeds MaxBatchSize")
 	}
 }
 
-type failingLookup struct {
-	mockLookup
-	failKind string
-}
-
-func (f failingLookup) EntityNameEn(ctx context.Context, kind, id, nameZh string) (string, error) {
-	if kind == f.failKind {
-		return "", errors.New("simulated db timeout")
-	}
-	return f.mockLookup.EntityNameEn(ctx, kind, id, nameZh)
-}
-
-func TestBattlePropagatesLookupErrorsAsInternal(t *testing.T) {
+func TestBundleEnhancedMetadataAndValidation(t *testing.T) {
 	ctx := context.Background()
-	gen9 := 9
-	for _, kind := range []string{"ability", "item", "move"} {
-		_, err := CalculateDamage(ctx, DamageCalcInput{
-			Generation: &gen9,
-			Attacker:   &PokemonCalcInput{Name: "喷火龙", Level: 50, Ability: "硬爪", Item: "命玉"},
-			Defender:   &PokemonCalcInput{Name: "水箭龟", Level: 50, Ability: "厚脂肪", Item: "突击背心"},
-			Move:       &MoveCalcInput{Name: "火焰放射"},
-		}, failingLookup{failKind: kind})
-		if err == nil || !errors.Is(err, ErrInternal) {
-			t.Fatalf("expected ErrInternal when %s lookup fails, got: %v", kind, err)
-		}
+
+	// 1. Freeze-Dry vs Water reports 4x typeEffectiveness (Water/Flying) and structured KO fields
+	fdRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Iron Bundle",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}},
+		DefNameEn:    "Pelipper",
+		DefenderOpts: map[string]any{"level": 50, "nature": "Calm"},
+		MoveNameEn:   "Freeze-Dry",
+		FieldOpts:    map[string]any{"gameType": "Singles"},
+	})
+	if err != nil {
+		t.Fatalf("Freeze-Dry eval failed: %v", err)
+	}
+	if fdRes.TypeEffectiveness != 4 {
+		t.Fatalf("Freeze-Dry vs Pelipper TypeEffectiveness = %v, want 4", fdRes.TypeEffectiveness)
+	}
+	if fdRes.KoN != 1 || !fdRes.KoGuaranteed {
+		t.Fatalf("expected guaranteed OHKO structured fields, got koN=%d koGuaranteed=%v koChance=%v", fdRes.KoN, fdRes.KoGuaranteed, fdRes.KoChance)
+	}
+	if len(fdRes.AttackerTypes) == 0 || fdRes.MoveCategory != "Special" {
+		t.Fatalf("expected attackerTypes and moveCategory populated, got types=%v cat=%q", fdRes.AttackerTypes, fdRes.MoveCategory)
+	}
+
+	// 2. Multi-hit move (Surging Strikes) aggregates damageRolls aligned with [min, max]
+	ssRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Urshifu-Rapid-Strike",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}},
+		DefNameEn:    "Incineroar",
+		DefenderOpts: map[string]any{"level": 50, "nature": "Careful", "evs": map[string]int{"hp": 252}},
+		MoveNameEn:   "Surging Strikes",
+		FieldOpts:    map[string]any{"gameType": "Singles"},
+	})
+	if err != nil {
+		t.Fatalf("Surging Strikes eval failed: %v", err)
+	}
+	if ssRes.MoveHits != 3 {
+		t.Fatalf("Surging Strikes MoveHits = %d, want 3", ssRes.MoveHits)
+	}
+	if len(ssRes.DamageRolls) == 0 || ssRes.DamageRolls[0] != ssRes.Min || ssRes.DamageRolls[len(ssRes.DamageRolls)-1] != ssRes.Max {
+		t.Fatalf("expected multi-hit damageRolls endpoints to match [min=%d, max=%d], got %v", ssRes.Min, ssRes.Max, ssRes.DamageRolls)
+	}
+
+	// 3. Unknown move name is rejected instead of silently returning 0 damage
+	if _, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "NotARealMoveXYZ",
+	}); err == nil {
+		t.Fatalf("expected error for unknown move name")
+	}
+}
+
+func TestUpstreamSyncChampionsGmaxCurHPAndImmunity(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Champions M-D Mega species + Last Respects 5050 cap + isCharge / isFireBoost
+	mdRes, err := Eval(ctx, EngineRequest{
+		Generation:   0,
+		AtkNameEn:    "Garchomp-Mega-Z",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 32}},
+		DefNameEn:    "Lucario-Mega-Z",
+		DefenderOpts: map[string]any{"level": 50, "nature": "Timid", "evs": map[string]int{"hp": 32}},
+		MoveNameEn:   "Draco Meteor",
+		FieldOpts:    map[string]any{"gameType": "Doubles"},
+	})
+	if err != nil || mdRes.Min <= 0 {
+		t.Fatalf("Champions M-D Mega eval failed: res=%+v err=%v", mdRes, err)
+	}
+
+	lrBase, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Houndstone",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "alliesFainted": 0},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Last Respects",
+	})
+	if err != nil {
+		t.Fatalf("Last Respects base eval failed: %v", err)
+	}
+	lrFive, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Houndstone",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "alliesFainted": 5},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Last Respects",
+	})
+	if err != nil || lrFive.RawDesc.MoveBP != 300 || lrFive.Max <= lrBase.Max {
+		t.Fatalf("Last Respects 5 allies fainted expected 300 BP > base, got bp=%v max=%d (base=%d) err=%v", lrFive.RawDesc.MoveBP, lrFive.Max, lrBase.Max, err)
+	}
+
+	// 2. Partial curHP must keep defenderHp == maxHP (not originalCurHP) so percentages match fullDesc()
+	fullHPRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Thunderbolt",
+	})
+	if err != nil {
+		t.Fatalf("full HP eval failed: %v", err)
+	}
+	lowHPRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50, "curHP": 50},
+		MoveNameEn:   "Thunderbolt",
+	})
+	if err != nil {
+		t.Fatalf("low HP eval failed: %v", err)
+	}
+	if lowHPRes.DefenderHP != fullHPRes.DefenderHP || lowHPRes.MaxPercent != fullHPRes.MaxPercent {
+		t.Fatalf("partial curHP distorted defenderHp/percent: low=(hp=%d maxPct=%v) full=(hp=%d maxPct=%v)",
+			lowHPRes.DefenderHP, lowHPRes.MaxPercent, fullHPRes.DefenderHP, fullHPRes.MaxPercent)
+	}
+
+	// 3. Gmax species names (from DB pokemon_forms) normalize cleanly to base species + gmax flag without JSON error
+	gmaxRes, err := Eval(ctx, EngineRequest{
+		Generation:   8,
+		AtkNameEn:    "Charizard-Gmax",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Blastoise-Gmax",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Flamethrower",
+	})
+	if err != nil {
+		t.Fatalf("Gmax normalization eval failed: %v", err)
+	}
+	if !gmaxRes.RawDesc.IsDefenderDynamaxed.IsGmax() || gmaxRes.RawDesc.MoveName != "G-Max Wildfire" {
+		t.Fatalf("expected G-Max Wildfire & defender gmax flag, got move=%q dmax=%q", gmaxRes.RawDesc.MoveName, gmaxRes.RawDesc.IsDefenderDynamaxed)
+	}
+	if gmaxRes.DefenderHP <= 250 {
+		t.Fatalf("expected Dynamax/Gmax defenderHp to use doubled maxHP, got %d", gmaxRes.DefenderHP)
+	}
+
+	// 4. Ability immunity (Levitate) reports TypeEffectiveness == 0 instead of 2
+	levRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Garchomp",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Rotom-Wash",
+		DefenderOpts: map[string]any{"level": 50, "ability": "Levitate"},
+		MoveNameEn:   "Earthquake",
+	})
+	if err != nil {
+		t.Fatalf("Levitate eval failed: %v", err)
+	}
+	if levRes.Max != 0 || levRes.TypeEffectiveness != 0 {
+		t.Fatalf("Earthquake vs Levitate Rotom-Wash expected max=0 eff=0, got max=%d eff=%v", levRes.Max, levRes.TypeEffectiveness)
+	}
+
+	// 5. isCharge & isFireBoost active in Champions (Gen 0)
+	baseElec, err := Eval(ctx, EngineRequest{
+		Generation:   0,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Gyarados",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Thunderbolt",
+	})
+	if err != nil {
+		t.Fatalf("base Charge eval failed: %v", err)
+	}
+	chargedElec, err := Eval(ctx, EngineRequest{
+		Generation:   0,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Gyarados",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Thunderbolt",
+		FieldOpts:    map[string]any{"attackerSide": map[string]any{"isCharge": true}},
+	})
+	if err != nil || !chargedElec.RawDesc.IsCharge || chargedElec.Max <= baseElec.Max {
+		t.Fatalf("Charged Thunderbolt expected isCharge=true and higher damage, got isCharge=%v max=%d base=%d err=%v",
+			chargedElec.RawDesc.IsCharge, chargedElec.Max, baseElec.Max, err)
+	}
+}
+
+func TestEngineExtendedResultFields(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Drain move exposes Recovery, AttackerHP, DefenderCurHP, DefenderAtFullHP, MovePower
+	drainRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Venusaur",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}},
+		DefNameEn:    "Blastoise",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Giga Drain",
+	})
+	if err != nil {
+		t.Fatalf("Giga Drain eval failed: %v", err)
+	}
+	if drainRes.AttackerHP <= 0 || drainRes.DefenderCurHP != drainRes.DefenderHP || !drainRes.DefenderAtFullHP {
+		t.Fatalf("unexpected HP metadata: atkHP=%d defHP=%d defCurHP=%d full=%v",
+			drainRes.AttackerHP, drainRes.DefenderHP, drainRes.DefenderCurHP, drainRes.DefenderAtFullHP)
+	}
+	if drainRes.MovePower != 75 {
+		t.Fatalf("expected Giga Drain movePower=75, got %v", drainRes.MovePower)
+	}
+	if drainRes.Recovery == nil || drainRes.Recovery.Min <= 0 || drainRes.Recovery.Max < drainRes.Recovery.Min || drainRes.Recovery.MinPercent <= 0 {
+		t.Fatalf("expected positive Recovery for Giga Drain, got %+v", drainRes.Recovery)
+	}
+
+	// 2. Recoil move exposes Recoil, suppressed by Rock Head
+	recoilRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Charizard",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}},
+		DefNameEn:    "Blastoise",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Flare Blitz",
+	})
+	if err != nil {
+		t.Fatalf("Flare Blitz eval failed: %v", err)
+	}
+	if recoilRes.Recoil == nil || recoilRes.Recoil.Kind != "recoil" || recoilRes.Recoil.Min <= 0 || recoilRes.Recoil.MinPercent <= 0 {
+		t.Fatalf("expected positive Recoil for Flare Blitz, got %+v", recoilRes.Recoil)
+	}
+	rockHeadRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Aerodactyl",
+		AttackerOpts: map[string]any{"level": 50, "ability": "Rock Head"},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Double-Edge",
+	})
+	if err != nil {
+		t.Fatalf("Rock Head eval failed: %v", err)
+	}
+	if rockHeadRes.Recoil != nil {
+		t.Fatalf("expected nil Recoil with Rock Head, got %+v", rockHeadRes.Recoil)
+	}
+
+	// 3. Crash damage normalizes accurately to 50% (working around upstream desc.ts 24/50 swap)
+	crashRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Medicham",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Blastoise",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "High Jump Kick",
+	})
+	if err != nil {
+		t.Fatalf("High Jump Kick eval failed: %v", err)
+	}
+	if crashRes.Recoil == nil || crashRes.Recoil.Kind != "crash" || crashRes.Recoil.MinPercent != 50 || crashRes.Recoil.MaxPercent != 50 {
+		t.Fatalf("expected 50%% crash Recoil, got %+v", crashRes.Recoil)
+	}
+
+	// 4. Dynamic movePower (Knock Off vs item = 97 BP), Hazards, EOT, and partial curHP
+	knockRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Weavile",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash", "curHP": 100},
+		MoveNameEn:   "Knock Off",
+		FieldOpts: map[string]any{
+			"weather":      "Sand",
+			"defenderSide": map[string]any{"isSR": true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Knock Off hazard/EOT eval failed: %v", err)
+	}
+	if knockRes.MovePower != 97.5 {
+		t.Fatalf("expected Knock Off boosted movePower=97.5, got %v", knockRes.MovePower)
+	}
+	if knockRes.DefenderCurHP != 100 || knockRes.DefenderAtFullHP {
+		t.Fatalf("expected partial curHP=100 atFull=false, got curHP=%d full=%v", knockRes.DefenderCurHP, knockRes.DefenderAtFullHP)
+	}
+	if knockRes.HazardDamage <= 0 || knockRes.EotDamage >= 0 {
+		t.Fatalf("expected SR HazardDamage>0 and Sand EotDamage<0, got hazard=%d eot=%d", knockRes.HazardDamage, knockRes.EotDamage)
+	}
+
+	// Heavy-Duty Boots negates Stealth Rock hazard damage
+	bootsRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Weavile",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50, "item": "Heavy-Duty Boots"},
+		MoveNameEn:   "Ice Shard",
+		FieldOpts:    map[string]any{"defenderSide": map[string]any{"isSR": true}},
+	})
+	if err != nil {
+		t.Fatalf("Heavy-Duty Boots eval failed: %v", err)
+	}
+	if bootsRes.HazardDamage != 0 {
+		t.Fatalf("expected Heavy-Duty Boots HazardDamage=0, got %d", bootsRes.HazardDamage)
 	}
 }

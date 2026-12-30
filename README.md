@@ -361,7 +361,7 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 | | `GET /api/abilities` · `/abilities/:id` · `/abilities/:id/pokemon` · `/:id/position` | 特性列表、详情、反查与列表定位 |
 | | `GET /api/items` · `/items/:id` · `/items/:id/position` | 道具列表、详情与列表定位 |
 | | `GET /api/field-effects` · `/field-effects/:id` | 天气/场地/空间/障碍/壁障/阵营状态列表（支持 `q` 搜索）与详情 |
-| **对战与工具** | `POST /api/battle/damage` · `/battle/damage/batch` | Gen 0–9 单条与批量（≤64 条）伤害计算（含 16 乱数与修正拆解） |
+| **对战与工具** | `POST /api/battle/damage` · `/battle/damage/quick` | Gen 0–9 纯 ID 单条伤害计算（含 16 乱数与修正拆解）与 Champions 攻/守主流速算 |
 | | `POST /api/resolve-names` | 批量中英文名称 / ID 解析（Showdown 导入导出） |
 | | `GET /api/image-proxy?url=...` | 52Poké 图片防盗链代理与磁盘缓存 |
 

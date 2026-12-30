@@ -2,8 +2,8 @@ import { WEATHER_UI_OPTIONS, TERRAIN_UI_OPTIONS } from "@pokemon-localdex/store-
 
 export default function FieldControlPanel({ field, setField, toggleField, onResetField }) {
   const activeCount =
-    (field.weather && field.weather !== "none" ? 1 : 0) +
-    (field.terrain && field.terrain !== "none" ? 1 : 0) +
+    (field.weather > 0 ? 1 : 0) +
+    (field.terrain > 0 ? 1 : 0) +
     (field.gravity ? 1 : 0) +
     (field.magicRoom ? 1 : 0) +
     (field.wonderRoom ? 1 : 0) +
@@ -32,11 +32,11 @@ export default function FieldControlPanel({ field, setField, toggleField, onRese
           <div className="dc-sp-chips">
             {WEATHER_UI_OPTIONS.map((w) => (
               <button
-                key={w.v}
+                key={w.id}
                 type="button"
-                className={"dc-chip" + (field.weather === w.v ? " dc-chip-on" : "")}
-                aria-pressed={field.weather === w.v}
-                onClick={() => setField("weather", field.weather === w.v ? "none" : w.v)}
+                className={"dc-chip" + (field.weather === w.id ? " dc-chip-on" : "")}
+                aria-pressed={field.weather === w.id}
+                onClick={() => setField("weather", field.weather === w.id ? 0 : w.id)}
               >
                 {w.l}
               </button>
@@ -49,11 +49,11 @@ export default function FieldControlPanel({ field, setField, toggleField, onRese
           <div className="dc-sp-chips">
             {TERRAIN_UI_OPTIONS.map((t) => (
               <button
-                key={t.v}
+                key={t.id}
                 type="button"
-                className={"dc-chip" + (field.terrain === t.v ? " dc-chip-on" : "")}
-                aria-pressed={field.terrain === t.v}
-                onClick={() => setField("terrain", field.terrain === t.v ? "none" : t.v)}
+                className={"dc-chip" + (field.terrain === t.id ? " dc-chip-on" : "")}
+                aria-pressed={field.terrain === t.id}
+                onClick={() => setField("terrain", field.terrain === t.id ? 0 : t.id)}
               >
                 {t.l}
               </button>

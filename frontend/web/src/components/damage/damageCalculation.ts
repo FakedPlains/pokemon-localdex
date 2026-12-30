@@ -6,6 +6,13 @@ import {
   type DamagePokemonInput,
   type DamageSideInput,
 } from "@pokemon-localdex/store-types";
+import {
+  SWITCHING_STATE,
+  gameTypeToId,
+  natureNameToId,
+  terrainToId,
+  weatherToId,
+} from "@pokemon-localdex/store-types/constants";
 import { evToSp } from "../../utils/statCalcModel.ts";
 import { resolveMoveGenerationRecord } from "../../utils/helpers.ts";
 
@@ -20,7 +27,7 @@ function resolveEvs(member: AnyRecord, isChampions: boolean): BattleStatsTable {
   return converted;
 }
 
-function buildSideState(values: AnyRecord, switchingDirection: "in" | "out"): DamageSideInput {
+function buildSideState(values: AnyRecord, switchingDirection: number): DamageSideInput {
   return {
     isSR: values.stealthRock,
     spikes: values.spikes,
@@ -34,8 +41,11 @@ function buildSideState(values: AnyRecord, switchingDirection: "in" | "out"): Da
     isFriendGuard: values.friendGuard,
     isSwitching: values.switchingOut ? switchingDirection : undefined,
     isSeeded: values.seeded,
+    isNightmared: values.nightmared,
     isSaltCured: values.saltCured,
     isForesight: values.foresight,
+    isCharge: values.charge,
+    isFireBoost: values.fireBoost,
     isFlowerGift: values.flowerGift,
     isPowerTrick: values.powerTrick,
     isSteelySpirit: values.steelySpirit,
@@ -46,8 +56,8 @@ function buildSideState(values: AnyRecord, switchingDirection: "in" | "out"): Da
 
 function buildPokemonPayload({
   member,
-  detail,
   level,
+  abilityOn,
   boosts,
   curHP,
   status,
@@ -57,16 +67,23 @@ function buildPokemonPayload({
   alliesFainted,
   isChampions,
 }: AnyRecord): DamagePokemonInput {
+  // Match SimpleStatEditor / statCalcModel: Champions mode reads champNature first.
+  const effectiveNature = isChampions
+    ? (member.champNature || member.nature || "认真")
+    : (member.nature || "认真");
+  const effectiveNatureId = isChampions
+    ? (member.champNatureId || (member.champNature ? natureNameToId(member.champNature) : undefined) || member.natureId)
+    : member.natureId;
+
   return buildDamagePokemonInput({
     pokemonId: member.pokemonId,
     formId: member.formId,
-    name: member.nameZh || detail?.nameZh || "",
     level: Number(level || 50),
-    nature: member.nature || "认真",
+    natureId: effectiveNatureId,
+    nature: effectiveNature,
     abilityId: member.abilityId,
-    ability: member.abilityName || "",
+    abilityOn: Boolean(abilityOn),
     itemId: member.itemId,
-    item: member.itemName || "",
     evs: resolveEvs(member, isChampions),
     ivs: member.ivs || {},
     boosts,
@@ -83,8 +100,6 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
   const isReverse = state.calcDirection === "def";
   const realAttacker = isReverse ? state.defender : state.attacker;
   const realDefender = isReverse ? state.attacker : state.defender;
-  const realAtkDetail = isReverse ? state.defenderDetail : state.attackerDetail;
-  const realDefDetail = isReverse ? state.attackerDetail : state.defenderDetail;
   const realAtkSideValues = isReverse ? state.defSide : state.atkSide;
   const realDefSideValues = isReverse ? state.atkSide : state.defSide;
   const realCritical = isReverse ? state.defCritical : state.critical;
@@ -102,8 +117,8 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
       generation: Number(state.generation),
       attacker: buildPokemonPayload({
         member: realAttacker,
-        detail: realAtkDetail,
         level: state.level,
+        abilityOn: realAtkSideValues.abilityOn,
         boosts: realAtkSideValues.boost,
         curHP: realAtkSideValues.curHP,
         status: realAtkSideValues.status,
@@ -115,8 +130,8 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
       }),
       defender: buildPokemonPayload({
         member: realDefender,
-        detail: realDefDetail,
         level: state.level,
+        abilityOn: realDefSideValues.abilityOn,
         boosts: realDefSideValues.boost,
         curHP: realDefSideValues.curHP,
         status: realDefSideValues.status,
@@ -127,8 +142,7 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
         isChampions: state.isChampions,
       }),
       move: {
-        id: state.selectedMove.id || "",
-        name: state.selectedMove.nameZh || "",
+        id: state.selectedMove.id,
         isCrit: realCritical,
         hits: realMoveHits > 0 ? realMoveHits : undefined,
         useZ: realUseZ || undefined,
@@ -138,9 +152,9 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
         isStellarFirstUse: realIsStellarFirstUse || undefined,
       },
       field: {
-        gameType: state.battleMode,
-        weather: state.weather,
-        terrain: state.terrain,
+        gameType: gameTypeToId(state.battleMode) || undefined,
+        weather: weatherToId(state.weather) || undefined,
+        terrain: terrainToId(state.terrain) || undefined,
         isGravity: state.gravity,
         isMagicRoom: state.magicRoom,
         isWonderRoom: state.wonderRoom,
@@ -148,8 +162,8 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
         isTabletsOfRuin: state.tabletsOfRuin,
         isSwordOfRuin: state.swordOfRuin,
         isVesselOfRuin: state.vesselOfRuin,
-        attackerSide: buildSideState(realAtkSideValues, "out"),
-        defenderSide: buildSideState(realDefSideValues, "in"),
+        attackerSide: buildSideState(realAtkSideValues, SWITCHING_STATE.OUT),
+        defenderSide: buildSideState(realDefSideValues, SWITCHING_STATE.IN),
       },
     },
     meta: {
@@ -166,8 +180,9 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
 
 export function buildDamageResult(data: Partial<DamageCalcResult>, meta: AnyRecord) {
   const record = resolveMoveGenerationRecord(meta.selectedMove, meta.generation);
-  const moveType = record?.type || meta.selectedMove.type || "";
-  const category = record?.category || meta.selectedMove.category || "physical";
+  // Prefer backend runtime moveType/moveCategory (reflects Pixilate, Weather Ball, Tera Blast, etc.).
+  const moveType = data.moveType || record?.type || meta.selectedMove.type || "";
+  const category = data.moveCategory || record?.category || meta.selectedMove.category || "physical";
 
   return {
     min: data.min,
@@ -178,12 +193,25 @@ export function buildDamageResult(data: Partial<DamageCalcResult>, meta: AnyReco
     moveName: meta.selectedMove.nameZh || "",
     moveType,
     category,
+    movePower: data.movePower || 0,
+    moveHits: data.moveHits || 1,
     attackerName: meta.realAttacker.nameZh || (meta.isReverse ? "防守方" : "攻击方"),
     defenderName: meta.realDefender.nameZh || (meta.isReverse ? "攻击方" : "防守方"),
+    atkHp: data.attackerHp || 0,
     defHp: data.defenderHp || 0,
-    defCurHp: meta.realDefCurHP || 0,
+    defCurHp: data.defenderCurHp || meta.realDefCurHP || 0,
     minPercent: data.minPercent || 0,
     maxPercent: data.maxPercent || 0,
+    survivesAtOneHp: Boolean(data.survivesAtOneHp),
+    koText: data.koText || "",
+    koTextZh: data.koTextZh || "",
+    koN: data.koN || 0,
+    koChance: data.koChance ?? null,
+    koGuaranteed: Boolean(data.koGuaranteed),
+    recovery: data.recovery || null,
+    recoil: data.recoil || null,
+    hazardDamage: data.hazardDamage || 0,
+    eotDamage: data.eotDamage || 0,
     direction: meta.calcDirection,
     breakdown: data.breakdown || null,
   };

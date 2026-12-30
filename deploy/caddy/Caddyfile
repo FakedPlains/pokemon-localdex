@@ -26,6 +26,7 @@
 	handle @has_eo_ip {
 		reverse_proxy {$API_UPSTREAM:pokemon-localdex-api:3030} {
 			header_up -{$ORIGIN_SECRET_HEADER:X-Origin-Secret}
+			header_up -CF-Connecting-IP
 			header_up X-Forwarded-For {http.request.header.EO-Connecting-IP}
 			header_up X-Real-IP {http.request.header.EO-Connecting-IP}
 		}
@@ -33,6 +34,7 @@
 	handle {
 		reverse_proxy {$API_UPSTREAM:pokemon-localdex-api:3030} {
 			header_up -{$ORIGIN_SECRET_HEADER:X-Origin-Secret}
+			header_up -CF-Connecting-IP
 		}
 	}
 }

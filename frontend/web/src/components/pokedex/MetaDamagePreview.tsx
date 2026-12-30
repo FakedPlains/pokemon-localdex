@@ -8,7 +8,6 @@ interface MetaDamagePreviewProps {
   mode: "atk" | "def";
   format: "double" | "single";
   loading: boolean;
-  progress: { current: number; total: number };
   rows: MetaDamageRow[];
   summary: string;
   counts: MetaDamageSummaryCounts;
@@ -37,7 +36,6 @@ export default function MetaDamagePreview({
   mode,
   format,
   loading,
-  progress,
   rows,
   counts,
   error,
@@ -80,14 +78,10 @@ export default function MetaDamagePreview({
       {loading && (
         <div className="dex-meta-damage-loading">
           <div className="dex-meta-damage-progress-bar">
-            <span
-              style={{
-                width: `${Math.min(100, Math.round((progress.current / Math.max(progress.total || 10, 1)) * 100))}%`,
-              }}
-            />
+            <span style={{ width: "65%" }} />
           </div>
           <span className="dex-meta-damage-progress-text">
-            正在计算 {progress.current}/{progress.total || 10}
+            正在速算主流对局…
           </span>
         </div>
       )}

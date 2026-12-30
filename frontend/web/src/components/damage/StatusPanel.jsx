@@ -1,14 +1,10 @@
 import { useState } from "react";
+import { STATUS_DEFS, STATUS_TOX_ID } from "@pokemon-localdex/store-types/constants";
 import SearchSelect from "../SearchSelect.jsx";
 
 const STATUS_SELECT_OPTIONS = [
-  { value: "none", label: "健康" },
-  { value: "burn", label: "烧伤" },
-  { value: "paralysis", label: "麻痹" },
-  { value: "poison", label: "中毒" },
-  { value: "tox", label: "剧毒" },
-  { value: "sleep", label: "睡眠" },
-  { value: "freeze", label: "冰冻" },
+  { value: "0", label: "健康" },
+  ...STATUS_DEFS.map((s) => ({ value: String(s.id), label: s.label })),
 ];
 
 //  子组件：单侧状态效果面板（高频直达 + 低频修正折叠）
@@ -45,10 +41,16 @@ export default function StatusPanel({
   setSwitchingOut,
   seeded,
   setSeeded,
+  nightmared,
+  setNightmared,
   saltCured,
   setSaltCured,
   foresight,
   setForesight,
+  charge,
+  setCharge,
+  fireBoost,
+  setFireBoost,
   flowerGift,
   setFlowerGift,
   powerTrick,
@@ -71,8 +73,11 @@ export default function StatusPanel({
     (steelsurge ? 1 : 0) +
     (switchingOut ? 1 : 0) +
     (seeded ? 1 : 0) +
+    (nightmared ? 1 : 0) +
     (saltCured ? 1 : 0) +
     (foresight ? 1 : 0) +
+    (charge ? 1 : 0) +
+    (fireBoost ? 1 : 0) +
     (flowerGift ? 1 : 0) +
     (steelySpirit ? 1 : 0) +
     (battery ? 1 : 0) +
@@ -91,13 +96,13 @@ export default function StatusPanel({
         <div className="dc-sp-status-row">
           <div className="dc-status-select-wrap">
             <SearchSelect
-              value={status || "none"}
+              value={String(status || 0)}
               options={STATUS_SELECT_OPTIONS}
-              onChange={(val) => setStatus(val)}
+              onChange={(val) => setStatus(Number(val) || 0)}
               placeholder="健康"
             />
           </div>
-          {status === "tox" && (
+          {status === STATUS_TOX_ID && (
             <label className="dc-toxic-counter">
               <span>回合</span>
               <input
@@ -158,8 +163,11 @@ export default function StatusPanel({
               <span className="dc-sp-group-label">异常与场况</span>
               <div className="dc-sp-chips">
                 <button type="button" className={"dc-chip" + (seeded ? " dc-chip-on" : "")} aria-pressed={seeded} onClick={() => setSeeded(!seeded)}>寄生种子</button>
+                <button type="button" className={"dc-chip" + (nightmared ? " dc-chip-on" : "")} aria-pressed={nightmared} onClick={() => setNightmared(!nightmared)}>噩梦</button>
                 <button type="button" className={"dc-chip" + (saltCured ? " dc-chip-on" : "")} aria-pressed={saltCured} onClick={() => setSaltCured(!saltCured)}>盐腌</button>
                 <button type="button" className={"dc-chip" + (foresight ? " dc-chip-on" : "")} aria-pressed={foresight} onClick={() => setForesight(!foresight)}>识破</button>
+                <button type="button" className={"dc-chip" + (charge ? " dc-chip-on" : "")} aria-pressed={charge} onClick={() => setCharge(!charge)}>充电</button>
+                <button type="button" className={"dc-chip" + (fireBoost ? " dc-chip-on" : "")} aria-pressed={fireBoost} onClick={() => setFireBoost(!fireBoost)}>引火增益</button>
                 <button type="button" className={"dc-chip" + (switchingOut ? " dc-chip-on" : "")} aria-pressed={switchingOut} onClick={() => setSwitchingOut(!switchingOut)}>换入中</button>
                 <button type="button" className={"dc-chip" + (steelsurge ? " dc-chip-on" : "")} aria-pressed={steelsurge} onClick={() => setSteelsurge(!steelsurge)}>钢刺</button>
               </div>

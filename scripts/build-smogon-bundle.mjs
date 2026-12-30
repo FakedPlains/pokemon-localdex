@@ -1,12 +1,27 @@
 import { createRequire } from "node:module";
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
 const require = createRequire(resolve(ROOT, "frontend/package.json"));
-const { build } = require("esbuild");
+
+function loadEsbuild() {
+  const candidates = [
+    "esbuild",
+    resolve(ROOT, "frontend/node_modules/esbuild-loader/node_modules/esbuild"),
+    resolve(ROOT, "node_modules/esbuild-loader/node_modules/esbuild"),
+  ];
+  for (const spec of candidates) {
+    try {
+      return require(spec);
+    } catch {}
+  }
+  throw new Error("Cannot resolve esbuild; install esbuild or run npm install in frontend/");
+}
+
+const { build } = loadEsbuild();
 const ENTRY = resolve(ROOT, "scripts/.smogon-entry.tmp.mjs");
 const OUT = resolve(ROOT, "backend/internal/battle/smogon_bundle.js");
 
@@ -21,7 +36,13 @@ function resolveCalcImportSpec() {
       resolve(absBase, "dist/index.js"),
       absBase,
     ];
-    const entry = candidates.find((p) => existsSync(p) && !p.endsWith("/calc") && !p.endsWith("/damage-calc"));
+    const entry = candidates.find((p) => {
+      try {
+        return existsSync(p) && statSync(p).isFile();
+      } catch {
+        return false;
+      }
+    });
     if (!entry) {
       throw new Error(`Cannot find smogon-calc entry under local path: ${absBase}`);
     }
@@ -55,16 +76,37 @@ function resolveCalcImportSpec() {
 
 const calcSource = resolveCalcImportSpec();
 
+// Thin Goja JSON bridge: all battle mechanics and Result derivations live in @fakedplains/smogon-calc.
 const entryCode = `
-import { calculate, Pokemon, Move, Field } from ${JSON.stringify(calcSource.spec)};
+import { calculate, Pokemon, Move, Field, Generations, toID } from ${JSON.stringify(calcSource.spec)};
+
+// Adapt DB *-Gmax form names (removed as standalone species in upstream #805) to base species + gmax flag.
+function normalizeGmaxSide(genObj, nameEn, opts) {
+  var nextOpts = opts ? Object.assign({}, opts) : {};
+  if (nameEn && !genObj.species.get(toID(nameEn)) && /-Gmax$/i.test(nameEn)) {
+    var baseName = nameEn.replace(/-Gmax$/i, "");
+    if (genObj.species.get(toID(baseName))) {
+      nextOpts.isDynamaxed = "gmax";
+      return { nameEn: baseName, opts: nextOpts };
+    }
+  }
+  return { nameEn: nameEn, opts: nextOpts };
+}
 
 function runCalc(payloadJson) {
   var req = JSON.parse(payloadJson);
   var gen = req.generation;
+  var genObj = Generations.get(gen);
 
-  var attacker = new Pokemon(gen, req.atkNameEn, req.attackerOpts || {});
-  var defender = new Pokemon(gen, req.defNameEn, req.defenderOpts || {});
-  var move = new Move(gen, req.moveNameEn, req.moveOpts || {});
+  var hasMoveBP = req.moveOpts && req.moveOpts.overrides && req.moveOpts.overrides.basePower !== undefined;
+  if (!req.moveNameEn || (!genObj.moves.get(toID(req.moveNameEn)) && !hasMoveBP)) {
+    throw new Error('招式 "' + (req.moveNameEn || '') + '" 在当前世代不可用');
+  }
+
+  var atkSide = normalizeGmaxSide(genObj, req.atkNameEn, req.attackerOpts);
+  var defSide = normalizeGmaxSide(genObj, req.defNameEn, req.defenderOpts);
+  var attacker = new Pokemon(gen, atkSide.nameEn, atkSide.opts);
+  var defender = new Pokemon(gen, defSide.nameEn, defSide.opts);
 
   if (!attacker.rawStats) {
     throw new Error('攻击方宝可梦 "' + (req.atkDisplayName || '') + '" 无法识别（英文名解析为 "' + req.atkNameEn + '"）');
@@ -73,31 +115,39 @@ function runCalc(payloadJson) {
     throw new Error('防守方宝可梦 "' + (req.defDisplayName || '') + '" 无法识别（英文名解析为 "' + req.defNameEn + '"）');
   }
 
+  var moveOpts = req.moveOpts ? Object.assign({}, req.moveOpts) : {};
+  delete moveOpts.species;
+  if (attacker.isDynamaxed === "gmax" || moveOpts.useMax === "gmax") {
+    moveOpts.useMax = "gmax";
+    if (!moveOpts.overrideMove && attacker.species && attacker.species.canGigantamax) {
+      moveOpts.overrideMove = attacker.species.canGigantamax;
+    }
+  }
+  var move = new Move(gen, req.moveNameEn, moveOpts);
   var field = new Field(req.fieldOpts || {});
   var result = calculate(gen, attacker, defender, move, field);
 
   var range = result.range();
   var min = range[0];
   var max = range[1];
-  var defenderHp = defender.originalCurHP || (defender.rawStats && defender.rawStats.hp) || 0;
+  var attackerHp = result.attacker.maxHP();
+  var defenderHp = result.defender.maxHP();
+  var defenderCurHp = result.defender.curHP();
+  var defenderAtFullHp = defenderHp > 0 && defenderCurHp === defenderHp;
 
-  var damageRolls = [];
+  var moveHits = result.move.hits || 1;
   if (Array.isArray(result.damage)) {
-    if (Array.isArray(result.damage[0])) {
-      damageRolls = result.damage[0];
-    } else {
-      damageRolls = result.damage;
+    if (Array.isArray(result.damage[0]) || (result.damage.length < 16 && moveHits > 1)) {
+      moveHits = result.damage.length;
     }
-  } else {
-    damageRolls = [result.damage];
   }
 
+  var damageRolls = result.combinedRolls(16);
   var sum = 0;
   for (var i = 0; i < damageRolls.length; i++) sum += damageRolls[i];
   var average = damageRolls.length > 0
     ? Number((sum / damageRolls.length).toFixed(1))
     : Number(((min + max) / 2).toFixed(1));
-
   var minPercent = defenderHp > 0 ? Number(((min / defenderHp) * 100).toFixed(1)) : 0;
   var maxPercent = defenderHp > 0 ? Number(((max / defenderHp) * 100).toFixed(1)) : 0;
 
@@ -109,39 +159,26 @@ function runCalc(payloadJson) {
   }
 
   var koText = "";
+  var koN = 0;
+  var koChance = null;
+  var koGuaranteed = false;
   try {
     var ko = result.kochance();
-    if (ko && ko.text) koText = ko.text;
+    if (ko) {
+      if (ko.text) koText = ko.text;
+      if (typeof ko.n === "number" && ko.n > 0) koN = ko.n;
+      if (typeof ko.chance === "number") {
+        koChance = ko.chance;
+        koGuaranteed = ko.chance === 1;
+      }
+    }
   } catch (e) {
     koText = "";
   }
 
   var rawDesc = result.rawDesc || {};
-  var moveType = rawDesc.moveType || move.type;
-  var defenderTypes = (result.defender.teraType && result.defender.teraType !== "Stellar")
-    ? [result.defender.teraType]
-    : (result.defender.types || []).filter(Boolean);
-
-  var typeEffectiveness = 1;
-  try {
-    var typeChart = result.gen.types;
-    var moveTypeEntry = typeChart.get(String(moveType).toLowerCase().replace(/\\s/g, ""));
-    if (moveTypeEntry && moveTypeEntry.effectiveness) {
-      for (var j = 0; j < defenderTypes.length; j++) {
-        var defType = defenderTypes[j];
-        if (!defType || defType === "???") continue;
-        var eff = moveTypeEntry.effectiveness[defType];
-        if (eff !== undefined) typeEffectiveness *= eff;
-      }
-    }
-  } catch (e) {
-    typeEffectiveness = 1;
-  }
-
-  var hasStab = Boolean(
-    attacker.hasOriginalType(moveType) ||
-    (attacker.teraType === moveType && attacker.teraType !== "Stellar")
-  );
+  var hazards = result.hazards();
+  var eot = result.endOfTurn();
 
   return JSON.stringify({
     min: min,
@@ -149,15 +186,32 @@ function runCalc(payloadJson) {
     average: average,
     minPercent: minPercent,
     maxPercent: maxPercent,
+    attackerHp: attackerHp,
     defenderHp: defenderHp,
+    defenderCurHp: defenderCurHp,
+    defenderAtFullHp: defenderAtFullHp,
     description: description,
     damageRolls: damageRolls,
     rawDesc: rawDesc,
-    moveType: moveType,
+    moveType: rawDesc.moveType || result.move.type,
+    moveCategory: result.move.category || "",
+    movePower: Number(rawDesc.moveBP || result.move.bp || 0),
+    moveHits: moveHits,
+    attackerTypes: (result.attacker.types || []).filter(Boolean),
     defenderTypes: result.defender.types || [],
-    typeEffectiveness: typeEffectiveness,
-    hasStab: hasStab,
-    koText: koText
+    typeEffectiveness: result.typeEffectiveness(),
+    hasStab: result.hasStab(),
+    koText: koText,
+    koN: koN,
+    koChance: koChance,
+    koGuaranteed: koGuaranteed,
+    recovery: result.recoverySummary(),
+    recoil: result.recoilSummary(),
+    hazardDamage: hazards.damage,
+    hazardTexts: hazards.texts,
+    eotDamage: eot.damage,
+    eotTexts: eot.texts,
+    toxicCounter: eot.toxicCounter
   });
 }
 
@@ -167,7 +221,7 @@ globalThis.__localdexCalc = runCalc;
 const smogonTsShimPlugin = {
   name: "smogon-ts-shim",
   setup(buildApi) {
-    buildApi.onLoad({ filter: /calc\/src\/index\.ts$/ }, (args) => {
+    buildApi.onLoad({ filter: /calc[\\/]src[\\/]index\.ts$/ }, (args) => {
       const contents = readFileSync(args.path, "utf8").replace(
         "const Acalculate = exports.calculate;",
         "const Acalculate = undefined;"

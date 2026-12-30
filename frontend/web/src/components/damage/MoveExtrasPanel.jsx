@@ -1,3 +1,5 @@
+import { STELLAR_TYPE_ID } from "@pokemon-localdex/store-types/constants";
+
 function clampMoveCount(value) {
   return Math.max(0, Math.min(10, Number(value) || 0));
 }
@@ -18,13 +20,13 @@ export default function MoveExtrasPanel({
   isStellarFirstUse,
   setIsStellarFirstUse,
   itemName,
-  itemId,
   timesUsedWithMetronome,
   setTimesUsedWithMetronome,
 }) {
   const gen = Number(generation);
-  const hasMetronome = itemName === "节拍器" || itemId === "item-节拍器";
-  const hasConditionalExtras = gen === 7 || gen === 8 || teraType === "星晶" || hasMetronome;
+  const isStellarTera = Number(teraType) === STELLAR_TYPE_ID;
+  const hasMetronome = itemName === "节拍器";
+  const hasConditionalExtras = gen === 7 || gen === 8 || isStellarTera || hasMetronome;
 
   return (
     <div className="dc-move-extras-wrap">
@@ -76,7 +78,7 @@ export default function MoveExtrasPanel({
               极巨招式
             </button>
           )}
-          {teraType === "星晶" && (
+          {isStellarTera && (
             <button
               type="button"
               className={"dc-chip" + (isStellarFirstUse ? " dc-chip-on" : "")}

@@ -6,7 +6,7 @@ import SafeImage from '../../components/safe-image'
 import TypeChip from '../../components/type-chip'
 import {
   NATURES, NATURE_EFFECTS_BY_ID, STAT_KEYS, STAT_LABELS, STAT_LABELS_BY_ID,
-  TYPE_COLORS, natureNameToId,
+  TYPE_COLORS, natureNameToId, BATTLE_GAME_TYPE,
   WEATHER_PICKER_OPTIONS, TERRAIN_PICKER_OPTIONS,
 } from '@pokemon-localdex/store-types/constants'
 import { TYPE_BG_COLORS } from '../../utils/constants'
@@ -276,33 +276,26 @@ export default function DamagePage() {
         generation: generation,
         attacker: {
           pokemonId: attacker.pokemonId,
-          name: attacker.name,
           level: Number(level || 50),
-          nature: attacker.nature || '认真',
-          ability: attacker.ability || '',
-          item: attacker.item || '',
+          natureId: natureNameToId(attacker.nature) || 13,
           evs: attacker.evs,
           ivs: attacker.ivs,
         },
         defender: {
           pokemonId: defender.pokemonId,
-          name: defender.name,
           level: Number(level || 50),
-          nature: defender.nature || '认真',
-          ability: defender.ability || '',
-          item: defender.item || '',
+          natureId: natureNameToId(defender.nature) || 13,
           evs: defender.evs,
           ivs: defender.ivs,
         },
         move: {
           id: selectedMove.id,
-          name: selectedMove.nameZh || selectedMove.nameEn || '',
           isCrit: critical,
         },
         field: {
-          weather: weather.key || '',
-          terrain: terrain.key || '',
-          gameType: battleMode === 'double' ? 'doubles' : 'singles',
+          weather: weather.id || undefined,
+          terrain: terrain.id || undefined,
+          gameType: battleMode === 'double' ? BATTLE_GAME_TYPE.DOUBLES : BATTLE_GAME_TYPE.SINGLES,
         }
       }
 
