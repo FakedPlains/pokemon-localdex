@@ -253,20 +253,26 @@ func clampOffset(offset int) int {
 }
 
 func truncateLogURI(raw string, maxBytes int) string {
+	truncated := false
+	s := raw
+	if maxBytes > 0 && len(s) > maxBytes {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut]
+		truncated = true
+	}
 	clean := strings.Map(func(r rune) rune {
 		if r == '\r' || r == '\n' {
 			return ' '
 		}
 		return r
-	}, raw)
-	if maxBytes <= 0 || len(clean) <= maxBytes {
-		return clean
+	}, s)
+	if truncated {
+		return clean + "...(truncated)"
 	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(clean[cut]) {
-		cut--
-	}
-	return clean[:cut] + "...(truncated)"
+	return clean
 }
 
 func requestLoggerMiddleware() gin.HandlerFunc {
