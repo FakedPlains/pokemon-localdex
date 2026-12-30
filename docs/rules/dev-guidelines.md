@@ -113,7 +113,7 @@
 
 - **职责分离**：
   - `backend/internal/battle`（[engine.go](../../backend/internal/battle/engine.go)）是纯 Goja JS 引擎交互层，只负责 `smogon_bundle.js` 嵌入编译、有界 VM 池（`boundedVMPool`）、`ctx` 超时中断/panic 恢复与 `__localdexCalc` 调用，对外入口为 `battle.Eval` / `battle.EvalBatch`。
-  - `backend/internal/service`（`battle_types.go`、`battle.go`、`battle_format.go`、`battle_quick.go`）负责纯 ID 参数解析（实体 + 性格全 ID 化）、JS 载荷组装、中文拆解与描述生成，以及 Champions 攻/守主流速算（`POST /api/battle/damage/quick`）。
+  - `backend/internal/service`（`battle.go`、`battle_format.go`、`battle_quick_preset.go`、`battle_quick.go`）负责纯 ID 参数解析（实体 + 性格全 ID 化）、JS 载荷组装、中文拆解与描述生成，以及 Champions 攻/守主流速算（`POST /api/battle/damage/quick`）。
 - 升级 `@fakedplains/smogon-calc` 后，必须运行 `make build-smogon-bundle` 重新生成 `backend/internal/battle/smogon_bundle.js`，并跑 `cd backend && go test -v ./internal/battle/... ./internal/service/...` 验证。
 
 ---

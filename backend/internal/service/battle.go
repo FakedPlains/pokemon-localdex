@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,6 +10,281 @@ import (
 	"github.com/fakedplains/pokemon-localdex/internal/battle"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 )
+
+var ErrBattleInternal = battle.ErrInternal
+
+// FlexID unmarshals JSON string or numeric IDs (e.g. "25" or 25) into a trimmed string.
+type FlexID string
+
+func (f *FlexID) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "null" {
+		*f = ""
+		return nil
+	}
+	if strings.HasPrefix(s, "\"") {
+		var str string
+		if err := json.Unmarshal(data, &str); err != nil {
+			return err
+		}
+		*f = FlexID(strings.TrimSpace(str))
+		return nil
+	}
+	var num json.Number
+	if err := json.Unmarshal(data, &num); err == nil {
+		*f = FlexID(num.String())
+		return nil
+	}
+	return fmt.Errorf("invalid id: %s", s)
+}
+
+// Int parses a strictly positive integer ID.
+func (f FlexID) Int() (int, bool) {
+	if f == "" {
+		return 0, false
+	}
+	v, err := strconv.Atoi(string(f))
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+// ── Single Damage Calculation DTOs (ID-Only Contract) ──
+
+type BattleStatsTable struct {
+	HP  *int `json:"hp,omitempty"`
+	Atk *int `json:"atk,omitempty"`
+	Def *int `json:"def,omitempty"`
+	SpA *int `json:"spa,omitempty"`
+	SpD *int `json:"spd,omitempty"`
+	Spe *int `json:"spe,omitempty"`
+}
+
+func (s *BattleStatsTable) toMap() map[string]int {
+	if s == nil {
+		return nil
+	}
+	m := make(map[string]int, 6)
+	if s.HP != nil {
+		m["hp"] = *s.HP
+	}
+	if s.Atk != nil {
+		m["atk"] = *s.Atk
+	}
+	if s.Def != nil {
+		m["def"] = *s.Def
+	}
+	if s.SpA != nil {
+		m["spa"] = *s.SpA
+	}
+	if s.SpD != nil {
+		m["spd"] = *s.SpD
+	}
+	if s.Spe != nil {
+		m["spe"] = *s.Spe
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
+type PokemonOverrides struct {
+	BaseStats *BattleStatsTable `json:"baseStats,omitempty"`
+	Types     []string          `json:"types,omitempty"`
+}
+
+type PokemonCalcInput struct {
+	PokemonID     FlexID            `json:"pokemonId"`
+	FormID        FlexID            `json:"formId,omitempty"`
+	Level         int               `json:"level,omitempty"`
+	NatureID      int               `json:"natureId,omitempty"`
+	AbilityID     FlexID            `json:"abilityId,omitempty"`
+	AbilityOn     *bool             `json:"abilityOn,omitempty"`
+	ItemID        FlexID            `json:"itemId,omitempty"`
+	Gender        string            `json:"gender,omitempty"`
+	EVs           *BattleStatsTable `json:"evs,omitempty"`
+	IVs           *BattleStatsTable `json:"ivs,omitempty"`
+	Boosts        *BattleStatsTable `json:"boosts,omitempty"`
+	CurHP         *int              `json:"curHP,omitempty"`
+	Status        string            `json:"status,omitempty"`
+	ToxicCounter  int               `json:"toxicCounter,omitempty"`
+	TeraType      string            `json:"teraType,omitempty"`
+	IsDynamaxed   bool              `json:"isDynamaxed,omitempty"`
+	AlliesFainted *int              `json:"alliesFainted,omitempty"`
+	BoostedStat   string            `json:"boostedStat,omitempty"`
+	Overrides     *PokemonOverrides `json:"overrides,omitempty"`
+}
+
+type MoveOverrides struct {
+	BasePower *int   `json:"basePower,omitempty"`
+	Type      string `json:"type,omitempty"`
+	Category  string `json:"category,omitempty"`
+}
+
+type MoveCalcInput struct {
+	ID                     FlexID         `json:"id"`
+	IsCrit                 bool           `json:"isCrit,omitempty"`
+	Hits                   *int           `json:"hits,omitempty"`
+	TimesUsed              *int           `json:"timesUsed,omitempty"`
+	TimesUsedWithMetronome *int           `json:"timesUsedWithMetronome,omitempty"`
+	UseZ                   bool           `json:"useZ,omitempty"`
+	UseMax                 bool           `json:"useMax,omitempty"`
+	IsStellarFirstUse      bool           `json:"isStellarFirstUse,omitempty"`
+	Overrides              *MoveOverrides `json:"overrides,omitempty"`
+}
+
+type SideInput struct {
+	IsSR           bool   `json:"isSR,omitempty"`
+	Spikes         int    `json:"spikes,omitempty"`
+	Steelsurge     bool   `json:"steelsurge,omitempty"`
+	IsReflect      bool   `json:"isReflect,omitempty"`
+	IsLightScreen  bool   `json:"isLightScreen,omitempty"`
+	IsAuroraVeil   bool   `json:"isAuroraVeil,omitempty"`
+	IsProtected    bool   `json:"isProtected,omitempty"`
+	IsSeeded       bool   `json:"isSeeded,omitempty"`
+	IsSaltCured    bool   `json:"isSaltCured,omitempty"`
+	IsForesight    bool   `json:"isForesight,omitempty"`
+	IsCharge       bool   `json:"isCharge,omitempty"`
+	IsFireBoost    bool   `json:"isFireBoost,omitempty"`
+	IsTailwind     bool   `json:"isTailwind,omitempty"`
+	IsHelpingHand  bool   `json:"isHelpingHand,omitempty"`
+	IsFlowerGift   bool   `json:"isFlowerGift,omitempty"`
+	IsPowerTrick   bool   `json:"isPowerTrick,omitempty"`
+	IsSteelySpirit bool   `json:"isSteelySpirit,omitempty"`
+	IsFriendGuard  bool   `json:"isFriendGuard,omitempty"`
+	IsBattery      bool   `json:"isBattery,omitempty"`
+	IsPowerSpot    bool   `json:"isPowerSpot,omitempty"`
+	IsSwitching    string `json:"isSwitching,omitempty"`
+}
+
+type FieldCalcInput struct {
+	GameType        string     `json:"gameType,omitempty"`
+	Weather         string     `json:"weather,omitempty"`
+	Terrain         string     `json:"terrain,omitempty"`
+	IsGravity       bool       `json:"isGravity,omitempty"`
+	IsMagicRoom     bool       `json:"isMagicRoom,omitempty"`
+	IsWonderRoom    bool       `json:"isWonderRoom,omitempty"`
+	IsBeadsOfRuin   bool       `json:"isBeadsOfRuin,omitempty"`
+	IsTabletsOfRuin bool       `json:"isTabletsOfRuin,omitempty"`
+	IsSwordOfRuin   bool       `json:"isSwordOfRuin,omitempty"`
+	IsVesselOfRuin  bool       `json:"isVesselOfRuin,omitempty"`
+	AttackerSide    *SideInput `json:"attackerSide,omitempty"`
+	DefenderSide    *SideInput `json:"defenderSide,omitempty"`
+}
+
+type DamageCalcInput struct {
+	Generation *int              `json:"generation"`
+	Attacker   *PokemonCalcInput `json:"attacker"`
+	Defender   *PokemonCalcInput `json:"defender"`
+	Move       *MoveCalcInput    `json:"move"`
+	Field      *FieldCalcInput   `json:"field,omitempty"`
+}
+
+type DamageFactor struct {
+	Name     string `json:"name"`
+	Effect   string `json:"effect"`
+	Value    string `json:"value,omitempty"`
+	Category string `json:"category"`
+}
+
+type DamageBreakdown struct {
+	TypeEffectiveness float64        `json:"typeEffectiveness"`
+	Stab              bool           `json:"stab"`
+	Factors           []DamageFactor `json:"factors"`
+}
+
+type DamageCalcResult struct {
+	Min           int             `json:"min"`
+	Max           int             `json:"max"`
+	Average       float64         `json:"average"`
+	MinPercent    float64         `json:"minPercent"`
+	MaxPercent    float64         `json:"maxPercent"`
+	DefenderHP    int             `json:"defenderHp"`
+	Description   string          `json:"description"`
+	DescriptionZh string          `json:"descriptionZh"`
+	DamageRolls   []int           `json:"damageRolls"`
+	Breakdown     DamageBreakdown `json:"breakdown"`
+}
+
+// ── Engine Request Input Maps & Internal Resolution Types ──
+
+var typeZhToEn = map[string]string{
+	"一般": "Normal", "火": "Fire", "水": "Water", "电": "Electric",
+	"草": "Grass", "冰": "Ice", "格斗": "Fighting", "毒": "Poison",
+	"地面": "Ground", "飞行": "Flying", "超能力": "Psychic", "虫": "Bug",
+	"岩石": "Rock", "幽灵": "Ghost", "龙": "Dragon", "恶": "Dark",
+	"钢": "Steel", "妖精": "Fairy", "星晶": "Stellar",
+}
+
+var moveCategoryZhToEn = map[string]string{
+	"物理": "Physical", "特殊": "Special", "变化": "Status",
+}
+
+var weatherKeyToEn = map[string]string{
+	"sun": "Sun", "rain": "Rain", "sand": "Sand", "snow": "Snow", "hail": "Hail",
+	"harshSunlight": "Harsh Sunshine", "heavyRain": "Heavy Rain", "strongWinds": "Strong Winds",
+}
+
+var terrainKeyToEn = map[string]string{
+	"electric": "Electric", "grassy": "Grassy", "misty": "Misty", "psychic": "Psychic",
+}
+
+var statusMap = map[string]string{
+	"burn": "brn", "paralysis": "par", "poison": "psn",
+	"sleep": "slp", "freeze": "frz", "tox": "tox",
+	"brn": "brn", "par": "par", "psn": "psn", "slp": "slp", "frz": "frz",
+	"烧伤": "brn", "麻痹": "par", "中毒": "psn", "剧毒": "tox", "睡眠": "slp", "冰冻": "frz",
+}
+
+type battleEntityNames struct {
+	NameEn string
+	NameZh string
+}
+
+type battleEntityQuery struct {
+	formIDs    []int
+	pokemonIDs []int
+	abilityIDs []int
+	itemIDs    []int
+	moveIDs    []int
+}
+
+type battleEntityBundle struct {
+	forms       map[int]battleEntityNames
+	defaultPoke map[int]battleEntityNames
+	abilities   map[int]battleEntityNames
+	items       map[int]battleEntityNames
+	moves       map[int]battleEntityNames
+}
+
+func mapOrKey(m map[string]string, key string) string {
+	if v, ok := m[key]; ok && v != "" {
+		return v
+	}
+	return key
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func formDisplayNameZh(displayNameZh, nameZh string, isDefault bool, speciesNameZh string) string {
+	if isDefault && speciesNameZh != "" {
+		return speciesNameZh
+	}
+	if displayNameZh != "" {
+		return displayNameZh
+	}
+	if nameZh != "" {
+		return nameZh
+	}
+	return speciesNameZh
+}
 
 // WarmupBattleEngine pre-compiles and initializes one warm goja runtime in the bounded VM pool.
 func (s *Service) WarmupBattleEngine(ctx context.Context) error {
@@ -18,37 +294,35 @@ func (s *Service) WarmupBattleEngine(ctx context.Context) error {
 // CalculateDamage resolves all IDs, assembles the JS engine payload, invokes battle.Eval,
 // and enriches the raw engine output with Chinese breakdown factors and description.
 func (s *Service) CalculateDamage(ctx context.Context, input DamageCalcInput) (*DamageCalcResult, error) {
-	var formIDs, pokeIDs, abIDs, itIDs, mvIDs []int
+	var q battleEntityQuery
 	collectSideIDs := func(p *PokemonCalcInput) {
 		if fid, ok := p.FormID.Int(); ok {
-			formIDs = append(formIDs, fid)
+			q.formIDs = append(q.formIDs, fid)
 		}
 		if pid, ok := p.PokemonID.Int(); ok {
-			pokeIDs = append(pokeIDs, pid)
+			q.pokemonIDs = append(q.pokemonIDs, pid)
 		}
 		if aid, ok := p.AbilityID.Int(); ok {
-			abIDs = append(abIDs, aid)
+			q.abilityIDs = append(q.abilityIDs, aid)
 		}
 		if iid, ok := p.ItemID.Int(); ok {
-			itIDs = append(itIDs, iid)
+			q.itemIDs = append(q.itemIDs, iid)
 		}
 	}
 	collectSideIDs(input.Attacker)
 	collectSideIDs(input.Defender)
 	if mid, ok := input.Move.ID.Int(); ok {
-		mvIDs = append(mvIDs, mid)
+		q.moveIDs = append(q.moveIDs, mid)
 	}
 
-	bundle, err := s.resolveBattleEntities(ctx, formIDs, pokeIDs, abIDs, itIDs, mvIDs)
+	bundle, err := s.resolveBattleEntities(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-
 	engineReq, rc, err := buildEngineRequest(input, bundle)
 	if err != nil {
 		return nil, err
 	}
-
 	engineResp, err := battle.Eval(ctx, engineReq)
 	if err != nil {
 		return nil, err
@@ -82,7 +356,7 @@ func (s *Service) CalculateDamage(ctx context.Context, input DamageCalcInput) (*
 	return assembleCalcResult(engineResp, rc), nil
 }
 
-// ── Parameter Assembly (battle.go owns all JS engine payload construction) ──
+// ── JS Engine Payload Assembly ──
 
 func natureIDToEn(natureID int) string {
 	if def, ok := natureDefs[natureID]; ok && def.NameEn != "" {
@@ -217,16 +491,13 @@ func buildMoveOpts(move *MoveCalcInput, attacker *PokemonCalcInput, atkNameEn, a
 }
 
 func buildFieldOpts(field *FieldCalcInput) (map[string]any, bool) {
-	fieldOpts := map[string]any{
-		"gameType": "Singles",
-	}
-	isDoubles := false
+	fieldOpts := map[string]any{"gameType": "Singles"}
 	if field == nil {
 		return fieldOpts, false
 	}
-	if strings.EqualFold(field.GameType, "doubles") {
+	isDoubles := strings.EqualFold(field.GameType, "doubles")
+	if isDoubles {
 		fieldOpts["gameType"] = "Doubles"
-		isDoubles = true
 	}
 	if w, ok := weatherKeyToEn[field.Weather]; ok {
 		fieldOpts["weather"] = w
@@ -264,8 +535,6 @@ func (b *battleEntityBundle) lookupPokemon(poke *PokemonCalcInput) (battleEntity
 	return battleEntityNames{}, false
 }
 
-// buildEngineRequest assembles the pure JS engine request and resolved display metadata
-// from a validated ID-only DamageCalcInput and preloaded entity bundle.
 func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (battle.EngineRequest, resolvedCalcContext, error) {
 	atkNames, ok := bundle.lookupPokemon(input.Attacker)
 	if !ok {
@@ -281,23 +550,12 @@ func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (batt
 		return battle.EngineRequest{}, resolvedCalcContext{}, fmt.Errorf("未找到招式（id=%q）", string(input.Move.ID))
 	}
 
-	var atkAb, defAb, atkIt, defIt battleEntityNames
-	atkAbID, hasAtkAb := input.Attacker.AbilityID.Int()
-	if hasAtkAb {
-		atkAb = bundle.abilities[atkAbID]
-	}
-	defAbID, hasDefAb := input.Defender.AbilityID.Int()
-	if hasDefAb {
-		defAb = bundle.abilities[defAbID]
-	}
-	atkItID, hasAtkIt := input.Attacker.ItemID.Int()
-	if hasAtkIt {
-		atkIt = bundle.items[atkItID]
-	}
-	defItID, hasDefIt := input.Defender.ItemID.Int()
-	if hasDefIt {
-		defIt = bundle.items[defItID]
-	}
+	atkAbID, _ := input.Attacker.AbilityID.Int()
+	defAbID, _ := input.Defender.AbilityID.Int()
+	atkItID, _ := input.Attacker.ItemID.Int()
+	defItID, _ := input.Defender.ItemID.Int()
+	atkAb, defAb := bundle.abilities[atkAbID], bundle.abilities[defAbID]
+	atkIt, defIt := bundle.items[atkItID], bundle.items[defItID]
 
 	fieldOpts, isDoubles := buildFieldOpts(input.Field)
 	req := battle.EngineRequest{
@@ -313,25 +571,18 @@ func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (batt
 		FieldOpts:      fieldOpts,
 	}
 	rc := resolvedCalcContext{
-		AtkNameZh:    atkNames.NameZh,
-		DefNameZh:    defNames.NameZh,
-		MoveNameZh:   moveNames.NameZh,
-		AtkAbilityZh: atkAb.NameZh,
-		DefAbilityZh: defAb.NameZh,
-		AtkItemZh:    atkIt.NameZh,
-		DefItemZh:    defIt.NameZh,
-		AtkAbilityID: atkAbID,
-		DefAbilityID: defAbID,
-		AtkItemID:    atkItID,
-		DefItemID:    defItID,
-		IsDoubles:    isDoubles,
+		AtkNameZh: atkNames.NameZh, DefNameZh: defNames.NameZh, MoveNameZh: moveNames.NameZh,
+		AtkAbilityZh: atkAb.NameZh, DefAbilityZh: defAb.NameZh,
+		AtkItemZh: atkIt.NameZh, DefItemZh: defIt.NameZh,
+		AtkAbilityID: atkAbID, DefAbilityID: defAbID,
+		AtkItemID: atkItID, DefItemID: defItID,
+		IsDoubles: isDoubles,
 	}
 	return req, rc, nil
 }
 
 // ── Batch Entity & Modifier Resolution (Zero N+1) ──
 
-// splitCachedEntityIDs populates dst from nameCache for cached IDs and returns deduplicated misses.
 func (s *Service) splitCachedEntityIDs(prefix string, ids []int, dst map[int]battleEntityNames) []int {
 	var misses []int
 	for _, id := range ids {
@@ -351,20 +602,20 @@ func (s *Service) splitCachedEntityIDs(prefix string, ids []int, dst map[int]bat
 	return misses
 }
 
-func (s *Service) resolveBattleEntities(ctx context.Context, formIDs, pokemonIDs, abilityIDs, itemIDs, moveIDs []int) (*battleEntityBundle, error) {
+func (s *Service) resolveBattleEntities(ctx context.Context, q battleEntityQuery) (*battleEntityBundle, error) {
 	bundle := &battleEntityBundle{
-		forms:       make(map[int]battleEntityNames, len(formIDs)),
-		defaultPoke: make(map[int]battleEntityNames, len(pokemonIDs)),
-		abilities:   make(map[int]battleEntityNames, len(abilityIDs)),
-		items:       make(map[int]battleEntityNames, len(itemIDs)),
-		moves:       make(map[int]battleEntityNames, len(moveIDs)),
+		forms:       make(map[int]battleEntityNames, len(q.formIDs)),
+		defaultPoke: make(map[int]battleEntityNames, len(q.pokemonIDs)),
+		abilities:   make(map[int]battleEntityNames, len(q.abilityIDs)),
+		items:       make(map[int]battleEntityNames, len(q.itemIDs)),
+		moves:       make(map[int]battleEntityNames, len(q.moveIDs)),
 	}
 
-	missForms := s.splitCachedEntityIDs("form:", formIDs, bundle.forms)
-	missDefaultPoke := s.splitCachedEntityIDs("pokedef:", pokemonIDs, bundle.defaultPoke)
-	missAbilities := s.splitCachedEntityIDs("ability:", abilityIDs, bundle.abilities)
-	missItems := s.splitCachedEntityIDs("item:", itemIDs, bundle.items)
-	missMoves := s.splitCachedEntityIDs("move:", moveIDs, bundle.moves)
+	missForms := s.splitCachedEntityIDs("form:", q.formIDs, bundle.forms)
+	missDefaultPoke := s.splitCachedEntityIDs("pokedef:", q.pokemonIDs, bundle.defaultPoke)
+	missAbilities := s.splitCachedEntityIDs("ability:", q.abilityIDs, bundle.abilities)
+	missItems := s.splitCachedEntityIDs("item:", q.itemIDs, bundle.items)
+	missMoves := s.splitCachedEntityIDs("move:", q.moveIDs, bundle.moves)
 
 	var fallbackPokeIDs []int
 	var formRows []store.PokemonFormModel
@@ -404,7 +655,7 @@ func (s *Service) resolveBattleEntities(ctx context.Context, formIDs, pokemonIDs
 		species := pokeMap[f.PokemonID]
 		pair := battleEntityNames{
 			NameEn: firstNonEmpty(derefStr(f.NameEn), species.NameEn),
-			NameZh: formDisplayNameZh(f.DisplayNameZh, f.NameZh, f.IsDefault != 0, species.NameZh),
+			NameZh: formDisplayNameZh(derefStr(f.DisplayNameZh), f.NameZh, f.IsDefault != 0, species.NameZh),
 		}
 		bundle.forms[f.ID] = pair
 		if pair.NameEn != "" {
@@ -423,7 +674,7 @@ func (s *Service) resolveBattleEntities(ctx context.Context, formIDs, pokemonIDs
 		var formEn, formZh string
 		if f, ok := defFormByPoke[pid]; ok {
 			formEn = derefStr(f.NameEn)
-			formZh = formDisplayNameZh(f.DisplayNameZh, f.NameZh, true, species.NameZh)
+			formZh = formDisplayNameZh(derefStr(f.DisplayNameZh), f.NameZh, true, species.NameZh)
 		}
 		pair := battleEntityNames{
 			NameEn: firstNonEmpty(formEn, species.NameEn),
@@ -448,7 +699,6 @@ func (s *Service) resolveBattleEntities(ctx context.Context, formIDs, pokemonIDs
 			}
 		}
 	}
-
 	if len(missItems) > 0 {
 		rows, err := s.store.FindItemsByIDs(ctx, missItems)
 		if err != nil {
@@ -462,7 +712,6 @@ func (s *Service) resolveBattleEntities(ctx context.Context, formIDs, pokemonIDs
 			}
 		}
 	}
-
 	if len(missMoves) > 0 {
 		rows, err := s.store.FindMovesByIDs(ctx, missMoves)
 		if err != nil {

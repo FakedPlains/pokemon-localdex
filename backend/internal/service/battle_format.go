@@ -2,14 +2,89 @@ package service
 
 import (
 	"fmt"
-	"math"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/fakedplains/pokemon-localdex/internal/battle"
 )
+
+// ── Display & Breakdown Constants (co-located with single-calc formatting) ──
+
+const (
+	stabMultiplier        = "×1.5"
+	weatherBoost          = "×1.5"
+	weatherReduce         = "×0.5"
+	terrainBoost          = "×1.3"
+	terrainReduce         = "×0.5"
+	criticalMultiplier    = "×1.5"
+	screenSingles         = "×0.5"
+	screenDoubles         = "×0.67"
+	burnMultiplier        = "×0.5"
+	protectMultiplier     = "×0.25"
+	helpingHandMultiplier = "×1.5"
+
+	effectTypeStatMultiply = 101
+)
+
+// Derived from typeZhToEn so the 19-entry type table stays single-source-of-truth.
+var typeEnToZh = func() map[string]string {
+	m := make(map[string]string, len(typeZhToEn))
+	for zh, en := range typeZhToEn {
+		m[en] = zh
+	}
+	return m
+}()
+
+var weatherEnToZh = map[string]string{
+	"Sun": "晴天", "Rain": "雨天", "Sand": "沙暴", "Snow": "雪", "Hail": "冰雹",
+	"Harsh Sunshine": "大日照", "Heavy Rain": "大雨", "Strong Winds": "乱流",
+}
+
+var terrainEnToZh = map[string]string{
+	"Electric": "电气场地", "Grassy": "青草场地", "Misty": "薄雾场地", "Psychic": "精神场地",
+}
+
+var statZhMap = map[string]string{
+	"hp": "HP", "atk": "攻击", "def": "防御", "spa": "特攻", "spd": "特防", "spe": "速度",
+	"HP": "HP", "Atk": "攻击", "Def": "防御", "SpA": "特攻", "SpD": "特防", "Spe": "速度",
+}
+
+var battleStatLabels = map[int]string{
+	1: "HP", 2: "攻击", 3: "防御", 4: "特攻", 5: "特防", 6: "速度", 7: "命中率", 8: "闪避率",
+}
+
+var berryResistType = map[string]string{
+	"Chilan Berry": "Normal", "Occa Berry": "Fire", "Passho Berry": "Water",
+	"Wacan Berry": "Electric", "Rindo Berry": "Grass", "Yache Berry": "Ice",
+	"Chople Berry": "Fighting", "Kebia Berry": "Poison", "Shuca Berry": "Ground",
+	"Coba Berry": "Flying", "Payapa Berry": "Psychic", "Tanga Berry": "Bug",
+	"Charti Berry": "Rock", "Kasib Berry": "Ghost", "Haban Berry": "Dragon",
+	"Colbur Berry": "Dark", "Babiri Berry": "Steel", "Roseli Berry": "Fairy",
+}
+
+type damageModifierInfo struct {
+	Value        float64
+	EffectType   int
+	AffectedStat *int
+}
+
+type resolvedCalcContext struct {
+	AtkNameZh    string
+	DefNameZh    string
+	MoveNameZh   string
+	AtkAbilityZh string
+	DefAbilityZh string
+	AtkItemZh    string
+	DefItemZh    string
+	AtkAbilityID int
+	DefAbilityID int
+	AtkItemID    int
+	DefItemID    int
+	IsDoubles    bool
+	AbilityMods  map[int]*damageModifierInfo
+	ItemMods     map[int]*damageModifierInfo
+}
 
 func formatFloatCompact(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
@@ -458,180 +533,4 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 	s = reNumBeforeZh.ReplaceAllString(s, "$1 $2")
 	s = reZhBeforeNum.ReplaceAllString(s, "$1 $2")
 	return s
-}
-
-// ── Quick Meta Calc N-HKO Evaluation & Aggregation ──
-
-// determineQuickKO mirrors frontend koCalculation.ts N-HKO probability math over 16 damage rolls.
-func determineQuickKO(rolls []int, defenderHP int) *QuickDamageKO {
-	if len(rolls) == 0 || defenderHP <= 0 {
-		return nil
-	}
-	minRoll, maxRoll := rolls[0], rolls[0]
-	for _, r := range rolls[1:] {
-		if r < minRoll {
-			minRoll = r
-		}
-		if r > maxRoll {
-			maxRoll = r
-		}
-	}
-	if maxRoll <= 0 {
-		return nil
-	}
-
-	pct100 := 100.0
-	nRolls := len(rolls)
-
-	// 1HKO
-	if minRoll >= defenderHP {
-		return &QuickDamageKO{N: 1, Guaranteed: true, Percent: &pct100}
-	}
-	if maxRoll >= defenderHP {
-		hits := 0
-		for _, r := range rolls {
-			if r >= defenderHP {
-				hits++
-			}
-		}
-		p := float64(hits) / float64(nRolls) * 100
-		return &QuickDamageKO{N: 1, Guaranteed: false, Percent: &p}
-	}
-
-	// 2HKO
-	if minRoll*2 >= defenderHP {
-		return &QuickDamageKO{N: 2, Guaranteed: true, Percent: &pct100}
-	}
-	if maxRoll*2 >= defenderHP {
-		hits := 0
-		for _, r1 := range rolls {
-			for _, r2 := range rolls {
-				if r1+r2 >= defenderHP {
-					hits++
-				}
-			}
-		}
-		p := float64(hits) / float64(nRolls*nRolls) * 100
-		return &QuickDamageKO{N: 2, Guaranteed: false, Percent: &p}
-	}
-
-	// 3HKO
-	if minRoll*3 >= defenderHP {
-		return &QuickDamageKO{N: 3, Guaranteed: true, Percent: &pct100}
-	}
-	if maxRoll*3 >= defenderHP {
-		hits := 0
-		for _, r1 := range rolls {
-			for _, r2 := range rolls {
-				for _, r3 := range rolls {
-					if r1+r2+r3 >= defenderHP {
-						hits++
-					}
-				}
-			}
-		}
-		p := float64(hits) / float64(nRolls*nRolls*nRolls) * 100
-		return &QuickDamageKO{N: 3, Guaranteed: false, Percent: &p}
-	}
-
-	// 4HKO
-	if minRoll*4 >= defenderHP {
-		return &QuickDamageKO{N: 4, Guaranteed: true, Percent: &pct100}
-	}
-	if maxRoll*4 >= defenderHP {
-		return &QuickDamageKO{N: 4, Guaranteed: false, Percent: nil}
-	}
-
-	// 5HKO+
-	minN := int(math.Ceil(float64(defenderHP) / float64(maxRoll)))
-	if minRoll <= 0 {
-		return &QuickDamageKO{N: minN, Guaranteed: false, Percent: nil}
-	}
-	maxN := int(math.Ceil(float64(defenderHP) / float64(minRoll)))
-	if minN == maxN {
-		return &QuickDamageKO{N: minN, Guaranteed: true, Percent: &pct100}
-	}
-	return &QuickDamageKO{N: minN, Guaranteed: false, Percent: nil}
-}
-
-func describeQuickKO(ko *QuickDamageKO) string {
-	if ko == nil {
-		return "无法击杀"
-	}
-	nText := fmt.Sprintf("%dHKO", ko.N)
-	if ko.N == 1 {
-		nText = "OHKO"
-	}
-	if ko.Guaranteed {
-		return "确定 " + nText
-	}
-	if ko.Percent != nil {
-		return fmt.Sprintf("%s (%.1f%%)", nText, *ko.Percent)
-	}
-	return nText + " (概率)"
-}
-
-func pickBestQuickMove(moves []QuickDamageMoveResult) *QuickDamageMoveResult {
-	if len(moves) == 0 {
-		return nil
-	}
-	sorted := make([]QuickDamageMoveResult, len(moves))
-	copy(sorted, moves)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		an, bn := 99, 99
-		aGuar, bGuar := false, false
-		if sorted[i].KoResult != nil {
-			an = sorted[i].KoResult.N
-			aGuar = sorted[i].KoResult.Guaranteed
-		}
-		if sorted[j].KoResult != nil {
-			bn = sorted[j].KoResult.N
-			bGuar = sorted[j].KoResult.Guaranteed
-		}
-		if an != bn {
-			return an < bn
-		}
-		if aGuar != bGuar {
-			return aGuar
-		}
-		return sorted[i].MaxPercent > sorted[j].MaxPercent
-	})
-	best := sorted[0]
-	return &best
-}
-
-func computeQuickSummary(mode string, rows []QuickDamageRow) (string, QuickDamageSummaryCounts) {
-	var counts QuickDamageSummaryCounts
-	if mode == "atk" {
-		for _, row := range rows {
-			if row.Best == nil || row.Best.KoResult == nil {
-				continue
-			}
-			ko := row.Best.KoResult
-			if ko.N == 1 && ko.Guaranteed {
-				counts.OHKO++
-			} else if ko.N == 1 {
-				counts.Probable++
-			} else if ko.N == 2 {
-				counts.Two++
-			}
-		}
-		return fmt.Sprintf("TOP %d 中 确一 %d · 乱一 %d · 二击 %d", len(rows), counts.OHKO, counts.Probable, counts.Two), counts
-	}
-
-	for _, row := range rows {
-		if row.Best == nil || row.Best.KoResult == nil {
-			counts.Safe++
-			continue
-		}
-		ko := row.Best.KoResult
-		if ko.N == 1 && ko.Guaranteed {
-			counts.Fatal++
-		} else if ko.N == 1 || ko.N == 2 {
-			counts.Risk++
-		} else {
-			counts.Safe++
-		}
-	}
-	return fmt.Sprintf("TOP %d 中 致命 %d · 高风险 %d · 可承受 %d", len(rows), counts.Fatal, counts.Risk, counts.Safe), counts
 }
