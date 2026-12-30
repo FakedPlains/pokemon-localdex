@@ -5,90 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/fakedplains/pokemon-localdex/internal/service"
 	"github.com/gin-gonic/gin"
-)
-
-var (
-	weatherInputAliases = map[string]string{
-		"sun":            "sun",
-		"rain":           "rain",
-		"sand":           "sand",
-		"sandstorm":      "sand",
-		"snow":           "snow",
-		"hail":           "hail",
-		"harshsunlight":  "harshSunlight",
-		"harsh sunshine": "harshSunlight",
-		"harsh_sunlight": "harshSunlight",
-		"heavyrain":      "heavyRain",
-		"heavy rain":     "heavyRain",
-		"heavy_rain":     "heavyRain",
-		"strongwinds":    "strongWinds",
-		"strong winds":   "strongWinds",
-		"strong_winds":   "strongWinds",
-	}
-
-	terrainInputAliases = map[string]string{
-		"electric": "electric",
-		"grassy":   "grassy",
-		"misty":    "misty",
-		"psychic":  "psychic",
-	}
-
-	statusInputAliases = map[string]string{
-		"brn":            "brn",
-		"burn":           "brn",
-		"烧伤":             "brn",
-		"par":            "par",
-		"paralysis":      "par",
-		"麻痹":             "par",
-		"psn":            "psn",
-		"poison":         "psn",
-		"中毒":             "psn",
-		"tox":            "tox",
-		"badly poisoned": "tox",
-		"剧毒":             "tox",
-		"slp":            "slp",
-		"sleep":          "slp",
-		"睡眠":             "slp",
-		"frz":            "frz",
-		"freeze":         "frz",
-		"冰冻":             "frz",
-	}
-
-	typeInputAliases = map[string]string{
-		"一般": "Normal", "normal": "Normal",
-		"火": "Fire", "fire": "Fire",
-		"水": "Water", "water": "Water",
-		"电": "Electric", "electric": "Electric",
-		"草": "Grass", "grass": "Grass",
-		"冰": "Ice", "ice": "Ice",
-		"格斗": "Fighting", "fighting": "Fighting",
-		"毒": "Poison", "poison": "Poison",
-		"地面": "Ground", "ground": "Ground",
-		"飞行": "Flying", "flying": "Flying",
-		"超能力": "Psychic", "psychic": "Psychic",
-		"虫": "Bug", "bug": "Bug",
-		"岩石": "Rock", "rock": "Rock",
-		"幽灵": "Ghost", "ghost": "Ghost",
-		"龙": "Dragon", "dragon": "Dragon",
-		"恶": "Dark", "dark": "Dark",
-		"钢": "Steel", "steel": "Steel",
-		"妖精": "Fairy", "fairy": "Fairy",
-		"星晶": "Stellar", "stellar": "Stellar",
-	}
-
-	moveCategoryAliases = map[string]string{
-		"物理": "Physical", "physical": "Physical",
-		"特殊": "Special", "special": "Special",
-		"变化": "Status", "status": "Status",
-	}
-
-	validBoostedStats = map[string]bool{
-		"auto": true, "atk": true, "def": true, "spa": true, "spd": true, "spe": true,
-	}
 )
 
 func isMaxBytesErr(err error) bool {
@@ -96,18 +15,12 @@ func isMaxBytesErr(err error) bool {
 	return errors.As(err, &maxErr)
 }
 
-func normalizeOptionalAlias(raw string, aliases map[string]string) (string, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.EqualFold(trimmed, "none") {
-		return "", true
-	}
-	if canonical, ok := aliases[strings.ToLower(trimmed)]; ok {
-		return canonical, true
-	}
-	if canonical, ok := aliases[trimmed]; ok {
-		return canonical, true
-	}
-	return "", false
+func isValidBattleType(typeID int, allowStellar bool) bool {
+	return (typeID >= 1 && typeID <= 18) || (allowStellar && typeID == service.BattleTypeStellar)
+}
+
+func isValidBoostedStat(statID int) bool {
+	return (statID >= 2 && statID <= 6) || statID == service.BattleBoostedStatAuto
 }
 
 func validateStatsTableRange(label string, tbl *service.BattleStatsTable, minV, maxV, maxTotal int) string {
@@ -187,29 +100,17 @@ func validatePokemonCalcSide(label string, side *service.PokemonCalcInput, gener
 		return fmt.Sprintf("%s.alliesFainted 必须在 0..5 之间", label)
 	}
 
-	if side.Gender != "" {
-		g := strings.ToUpper(strings.TrimSpace(side.Gender))
-		if g != "M" && g != "F" && g != "N" {
-			return fmt.Sprintf("%s.gender 仅支持 M、F 或 N", label)
-		}
-		side.Gender = g
+	if side.Gender < 0 || side.Gender > 3 {
+		return fmt.Sprintf("%s.gender 必须在 0..3 之间", label)
 	}
-	if normStatus, ok := normalizeOptionalAlias(side.Status, statusInputAliases); !ok {
-		return fmt.Sprintf("%s.status 不合法", label)
-	} else {
-		side.Status = normStatus
+	if side.Status < 0 || side.Status > 6 {
+		return fmt.Sprintf("%s.status 必须在 0..6 之间", label)
 	}
-	if normTera, ok := normalizeOptionalAlias(side.TeraType, typeInputAliases); !ok {
+	if side.TeraType != 0 && !isValidBattleType(side.TeraType, true) {
 		return fmt.Sprintf("%s.teraType 不合法", label)
-	} else {
-		side.TeraType = normTera
 	}
-	if side.BoostedStat != "" {
-		bs := strings.ToLower(strings.TrimSpace(side.BoostedStat))
-		if !validBoostedStats[bs] {
-			return fmt.Sprintf("%s.boostedStat 不合法", label)
-		}
-		side.BoostedStat = bs
+	if side.BoostedStat != 0 && !isValidBoostedStat(side.BoostedStat) {
+		return fmt.Sprintf("%s.boostedStat 不合法", label)
 	}
 
 	if side.Overrides != nil {
@@ -219,12 +120,10 @@ func validatePokemonCalcSide(label string, side *service.PokemonCalcInput, gener
 		if len(side.Overrides.Types) > 2 {
 			return fmt.Sprintf("%s.overrides.types 最多包含 2 个属性", label)
 		}
-		for i, rawType := range side.Overrides.Types {
-			normType, ok := normalizeOptionalAlias(rawType, typeInputAliases)
-			if !ok || normType == "" || normType == "Stellar" {
-				return fmt.Sprintf("%s.overrides.types 包含非法属性", label)
+		for _, tid := range side.Overrides.Types {
+			if !isValidBattleType(tid, false) {
+				return fmt.Sprintf("%s.overrides.types 包含非法属性 ID", label)
 			}
-			side.Overrides.Types[i] = normType
 		}
 	}
 	return ""
@@ -247,15 +146,11 @@ func validateMoveCalcInput(move *service.MoveCalcInput) string {
 		if move.Overrides.BasePower != nil && (*move.Overrides.BasePower < 0 || *move.Overrides.BasePower > 999) {
 			return "move.overrides.basePower 必须在 0..999 之间"
 		}
-		if normType, ok := normalizeOptionalAlias(move.Overrides.Type, typeInputAliases); !ok {
+		if move.Overrides.Type != 0 && !isValidBattleType(move.Overrides.Type, true) {
 			return "move.overrides.type 不合法"
-		} else {
-			move.Overrides.Type = normType
 		}
-		if normCat, ok := normalizeOptionalAlias(move.Overrides.Category, moveCategoryAliases); !ok {
-			return "move.overrides.category 仅支持物理、特殊或变化"
-		} else {
-			move.Overrides.Category = normCat
+		if move.Overrides.Category < 0 || move.Overrides.Category > 3 {
+			return "move.overrides.category 必须在 0..3 之间"
 		}
 	}
 	return ""
@@ -268,12 +163,8 @@ func validateSideInput(label string, side *service.SideInput) string {
 	if side.Spikes < 0 || side.Spikes > 3 {
 		return fmt.Sprintf("%s.spikes 必须在 0..3 之间", label)
 	}
-	if side.IsSwitching != "" {
-		sw := strings.ToLower(strings.TrimSpace(side.IsSwitching))
-		if sw != "in" && sw != "out" {
-			return fmt.Sprintf("%s.isSwitching 仅支持 in 或 out", label)
-		}
-		side.IsSwitching = sw
+	if side.IsSwitching < 0 || side.IsSwitching > 2 {
+		return fmt.Sprintf("%s.isSwitching 必须在 0..2 之间", label)
 	}
 	return ""
 }
@@ -282,25 +173,14 @@ func validateFieldCalcInput(field *service.FieldCalcInput) string {
 	if field == nil {
 		return ""
 	}
-	if field.GameType != "" {
-		switch strings.ToLower(strings.TrimSpace(field.GameType)) {
-		case "singles":
-			field.GameType = "singles"
-		case "doubles":
-			field.GameType = "doubles"
-		default:
-			return "field.gameType 仅支持 singles 或 doubles"
-		}
+	if field.GameType < 0 || field.GameType > 2 {
+		return "field.gameType 必须在 0..2 之间"
 	}
-	if normWeather, ok := normalizeOptionalAlias(field.Weather, weatherInputAliases); !ok {
-		return "field.weather 不合法"
-	} else {
-		field.Weather = normWeather
+	if field.Weather < 0 || field.Weather > 8 {
+		return "field.weather 必须在 0..8 之间"
 	}
-	if normTerrain, ok := normalizeOptionalAlias(field.Terrain, terrainInputAliases); !ok {
-		return "field.terrain 不合法"
-	} else {
-		field.Terrain = normTerrain
+	if field.Terrain < 0 || field.Terrain > 4 {
+		return "field.terrain 必须在 0..4 之间"
 	}
 	if msg := validateSideInput("field.attackerSide", field.AttackerSide); msg != "" {
 		return msg
@@ -318,7 +198,7 @@ func (s *Server) handleBattleDamage(c *gin.Context) {
 			respondFail(c, CodePayloadTooLarge, "请求体过大")
 			return
 		}
-		respondFail(c, CodeInvalidParam, "请求体必须是 JSON 对象")
+		respondFail(c, CodeInvalidParam, "请求体格式错误或字段类型不合法")
 		return
 	}
 	if input.Generation == nil || input.Attacker == nil || input.Defender == nil || input.Move == nil {

@@ -25,11 +25,11 @@ const (
 	effectTypeStatMultiply = 101
 )
 
-// Derived from typeZhToEn so the 19-entry type table stays single-source-of-truth.
+// Derived from battleTypeDefs so the 19-entry type table stays single-source-of-truth.
 var typeEnToZh = func() map[string]string {
-	m := make(map[string]string, len(typeZhToEn))
-	for zh, en := range typeZhToEn {
-		m[en] = zh
+	m := make(map[string]string, len(battleTypeDefs))
+	for _, def := range battleTypeDefs {
+		m[def.en] = def.zh
 	}
 	return m
 }()

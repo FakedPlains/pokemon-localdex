@@ -556,7 +556,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 ### 5.1 `POST /battle/damage`
 
-`Content-Type: application/json`。**纯 ID 契约**：所有实体（宝可梦、形态、特性、道具、招式、性格）均以 ID 传递，不再接受名称字符串；后端在 `service/battle.go` 中按 ID 批量查库/缓存同时还原引擎英文名与展示中文名。ID 字段（`FlexID`）接受 JSON 正整数或数字字符串（如 `25` 或 `"25"`）。
+`Content-Type: application/json`。**纯 ID 与整数枚举契约**：所有实体（宝可梦、形态、特性、道具、招式、性格）及对战枚举（属性/太晶、异常状态、招式分类、天气、场地、单双打、性别、强化能力、换人状态）均以整数传递，后端不做字符串文本匹配；`0` 或省略表示无/默认。ID 字段（`FlexID`）接受 JSON 正整数或数字字符串（如 `25` 或 `"25"`）。
 
 **请求体 DamageCalcInput**
 
@@ -579,23 +579,23 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `abilityId` | string \| number | 可选正整数特性 ID（显式传入不存在的 ID 返回 `code: 42200`） |
 | `abilityOn` | boolean? | 默认 `false`（对齐 `smogon-calc`，仅条件/开关类特性显式传 `true` 激活） |
 | `itemId` | string \| number | 可选正整数道具 ID（显式传入不存在的 ID 返回 `code: 42200`） |
-| `gender` | string | 可选，`M` / `F` / `N`（不区分大小写） |
+| `gender` | number | 可选，整数枚举：`0`=默认、`1`=雄性(M)、`2`=雌性(F)、`3`=无性别(N) |
 | `evs` / `ivs` / `boosts` | BattleStatsTable | 六维，字段均可选：`evs` 在 Gen 0 为 `0..32` 且总和 `≤66`、Gen 3–9 为 `0..252` 且总和 `≤510`、Gen 1–2 为 `0..252`；`ivs` `0..31`；`boosts` `-6..6` |
 | `curHP` | number? | 可选，`0..9999` |
-| `status` | string | 可选，大小写不敏感白名单（`none`/`brn`/`par`/`psn`/`tox`/`slp`/`frz` 及英文/中文别名） |
-| `toxicCounter` | number | 可选，`0..15` |
-| `teraType` | string | 可选，18 属性或 `星晶`/`Stellar`（`none` 视为无，不区分大小写） |
+| `status` | number | 可选，整数枚举：`0`=健康、`1`=烧伤、`2`=麻痹、`3`=中毒、`4`=剧毒、`5`=睡眠、`6`=冰冻 |
+| `toxicCounter` | number | 可选，`0..15`（仅 `status=4` 生效） |
+| `teraType` | number | 可选，整数枚举：`0`=无、`1..18`=标准属性 ID、`99`=星晶(Stellar) |
 | `isDynamaxed` | boolean | |
 | `alliesFainted` | number? | 可选，`0..5` |
-| `boostedStat` | string | 可选，`auto`/`atk`/`def`/`spa`/`spd`/`spe` |
+| `boostedStat` | number | 可选，整数枚举：`0`=无、`2..6`=攻/防/特攻/特防/速、`99`=自动(auto) |
 | `overrides.baseStats` | BattleStatsTable | 覆盖种族值（单项 `1..255`） |
-| `overrides.types` | string[] | 覆盖属性（最多 2 个合法非星晶属性） |
+| `overrides.types` | number[] | 覆盖属性 ID 数组（最多 2 个，每项 `1..18`，不可传 `99`） |
 
-**MoveCalcInput**：`id`（必填正整数）、`isCrit`、`hits?`（`1..10`）、`timesUsed?`（`1..10`）、`timesUsedWithMetronome?`（`1..10`）、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`（`0..999`）、`overrides.type`、`overrides.category`。
+**MoveCalcInput**：`id`（必填正整数）、`isCrit`、`hits?`（`1..10`）、`timesUsed?`（`1..10`）、`timesUsedWithMetronome?`（`1..10`）、`useZ`、`useMax`、`isStellarFirstUse`、`overrides.basePower?`（`0..999`）、`overrides.type`（`0 | 1..18 | 99`）、`overrides.category`（`0`=无、`1`=物理、`2`=特殊、`3`=变化）。
 
-**FieldCalcInput**：`gameType`（`singles` / `doubles`，不区分大小写）、`weather`（大小写不敏感白名单，`none` 视为无）、`terrain`（同上）、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
+**FieldCalcInput**：`gameType`（`0`/`1`=单打、`2`=双打）、`weather`（`0`=无、`1`=晴天、`2`=雨天、`3`=沙暴、`4`=雪、`5`=大日照、`6`=大雨、`7`=乱流、`8`=冰雹）、`terrain`（`0`=无、`1`=电气、`2`=青草、`3`=薄雾、`4`=精神）、`isGravity`、`isMagicRoom`、`isWonderRoom`、四个 `is*OfRuin`、`attackerSide`、`defenderSide`。
 
-**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`（`0..3`）、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isNightmared`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`（`in` / `out`）。
+**SideInput**（布尔场地旗标，未列全名时按 Showdown 字段名）：`isSR`、`spikes`（`0..3`）、`steelsurge`、`isReflect`、`isLightScreen`、`isAuroraVeil`、`isProtected`、`isSeeded`、`isNightmared`、`isSaltCured`、`isForesight`、`isCharge`、`isFireBoost`、`isTailwind`、`isHelpingHand`、`isFlowerGift`、`isPowerTrick`、`isSteelySpirit`、`isFriendGuard`、`isBattery`、`isPowerSpot`、`isSwitching`（`0`=无、`1`=换入、`2`=换出）。
 
 **成功 `200` 的 `data`：DamageCalcResult**
 

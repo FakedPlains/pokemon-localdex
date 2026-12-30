@@ -163,10 +163,11 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
-| `buildDamagePokemonInput` | `battle.ts` | 将前端宝可梦配置归一化为 `/battle/damage` 纯 ID 契约的 `DamagePokemonInput`（`pokemonId`/`formId`/`natureId`/`abilityId`/`itemId`，不传 name；同文件导出 `QuickDamageRequest` / `QuickDamageResult` 等速算契约类型） |
+| `buildDamagePokemonInput` | `battle.ts` | 将前端宝可梦配置归一化为 `/battle/damage` 纯 ID 与整数枚举契约的 `DamagePokemonInput`（`pokemonId`/`formId`/`natureId`/`abilityId`/`itemId` 及整数 `status`/`teraType`/`gender`/`boostedStat`；同文件导出 `QuickDamageRequest` / `QuickDamageResult` 等速算契约类型） |
 | `normalizeTypeName` | `index.ts` | 属性字符串收成标准中文名 |
 | `splitTypeNames` | `index.ts` | 「火/飞行」或连续属性名拆成数组 |
-| `typeNameToId` / `typeIdToName` | `constants.ts` | 属性中文名与数字 ID 互转 |
+| `typeNameToId` / `typeIdToName` | `constants.ts` | 属性中文名与数字 ID 互转（`1..18` 及 `99=星晶`） |
+| `statusToId` / `weatherToId` / `terrainToId` / `gameTypeToId` / `genderToId` / `boostedStatToId` | `constants.ts` | 对战异常状态/天气/场地/赛制/性别/强化能力归一化为后端整数枚举 ID |
 | `makeTypeBgColors` / `makeTypeBgColorsById` | `constants.ts` | 按透明度生成属性底色；`TYPE_BG_COLORS`（0.10）和 `TYPE_BG_COLORS_CARD`（0.18）是预置结果 |
 | `natureNameToId` / `natureIdToName` | `constants.ts` | 性格中文、英文、key 或数字 ↔ ID |
 | `calcTypeEffectiveness` | `constants.ts` | 招式属性对防御方一或两个属性的克制倍率，查 `TYPE_CHART` |
@@ -181,7 +182,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `GENERATION_OPTIONS` / `GENERATIONS` / `GAME_VERSIONS` | `constants.ts` | 世代 1–9 与版本代码对照 |
 | `LEARN_METHOD_OPTIONS` | `constants.ts` | 升级、招式机、遗传等学习方式 |
 | `CATEGORY_OPTIONS` | `constants.ts` | 物理 / 特殊 / 变化的 ID 与颜色 |
-| `WEATHER_DEFS` / `TERRAIN_DEFS` 及对应 `*_UI_OPTIONS`、`*_PICKER_OPTIONS` | `constants.ts` | 天气、场地的计算用英文名和界面中文 |
+| `WEATHER_DEFS` / `TERRAIN_DEFS` 及对应 `*_UI_OPTIONS`、`*_PICKER_OPTIONS` | `constants.ts` | 天气（`1..8` 含冰雹）、场地（`1..4`）的整数 ID、英文名和界面选项 |
+| `STELLAR_TYPE_ID` / `STATUS_DEFS` / `STATUS_TOX_ID` / `BATTLE_GAME_TYPE` / `GENDER_ID` / `BOOSTED_STAT_AUTO_ID` / `SWITCHING_STATE` | `constants.ts` | 伤害计算整数枚举常量（与 `backend/internal/service/battle.go` 1:1 对齐） |
 | `EFFECT_TYPE` / `TRIGGER` / `TARGET` / `MODIFIER_TYPE` / `BATTLE_STAT` / `MOVE_FLAG` / `MOVE_CATEGORY` | `battle-effects.ts` | 战斗效果整数枚举和中文标签 |
 | `FIELD_EFFECT_KIND` / `FIELD_EFFECT_SOURCE_TYPE` | `battle-effects.ts` | 场地效果大类与来源类型（特性 / 招式 / 道具） |
 | `API_CODE` | `constants.ts` | 统一 API 业务码（`0`/`40000`/`40400`/`41300`/`42200`/`50000`/`50300`，与后端 `response.go` 1:1 对齐） |

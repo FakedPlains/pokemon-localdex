@@ -54,10 +54,19 @@ export const TYPE_IDS: number[] = TYPE_OPTIONS.map(({ id }) => id);
 export const TYPE_NAMES: string[] = TYPE_OPTIONS.map(({ nameZh }) => nameZh);
 export const ALL_TYPE_OPTIONS: string[] = TYPE_NAMES;
 
-export const TYPE_ID_BY_NAME: Record<string, number> = toMap(
-  TYPE_OPTIONS.flatMap(({ id, key, nameZh, nameEn }) => [[nameZh, id], [nameEn, id], [key, id], [String(id), id]] as [string, number][]),
-);
-export const TYPE_NAME_BY_ID: Record<string, string> = toMap(TYPE_OPTIONS.map(({ id, nameZh }) => [id, nameZh] as [number, string]));
+export const STELLAR_TYPE_ID = 99;
+
+export const TYPE_ID_BY_NAME: Record<string, number> = toMap([
+  ...TYPE_OPTIONS.flatMap(({ id, key, nameZh, nameEn }) => [[nameZh, id], [nameEn, id], [key, id], [String(id), id]] as [string, number][]),
+  ["星晶", STELLAR_TYPE_ID],
+  ["Stellar", STELLAR_TYPE_ID],
+  ["stellar", STELLAR_TYPE_ID],
+  [String(STELLAR_TYPE_ID), STELLAR_TYPE_ID],
+]);
+export const TYPE_NAME_BY_ID: Record<string, string> = toMap([
+  ...TYPE_OPTIONS.map(({ id, nameZh }) => [id, nameZh] as [number, string]),
+  [STELLAR_TYPE_ID, "星晶"],
+]);
 export const TYPE_ZH_TO_EN: Record<string, string> = toMap(TYPE_OPTIONS.map(({ nameZh, nameEn }) => [nameZh, nameEn] as [string, string]));
 export const TYPE_EN_TO_ZH: Record<string, string> = toMap(TYPE_OPTIONS.map(({ nameEn, nameZh }) => [nameEn, nameZh] as [string, string]));
 export const TYPE_COLORS: Record<string, string> = toMap(TYPE_OPTIONS.map(({ nameZh, color }) => [nameZh, color] as [string, string]));
@@ -307,23 +316,35 @@ export const WEATHER_DEFS: readonly WeatherDef[] = [
   { id: 5, key: "harshSunlight", label: "大日照", shortLabel: "大日照", nameEn: "Harsh Sunshine" },
   { id: 6, key: "heavyRain",     label: "大雨",   shortLabel: "大雨", nameEn: "Heavy Rain" },
   { id: 7, key: "strongWinds",   label: "乱流",   shortLabel: "乱流", nameEn: "Strong Winds" },
+  { id: 8, key: "hail",          label: "冰雹",   shortLabel: "冰雹", nameEn: "Hail" },
 ] as const;
 
-/** key → smogon-calc 英文名 (battle-core 使用)。包含 "hail" 作为 "snow" 的旧世代别名 */
+/** key → smogon-calc 英文名 */
 export const WEATHER_KEY_TO_EN: Record<string, string | undefined> = Object.fromEntries(
-  [["none", undefined] as [string, string | undefined], ["hail", "Snow"], ...WEATHER_DEFS.map(({ key, nameEn }) => [key, nameEn] as [string, string])]
+  [["none", undefined] as [string, string | undefined], ...WEATHER_DEFS.map(({ key, nameEn }) => [key, nameEn] as [string, string])]
 );
 /** smogon-calc 英文名 → 中文 label (breakdown 展示) */
 export const WEATHER_EN_TO_ZH: Record<string, string> = toMap(WEATHER_DEFS.map(({ nameEn, label }) => [nameEn, label]));
 /** id → key */
 export const WEATHER_KEY_BY_ID: Record<number, string> = toMap(WEATHER_DEFS.map(({ id, key }) => [id, key] as [number, string]));
+/** key/name/id → id */
+export const WEATHER_ID_BY_KEY: Record<string, number> = toMap(
+  WEATHER_DEFS.flatMap(({ id, key, label, nameEn }) => [[key, id], [label, id], [nameEn, id], [String(id), id]] as [string, number][]),
+);
 /** id → label */
 export const WEATHER_LABEL_BY_ID: Record<number, string> = toMap(WEATHER_DEFS.map(({ id, label }) => [id, label] as [number, string]));
 
-/** Web FieldControlPanel 使用的选项数组。按 UI 分组：晴/强晴、雨/强雨、沙、雪、风 */
-const WEATHER_UI_ORDER = ["sun", "harshSunlight", "rain", "heavyRain", "sand", "snow", "strongWinds"] as const;
-export const WEATHER_UI_OPTIONS: { v: string; l: string }[] = WEATHER_UI_ORDER.map(
-  (k) => { const d = WEATHER_DEFS.find((w) => w.key === k)!; return { v: d.key, l: d.shortLabel }; }
+export function weatherToId(val: number | string | undefined | null): number {
+  if (typeof val === "number") return WEATHER_KEY_BY_ID[val] ? val : 0;
+  const trimmed = String(val || "").trim();
+  if (!trimmed || trimmed === "none") return 0;
+  return WEATHER_ID_BY_KEY[trimmed] || WEATHER_ID_BY_KEY[trimmed.toLowerCase()] || 0;
+}
+
+/** Web FieldControlPanel 使用的选项数组。按 UI 分组：晴/强晴、雨/强雨、沙、雪/冰雹、风 */
+const WEATHER_UI_ORDER = ["sun", "harshSunlight", "rain", "heavyRain", "sand", "snow", "hail", "strongWinds"] as const;
+export const WEATHER_UI_OPTIONS: { id: number; v: string; l: string }[] = WEATHER_UI_ORDER.map(
+  (k) => { const d = WEATHER_DEFS.find((w) => w.key === k)!; return { id: d.id, v: d.key, l: d.shortLabel }; }
 );
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -361,31 +382,122 @@ export const TERRAIN_KEY_TO_EN: Record<string, string | undefined> = Object.from
 export const TERRAIN_EN_TO_ZH: Record<string, string> = toMap(TERRAIN_DEFS.map(({ nameEn, label }) => [nameEn, label]));
 /** id → key */
 export const TERRAIN_KEY_BY_ID: Record<number, string> = toMap(TERRAIN_DEFS.map(({ id, key }) => [id, key] as [number, string]));
+/** key/name/id → id */
+export const TERRAIN_ID_BY_KEY: Record<string, number> = toMap(
+  TERRAIN_DEFS.flatMap(({ id, key, label, nameEn }) => [[key, id], [label, id], [nameEn, id], [String(id), id]] as [string, number][]),
+);
 /** id → label */
 export const TERRAIN_LABEL_BY_ID: Record<number, string> = toMap(TERRAIN_DEFS.map(({ id, label }) => [id, label] as [number, string]));
 
-/** Web FieldControlPanel 使用的选项数组 */
-export const TERRAIN_UI_OPTIONS: { v: string; l: string }[] = TERRAIN_DEFS.map(({ key, shortLabel }) => ({ v: key, l: shortLabel }));
+export function terrainToId(val: number | string | undefined | null): number {
+  if (typeof val === "number") return TERRAIN_KEY_BY_ID[val] ? val : 0;
+  const trimmed = String(val || "").trim();
+  if (!trimmed || trimmed === "none") return 0;
+  return TERRAIN_ID_BY_KEY[trimmed] || TERRAIN_ID_BY_KEY[trimmed.toLowerCase()] || 0;
+}
 
-/**
- * 小程序 Picker 使用的天气选项（含"无"条目，仅常见天气子集）。
- * "hail" 为旧世代冰雹别名，smogon-calc 同样映射到 Snow。
- */
+/** Web FieldControlPanel 使用的选项数组 */
+export const TERRAIN_UI_OPTIONS: { id: number; v: string; l: string }[] = TERRAIN_DEFS.map(({ id, key, shortLabel }) => ({ id, v: key, l: shortLabel }));
+
+/** 小程序 Picker 使用的天气选项（含"无"条目，仅常见天气子集）。 */
 const WEATHER_PICKER_KEYS = ["sun", "rain", "sand", "hail", "snow"] as const;
 const WEATHER_PICKER_LABEL_OVERRIDES: Record<string, string> = { sun: "大晴天", rain: "下雨", hail: "冰雹", snow: "大雪" };
-export const WEATHER_PICKER_OPTIONS: { key: string; label: string }[] = [
-  { key: "", label: "无" },
+export const WEATHER_PICKER_OPTIONS: { id: number; key: string; label: string }[] = [
+  { id: 0, key: "", label: "无" },
   ...WEATHER_PICKER_KEYS.map((k) => {
-    const def = WEATHER_DEFS.find((w) => w.key === k);
-    return { key: k, label: WEATHER_PICKER_LABEL_OVERRIDES[k] || def?.label || k };
+    const def = WEATHER_DEFS.find((w) => w.key === k)!;
+    return { id: def.id, key: k, label: WEATHER_PICKER_LABEL_OVERRIDES[k] || def.label };
   }),
 ];
 
 /** 小程序 Picker 使用的场地选项（含"无"条目）。 */
-export const TERRAIN_PICKER_OPTIONS: { key: string; label: string }[] = [
-  { key: "", label: "无" },
-  ...TERRAIN_DEFS.map(({ key, label }) => ({ key, label })),
+export const TERRAIN_PICKER_OPTIONS: { id: number; key: string; label: string }[] = [
+  { id: 0, key: "", label: "无" },
+  ...TERRAIN_DEFS.map(({ id, key, label }) => ({ id, key, label })),
 ];
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 异常状态与对战枚举 (Status & Battle Wire Enums, aligned 1:1 with backend/internal/service/battle.go)
+// ══════════════════════════════════════════════════════════════════════════════
+
+export type StatusDef = {
+  id: number;
+  key: string;
+  alias: string;
+  label: string;
+};
+
+export const STATUS_DEFS: readonly StatusDef[] = [
+  { id: 1, key: "brn", alias: "burn", label: "烧伤" },
+  { id: 2, key: "par", alias: "paralysis", label: "麻痹" },
+  { id: 3, key: "psn", alias: "poison", label: "中毒" },
+  { id: 4, key: "tox", alias: "tox", label: "剧毒" },
+  { id: 5, key: "slp", alias: "sleep", label: "睡眠" },
+  { id: 6, key: "frz", alias: "freeze", label: "冰冻" },
+] as const;
+
+export const STATUS_TOX_ID = 4;
+
+export const STATUS_ID_BY_KEY: Record<string, number> = toMap(
+  STATUS_DEFS.flatMap(({ id, key, alias, label }) => [[key, id], [alias, id], [label, id], [String(id), id]] as [string, number][]),
+);
+
+export const STATUS_LABEL_BY_ID: Record<number, string> = toMap([
+  [0, "健康"],
+  ...STATUS_DEFS.map(({ id, label }) => [id, label] as [number, string]),
+]);
+
+export function statusToId(val: number | string | undefined | null): number {
+  if (typeof val === "number") return val >= 1 && val <= 6 ? val : 0;
+  const trimmed = String(val || "").trim();
+  if (!trimmed || trimmed === "none") return 0;
+  return STATUS_ID_BY_KEY[trimmed] || STATUS_ID_BY_KEY[trimmed.toLowerCase()] || 0;
+}
+
+export const BATTLE_GAME_TYPE = {
+  SINGLES: 1,
+  DOUBLES: 2,
+} as const;
+
+export function gameTypeToId(val: number | string | undefined | null): number {
+  if (val === BATTLE_GAME_TYPE.DOUBLES || val === BATTLE_GAME_TYPE.SINGLES) return val;
+  const s = String(val || "").trim().toLowerCase();
+  if (s === "doubles" || s === "double" || s === "2") return BATTLE_GAME_TYPE.DOUBLES;
+  if (s === "singles" || s === "single" || s === "1") return BATTLE_GAME_TYPE.SINGLES;
+  return 0;
+}
+
+export const GENDER_ID = {
+  MALE: 1,
+  FEMALE: 2,
+  GENDERLESS: 3,
+} as const;
+
+export function genderToId(val: number | string | undefined | null): number {
+  if (typeof val === "number") return val >= 1 && val <= 3 ? val : 0;
+  const s = String(val || "").trim().toUpperCase();
+  if (s === "M" || s === "1") return GENDER_ID.MALE;
+  if (s === "F" || s === "2") return GENDER_ID.FEMALE;
+  if (s === "N" || s === "3") return GENDER_ID.GENDERLESS;
+  return 0;
+}
+
+export const BOOSTED_STAT_AUTO_ID = 99;
+
+export function boostedStatToId(val: number | string | undefined | null): number {
+  if (typeof val === "number") {
+    return (val >= 2 && val <= 6) || val === BOOSTED_STAT_AUTO_ID ? val : 0;
+  }
+  const s = String(val || "").trim().toLowerCase();
+  if (s === "auto" || s === "99") return BOOSTED_STAT_AUTO_ID;
+  const id = STAT_ID_BY_KEY[s];
+  return id >= 2 && id <= 6 ? id : 0;
+}
+
+export const SWITCHING_STATE = {
+  IN: 1,
+  OUT: 2,
+} as const;
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 属性克制计算
@@ -397,6 +509,7 @@ export function calcTypeEffectiveness(moveType: string | number, defPrimaryType:
   if (!moveTypeId || !defPrimaryTypeId) return 1;
 
   const row = TYPE_CHART_BY_ID[moveTypeId];
+  if (!row) return 1;
   const idx1 = TYPE_IDS.indexOf(defPrimaryTypeId);
   let mult = idx1 >= 0 ? row[idx1] : 1;
 

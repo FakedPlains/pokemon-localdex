@@ -3,7 +3,14 @@
  * backend/internal/service/battle.go (`POST /api/battle/damage` and `/battle/damage/quick`).
  */
 
-import { natureNameToId } from "./constants.ts";
+import {
+  STATUS_TOX_ID,
+  boostedStatToId,
+  genderToId,
+  natureNameToId,
+  statusToId,
+  typeNameToId,
+} from "./constants.ts";
 
 export type BattleFlexId = string | number;
 
@@ -11,7 +18,7 @@ export type BattleStatsTable = Partial<Record<"hp" | "atk" | "def" | "spa" | "sp
 
 export interface DamagePokemonOverrides {
   baseStats?: BattleStatsTable;
-  types?: string[];
+  types?: number[];
 }
 
 export interface DamagePokemonInput {
@@ -22,24 +29,24 @@ export interface DamagePokemonInput {
   abilityId?: BattleFlexId;
   abilityOn?: boolean;
   itemId?: BattleFlexId;
-  gender?: string;
+  gender?: number;
   evs?: BattleStatsTable;
   ivs?: BattleStatsTable;
   boosts?: BattleStatsTable;
   curHP?: number;
-  status?: string;
+  status?: number;
   toxicCounter?: number;
-  teraType?: string;
+  teraType?: number;
   isDynamaxed?: boolean;
   alliesFainted?: number;
-  boostedStat?: string;
+  boostedStat?: number;
   overrides?: DamagePokemonOverrides;
 }
 
 export interface DamageMoveOverrides {
   basePower?: number;
-  type?: string;
-  category?: string;
+  type?: number;
+  category?: number;
 }
 
 export interface DamageMoveInput {
@@ -76,13 +83,13 @@ export interface DamageSideInput {
   isFriendGuard?: boolean;
   isBattery?: boolean;
   isPowerSpot?: boolean;
-  isSwitching?: "in" | "out";
+  isSwitching?: number;
 }
 
 export interface DamageFieldInput {
-  gameType?: "singles" | "doubles" | "Singles" | "Doubles" | string;
-  weather?: string;
-  terrain?: string;
+  gameType?: number;
+  weather?: number;
+  terrain?: number;
   isGravity?: boolean;
   isMagicRoom?: boolean;
   isWonderRoom?: boolean;
@@ -216,15 +223,17 @@ export interface BuildDamagePokemonInputOptions {
   abilityId?: BattleFlexId | null;
   abilityOn?: boolean;
   itemId?: BattleFlexId | null;
+  gender?: number | string | null;
   evs?: BattleStatsTable;
   ivs?: BattleStatsTable;
   boosts?: BattleStatsTable;
   curHP?: number;
-  status?: string;
+  status?: number | string | null;
   toxicCounter?: number;
-  teraType?: string;
+  teraType?: number | string | null;
   isDynamaxed?: boolean;
   alliesFainted?: number;
+  boostedStat?: number | string | null;
 }
 
 function normalizePositiveId(val: BattleFlexId | null | undefined): string | undefined {
@@ -235,14 +244,20 @@ function normalizePositiveId(val: BattleFlexId | null | undefined): string | und
 }
 
 /**
- * Normalizes a frontend member/config object into the pure-ID `DamagePokemonInput`
- * wire format accepted by `POST /battle/damage`.
+ * Normalizes a frontend member/config object into the pure-ID / numeric-enum
+ * `DamagePokemonInput` wire format accepted by `POST /battle/damage`.
  */
 export function buildDamagePokemonInput(opts: BuildDamagePokemonInputOptions): DamagePokemonInput {
   const hasNonZeroBoost = Boolean(
     opts.boosts && Object.values(opts.boosts).some((v) => typeof v === "number" && v !== 0),
   );
-  const status = opts.status && opts.status !== "none" ? opts.status : "";
+  const resolvedStatus = statusToId(opts.status);
+  const resolvedTeraType =
+    typeof opts.teraType === "number"
+      ? (opts.teraType > 0 ? opts.teraType : 0)
+      : (opts.teraType && opts.teraType !== "none" ? (typeNameToId(opts.teraType) ?? 0) : 0);
+  const resolvedGender = genderToId(opts.gender);
+  const resolvedBoostedStat = boostedStatToId(opts.boostedStat);
   const resolvedNatureId =
     (opts.natureId && opts.natureId >= 1 && opts.natureId <= 25 ? opts.natureId : undefined) ??
     (opts.nature ? natureNameToId(opts.nature) : undefined) ??
@@ -256,14 +271,16 @@ export function buildDamagePokemonInput(opts: BuildDamagePokemonInputOptions): D
     abilityId: normalizePositiveId(opts.abilityId),
     abilityOn: opts.abilityOn ? true : undefined,
     itemId: normalizePositiveId(opts.itemId),
+    gender: resolvedGender > 0 ? resolvedGender : undefined,
     evs: opts.evs || {},
     ivs: opts.ivs || {},
     boosts: hasNonZeroBoost ? opts.boosts : undefined,
     curHP: opts.curHP && opts.curHP > 0 ? opts.curHP : undefined,
-    status: status || undefined,
-    toxicCounter: status === "tox" ? opts.toxicCounter : undefined,
-    teraType: opts.teraType && opts.teraType !== "none" ? opts.teraType : undefined,
+    status: resolvedStatus > 0 ? resolvedStatus : undefined,
+    toxicCounter: resolvedStatus === STATUS_TOX_ID ? opts.toxicCounter : undefined,
+    teraType: resolvedTeraType > 0 ? resolvedTeraType : undefined,
     isDynamaxed: opts.isDynamaxed || undefined,
     alliesFainted: opts.alliesFainted && opts.alliesFainted > 0 ? opts.alliesFainted : undefined,
+    boostedStat: resolvedBoostedStat > 0 ? resolvedBoostedStat : undefined,
   };
 }

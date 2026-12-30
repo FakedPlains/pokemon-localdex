@@ -152,9 +152,9 @@ func (s *Service) CalculateQuickDamage(ctx context.Context, req QuickDamageReque
 		return nil, err
 	}
 
-	gameType := "doubles"
+	gameType := BattleGameTypeDoubles
 	if req.Format == "single" {
-		gameType = "singles"
+		gameType = BattleGameTypeSingles
 	}
 	rows, jobs, evalReqs := buildQuickEvalJobs(req.Mode, gameType, selfBuild, opponents, bundle)
 
@@ -250,7 +250,8 @@ func makeQuickCalcSide(pid, fid, natID, abID, itID int, sps StatBlock, ivs *Batt
 }
 
 func buildQuickEvalJobs(
-	mode, gameType string,
+	mode string,
+	gameType int,
 	selfBuild *resolvedSelfQuickBuild,
 	opponents []metaOpponentPreset,
 	bundle *battleEntityBundle,

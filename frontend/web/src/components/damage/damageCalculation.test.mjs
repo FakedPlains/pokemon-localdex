@@ -8,7 +8,7 @@ function emptySide(overrides = {}) {
     boost: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
     curHP: 0,
     abilityOn: false,
-    status: "none",
+    status: 0,
     toxicCounter: 1,
     isDynamaxed: false,
     alliesFainted: 0,
@@ -38,7 +38,7 @@ function emptySide(overrides = {}) {
   };
 }
 
-test("buildDamagePokemonInput emits pure IDs and natureId without name fields", () => {
+test("buildDamagePokemonInput emits pure IDs and numeric enums without name/text fields", () => {
   const out = buildDamagePokemonInput({
     pokemonId: 25,
     formId: null,
@@ -49,8 +49,8 @@ test("buildDamagePokemonInput emits pure IDs and natureId without name fields", 
     evs: { spa: 252, spe: 252 },
     ivs: { hp: 31, atk: 0, def: 31, spa: 31, spd: 31, spe: 31 },
     boosts: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
-    status: "none",
-    teraType: "none",
+    status: 0,
+    teraType: 0,
   });
 
   assert.equal(out.pokemonId, "25");
@@ -66,6 +66,20 @@ test("buildDamagePokemonInput emits pure IDs and natureId without name fields", 
   assert.equal("ability" in out, false);
   assert.equal("item" in out, false);
   assert.equal("nature" in out, false);
+
+  const enumOut = buildDamagePokemonInput({
+    pokemonId: 25,
+    status: 4,
+    toxicCounter: 3,
+    teraType: 99,
+    gender: "F",
+    boostedStat: "spa",
+  });
+  assert.equal(enumOut.status, 4);
+  assert.equal(enumOut.toxicCounter, 3);
+  assert.equal(enumOut.teraType, 99);
+  assert.equal(enumOut.gender, 2);
+  assert.equal(enumOut.boostedStat, 4);
 });
 
 test("buildDamageRequest handles Champions SP mode, pure IDs, and reverse def direction", () => {
@@ -75,14 +89,14 @@ test("buildDamageRequest handles Champions SP mode, pure IDs, and reverse def di
     level: 50,
     isChampions: true,
     battleMode: "doubles",
-    weather: "sun",
-    terrain: "",
+    weather: 1,
+    terrain: 2,
     attacker: { pokemonId: 6, formId: 601, nameZh: "喷火龙", nature: "胆小", sps: { spa: 32, spe: 32 } },
     defender: { pokemonId: 25, formId: 2501, nameZh: "皮卡丘", nature: "内敛", evs: { spa: 252, spe: 252 } },
     attackerDetail: { nameZh: "喷火龙" },
     defenderDetail: { nameZh: "皮卡丘" },
-    atkSide: emptySide({ reflect: true, nightmared: true }),
-    defSide: emptySide({ helpingHand: true, abilityOn: true, charge: true, fireBoost: true }),
+    atkSide: emptySide({ reflect: true, nightmared: true, switchingOut: true }),
+    defSide: emptySide({ helpingHand: true, abilityOn: true, charge: true, fireBoost: true, status: 1 }),
     critical: false,
     defCritical: true,
     moveHits: 0,
@@ -97,8 +111,8 @@ test("buildDamageRequest handles Champions SP mode, pure IDs, and reverse def di
     defTimesUsedWithMetronome: 0,
     isStellarFirstUse: false,
     defIsStellarFirstUse: false,
-    atkTeraType: "none",
-    defTeraType: "电",
+    atkTeraType: 0,
+    defTeraType: 4,
     selectedMove: { id: 85, nameZh: "十万伏特", type: "电", category: "special" },
   };
 
@@ -108,8 +122,9 @@ test("buildDamageRequest handles Champions SP mode, pure IDs, and reverse def di
   assert.equal(payload.attacker.pokemonId, "25");
   assert.equal(payload.attacker.natureId, 16);
   assert.equal(payload.attacker.abilityOn, true);
+  assert.equal(payload.attacker.status, 1);
   assert.equal(payload.attacker.evs?.spa, 32);
-  assert.equal(payload.attacker.teraType, "电");
+  assert.equal(payload.attacker.teraType, 4);
   assert.equal(payload.defender.pokemonId, "6");
   assert.equal(payload.defender.natureId, 11);
   assert.equal(payload.defender.abilityOn, undefined);
@@ -117,11 +132,15 @@ test("buildDamageRequest handles Champions SP mode, pure IDs, and reverse def di
   assert.equal(payload.move.id, 85);
   assert.equal("name" in payload.move, false);
   assert.equal(payload.move.isCrit, true);
+  assert.equal(payload.field?.gameType, 2);
+  assert.equal(payload.field?.weather, 1);
+  assert.equal(payload.field?.terrain, 2);
   assert.equal(payload.field?.attackerSide?.isHelpingHand, true);
   assert.equal(payload.field?.attackerSide?.isCharge, true);
   assert.equal(payload.field?.attackerSide?.isFireBoost, true);
   assert.equal(payload.field?.defenderSide?.isReflect, true);
   assert.equal(payload.field?.defenderSide?.isNightmared, true);
+  assert.equal(payload.field?.defenderSide?.isSwitching, 1);
   assert.equal(meta.isReverse, true);
 
   const result = buildDamageResult(

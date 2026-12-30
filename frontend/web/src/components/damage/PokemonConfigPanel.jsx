@@ -595,9 +595,9 @@ export default function PokemonConfigPanel({
                 {Number(generation) >= 9 && (
                   <div className="dc-tera-inline">
                     <SearchSelect
-                      value={teraType || "none"}
+                      value={String(teraType || 0)}
                       options={TERA_TYPE_OPTIONS}
-                      onChange={(val) => setTeraType(val)}
+                      onChange={(val) => setTeraType(Number(val) || 0)}
                       placeholder="太晶"
                     />
                   </div>

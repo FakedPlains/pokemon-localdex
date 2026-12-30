@@ -6,6 +6,12 @@ import {
   type DamagePokemonInput,
   type DamageSideInput,
 } from "@pokemon-localdex/store-types";
+import {
+  SWITCHING_STATE,
+  gameTypeToId,
+  terrainToId,
+  weatherToId,
+} from "@pokemon-localdex/store-types/constants";
 import { evToSp } from "../../utils/statCalcModel.ts";
 import { resolveMoveGenerationRecord } from "../../utils/helpers.ts";
 
@@ -20,7 +26,7 @@ function resolveEvs(member: AnyRecord, isChampions: boolean): BattleStatsTable {
   return converted;
 }
 
-function buildSideState(values: AnyRecord, switchingDirection: "in" | "out"): DamageSideInput {
+function buildSideState(values: AnyRecord, switchingDirection: number): DamageSideInput {
   return {
     isSR: values.stealthRock,
     spikes: values.spikes,
@@ -137,9 +143,9 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
         isStellarFirstUse: realIsStellarFirstUse || undefined,
       },
       field: {
-        gameType: state.battleMode,
-        weather: state.weather,
-        terrain: state.terrain,
+        gameType: gameTypeToId(state.battleMode) || undefined,
+        weather: weatherToId(state.weather) || undefined,
+        terrain: terrainToId(state.terrain) || undefined,
         isGravity: state.gravity,
         isMagicRoom: state.magicRoom,
         isWonderRoom: state.wonderRoom,
@@ -147,8 +153,8 @@ export function buildDamageRequest(state: AnyRecord): { payload: DamageCalcReque
         isTabletsOfRuin: state.tabletsOfRuin,
         isSwordOfRuin: state.swordOfRuin,
         isVesselOfRuin: state.vesselOfRuin,
-        attackerSide: buildSideState(realAtkSideValues, "out"),
-        defenderSide: buildSideState(realDefSideValues, "in"),
+        attackerSide: buildSideState(realAtkSideValues, SWITCHING_STATE.OUT),
+        defenderSide: buildSideState(realDefSideValues, SWITCHING_STATE.IN),
       },
     },
     meta: {

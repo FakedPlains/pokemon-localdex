@@ -239,20 +239,40 @@ func TestBattleDamageValidationRejectsInvalidIDsAndFields(t *testing.T) {
 			body: `{"generation":12,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85}}`,
 		},
 		{
-			name: "invalid gameType rejected",
-			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"gameType":"triples"}}`,
+			name: "invalid gameType int rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"gameType":3}}`,
 		},
 		{
-			name: "invalid weather rejected",
-			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"weather":"fog"}}`,
+			name: "string gameType rejected in strict int mode",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"gameType":"doubles"}}`,
 		},
 		{
-			name: "invalid terrain rejected",
-			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"terrain":"lava"}}`,
+			name: "invalid weather int rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"weather":9}}`,
 		},
 		{
-			name: "invalid status rejected",
-			body: `{"generation":9,"attacker":{"pokemonId":25,"status":"confused"},"defender":{"pokemonId":6},"move":{"id":85}}`,
+			name: "invalid terrain int rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"terrain":5}}`,
+		},
+		{
+			name: "invalid status int rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"status":7},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "string status rejected in strict int mode",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"status":"burn"},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "invalid teraType int rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"teraType":19},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "invalid boostedStat int rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"boostedStat":1},"defender":{"pokemonId":6},"move":{"id":85}}`,
+		},
+		{
+			name: "invalid override type stellar rejected on pokemon",
+			body: `{"generation":9,"attacker":{"pokemonId":25,"overrides":{"types":[99]}},"defender":{"pokemonId":6},"move":{"id":85}}`,
 		},
 		{
 			name: "evs exceeding 252 rejected",
@@ -279,8 +299,8 @@ func TestBattleDamageValidationRejectsInvalidIDsAndFields(t *testing.T) {
 			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"defenderSide":{"spikes":4}}}`,
 		},
 		{
-			name: "invalid isSwitching rejected",
-			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"attackerSide":{"isSwitching":"maybe"}}}`,
+			name: "invalid isSwitching int rejected",
+			body: `{"generation":9,"attacker":{"pokemonId":25},"defender":{"pokemonId":6},"move":{"id":85},"field":{"attackerSide":{"isSwitching":3}}}`,
 		},
 		{
 			name: "move hits out of range rejected",

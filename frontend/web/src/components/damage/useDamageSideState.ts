@@ -4,7 +4,7 @@ import { DEFAULT_BOOSTS } from "./damageConstants";
 export type DamageSideValues = {
   curHP: number;
   abilityOn: boolean;
-  status: string;
+  status: number;
   toxicCounter: number;
   stealthRock: boolean;
   spikes: number;
@@ -35,7 +35,7 @@ export type DamageSideValues = {
 
 export function countActiveSideModifiers(values: DamageSideValues): number {
   let count = 0;
-  if (values.status && values.status !== "none") count++;
+  if (values.status > 0) count++;
   if (values.stealthRock) count++;
   if (values.spikes > 0) count++;
   if (values.steelsurge) count++;
@@ -66,7 +66,7 @@ export function countActiveSideModifiers(values: DamageSideValues): number {
 export default function useDamageSideState() {
   const [curHP, setCurHP] = useState(0);
   const [abilityOn, setAbilityOn] = useState(false);
-  const [status, setStatus] = useState("none");
+  const [status, setStatus] = useState(0);
   const [toxicCounter, setToxicCounter] = useState(0);
   const [stealthRock, setStealthRock] = useState(false);
   const [spikes, setSpikes] = useState(0);
@@ -106,7 +106,7 @@ export default function useDamageSideState() {
   const resetAll = useCallback(() => {
     setCurHP(0);
     setAbilityOn(false);
-    setStatus("none");
+    setStatus(0);
     setToxicCounter(0);
     setStealthRock(false);
     setSpikes(0);
@@ -138,7 +138,7 @@ export default function useDamageSideState() {
   const replaceValues = useCallback((next: DamageSideValues) => {
     setCurHP(next.curHP);
     setAbilityOn(Boolean(next.abilityOn));
-    setStatus(next.status);
+    setStatus(Number(next.status) || 0);
     setToxicCounter(next.toxicCounter);
     setStealthRock(next.stealthRock);
     setSpikes(next.spikes);

@@ -1,14 +1,10 @@
 import { useState } from "react";
+import { STATUS_DEFS, STATUS_TOX_ID } from "@pokemon-localdex/store-types/constants";
 import SearchSelect from "../SearchSelect.jsx";
 
 const STATUS_SELECT_OPTIONS = [
-  { value: "none", label: "健康" },
-  { value: "burn", label: "烧伤" },
-  { value: "paralysis", label: "麻痹" },
-  { value: "poison", label: "中毒" },
-  { value: "tox", label: "剧毒" },
-  { value: "sleep", label: "睡眠" },
-  { value: "freeze", label: "冰冻" },
+  { value: "0", label: "健康" },
+  ...STATUS_DEFS.map((s) => ({ value: String(s.id), label: s.label })),
 ];
 
 //  子组件：单侧状态效果面板（高频直达 + 低频修正折叠）
@@ -100,13 +96,13 @@ export default function StatusPanel({
         <div className="dc-sp-status-row">
           <div className="dc-status-select-wrap">
             <SearchSelect
-              value={status || "none"}
+              value={String(status || 0)}
               options={STATUS_SELECT_OPTIONS}
-              onChange={(val) => setStatus(val)}
+              onChange={(val) => setStatus(Number(val) || 0)}
               placeholder="健康"
             />
           </div>
-          {status === "tox" && (
+          {status === STATUS_TOX_ID && (
             <label className="dc-toxic-counter">
               <span>回合</span>
               <input

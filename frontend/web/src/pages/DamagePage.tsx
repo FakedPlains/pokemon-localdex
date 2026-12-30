@@ -115,9 +115,9 @@ export default function DamagePage() {
   const attackerSide = useDamageSideState();
   const defenderSide = useDamageSideState();
 
-  // ── 攻守双方太晶属性 ──
-  const [atkTeraType, setAtkTeraType] = useState("none");
-  const [defTeraType, setDefTeraType] = useState("none");
+  // ── 攻守双方太晶属性 (0=无, 1..18=标准属性, 99=星晶) ──
+  const [atkTeraType, setAtkTeraType] = useState(0);
+  const [defTeraType, setDefTeraType] = useState(0);
 
   // ── 计算结果 ──
   const [result, setResult] = useState<DamageResult | null>(null);
@@ -182,7 +182,7 @@ export default function DamagePage() {
 
   // ── 特性 → 天气/场地自动联动 ──
   // autoFieldRef tracks fields set automatically by abilities; once user manually overrides a field, auto-sync yields control.
-  const autoFieldRef = useRef<{ weather: string; terrain: string }>({ weather: "", terrain: "" });
+  const autoFieldRef = useRef<{ weather: number; terrain: number }>({ weather: 0, terrain: 0 });
   const prevAtkAbilityRef = useRef(attacker.abilityId);
   const prevDefAbilityRef = useRef(defender.abilityId);
   const prevGenerationRef = useRef(generation);
@@ -192,7 +192,7 @@ export default function DamagePage() {
 
   // Defender's entry ability overrides attacker's, matching battle send-out order.
   const resolveAutoValue = useCallback(
-    (fieldType: "weather" | "terrain", gen: string | number): string | null => {
+    (fieldType: "weather" | "terrain", gen: string | number): number => {
       const sides = [defender.abilityId, attacker.abilityId];
       for (const abilityId of sides) {
         if (!abilityId) continue;
@@ -201,7 +201,7 @@ export default function DamagePage() {
           return mapping.value;
         }
       }
-      return null;
+      return 0;
     },
     [attacker.abilityId, defender.abilityId],
   );
@@ -226,21 +226,21 @@ export default function DamagePage() {
       const prevAutoValue = autoFieldRef.current[fieldType];
       const currentValue = currentField[fieldType];
 
-      if (prevAutoValue && currentValue !== prevAutoValue) {
-        autoFieldRef.current[fieldType] = "";
+      if (prevAutoValue > 0 && currentValue !== prevAutoValue) {
+        autoFieldRef.current[fieldType] = 0;
         continue;
       }
 
       const resolved = resolveAutoValue(fieldType, generation);
 
-      if (resolved) {
+      if (resolved > 0) {
         if (resolved !== prevAutoValue) {
           setField(fieldType, resolved);
           autoFieldRef.current[fieldType] = resolved;
         }
-      } else if (prevAutoValue) {
-        setField(fieldType, "none");
-        autoFieldRef.current[fieldType] = "";
+      } else if (prevAutoValue > 0) {
+        setField(fieldType, 0);
+        autoFieldRef.current[fieldType] = 0;
       }
     }
   }, [attacker.abilityId, defender.abilityId, generation, setField, resolveAutoValue]);
@@ -380,19 +380,19 @@ export default function DamagePage() {
     resetMoves();
     attackerMoveExtras.reset();
     defenderMoveExtras.reset();
-    setAtkTeraType("none");
-    setDefTeraType("none");
+    setAtkTeraType(0);
+    setDefTeraType(0);
     attackerSide.resetAll();
     defenderSide.resetAll();
-    autoFieldRef.current = { weather: "", terrain: "" };
+    autoFieldRef.current = { weather: 0, terrain: 0 };
     resetField();
     setResult(null);
   }, [attackerMoveExtras, attackerSide, defenderMoveExtras, defenderSide, isChampions, resetMoves, resetField]);
 
   const activeFieldAndStatusCount = useMemo(() => {
     const fieldCount =
-      (field.weather && field.weather !== "none" ? 1 : 0) +
-      (field.terrain && field.terrain !== "none" ? 1 : 0) +
+      (field.weather > 0 ? 1 : 0) +
+      (field.terrain > 0 ? 1 : 0) +
       (field.gravity ? 1 : 0) +
       (field.magicRoom ? 1 : 0) +
       (field.wonderRoom ? 1 : 0) +

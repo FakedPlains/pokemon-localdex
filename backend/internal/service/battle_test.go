@@ -47,7 +47,7 @@ func TestBuildEngineRequestAndAssembleResult(t *testing.T) {
 			NatureID:  16, // 内敛 -> Modest
 			ItemID:    "270",
 			EVs:       &BattleStatsTable{SpA: intPtrVal(252)},
-			TeraType:  "电",
+			TeraType:  4, // Electric (电)
 		},
 		Defender: &PokemonCalcInput{
 			PokemonID: "6",
@@ -61,8 +61,8 @@ func TestBuildEngineRequestAndAssembleResult(t *testing.T) {
 			IsCrit: true,
 		},
 		Field: &FieldCalcInput{
-			GameType:     "Doubles",
-			Terrain:      "electric",
+			GameType:     BattleGameTypeDoubles,
+			Terrain:      1, // Electric (电气场地)
 			AttackerSide: &SideInput{IsHelpingHand: true},
 			DefenderSide: &SideInput{IsLightScreen: true},
 		},
@@ -252,24 +252,37 @@ func TestBattleOwnershipStrictLookupAndMissingEntities(t *testing.T) {
 		t.Fatalf("expected missing item error, got: %v", err)
 	}
 
-	// 4. SideInput converted to independent map[string]any
+	// 4. Numeric enum codes map directly to smogon-calc English options without string matching
 	engReq, _, err := buildEngineRequest(DamageCalcInput{
 		Generation: &gen9,
-		Attacker:   &PokemonCalcInput{PokemonID: "25"},
-		Defender:   &PokemonCalcInput{PokemonID: "6", FormID: "601"},
-		Move:       &MoveCalcInput{ID: "85"},
+		Attacker: &PokemonCalcInput{
+			PokemonID:   "25",
+			Gender:      1,                     // M
+			Status:      BattleStatusTox,       // tox
+			ToxicCounter: 3,
+			TeraType:    BattleTypeStellar,     // Stellar
+			BoostedStat: BattleBoostedStatAuto, // auto
+		},
+		Defender: &PokemonCalcInput{PokemonID: "6", FormID: "601"},
+		Move:     &MoveCalcInput{ID: "85", Overrides: &MoveOverrides{Type: 4, Category: 2}},
 		Field: &FieldCalcInput{
-			Weather:      "SUN",
-			Terrain:      "Electric",
-			AttackerSide: &SideInput{IsHelpingHand: true},
-			DefenderSide: &SideInput{IsLightScreen: true, Spikes: 2},
+			GameType:     BattleGameTypeDoubles,
+			Weather:      1, // Sun
+			Terrain:      1, // Electric
+			AttackerSide: &SideInput{IsHelpingHand: true, IsSwitching: BattleSwitchingOut},
+			DefenderSide: &SideInput{IsLightScreen: true, Spikes: 2, IsSwitching: BattleSwitchingIn},
 		},
 	}, bundle)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if engReq.FieldOpts["weather"] != "Sun" || engReq.FieldOpts["terrain"] != "Electric" {
-		t.Fatalf("expected case-insensitive weather/terrain mapping, got %+v", engReq.FieldOpts)
+	if engReq.FieldOpts["weather"] != "Sun" || engReq.FieldOpts["terrain"] != "Electric" || engReq.FieldOpts["gameType"] != "Doubles" {
+		t.Fatalf("expected numeric weather/terrain/gameType mapping, got %+v", engReq.FieldOpts)
+	}
+	if engReq.AttackerOpts["status"] != "tox" || engReq.AttackerOpts["toxicCounter"] != 3 ||
+		engReq.AttackerOpts["teraType"] != "Stellar" || engReq.AttackerOpts["gender"] != "M" ||
+		engReq.AttackerOpts["boostedStat"] != "auto" {
+		t.Fatalf("expected numeric pokemon enum mapping, got %+v", engReq.AttackerOpts)
 	}
 	if _, ok := engReq.FieldOpts["defenderSide"].(map[string]any); !ok {
 		t.Fatalf("expected defenderSide to be map[string]any, got %T", engReq.FieldOpts["defenderSide"])

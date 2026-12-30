@@ -6,7 +6,7 @@ import SafeImage from '../../components/safe-image'
 import TypeChip from '../../components/type-chip'
 import {
   NATURES, NATURE_EFFECTS_BY_ID, STAT_KEYS, STAT_LABELS, STAT_LABELS_BY_ID,
-  TYPE_COLORS, natureNameToId,
+  TYPE_COLORS, natureNameToId, BATTLE_GAME_TYPE,
   WEATHER_PICKER_OPTIONS, TERRAIN_PICKER_OPTIONS,
 } from '@pokemon-localdex/store-types/constants'
 import { TYPE_BG_COLORS } from '../../utils/constants'
@@ -293,9 +293,9 @@ export default function DamagePage() {
           isCrit: critical,
         },
         field: {
-          weather: weather.key || '',
-          terrain: terrain.key || '',
-          gameType: battleMode === 'double' ? 'doubles' : 'singles',
+          weather: weather.id || undefined,
+          terrain: terrain.id || undefined,
+          gameType: battleMode === 'double' ? BATTLE_GAME_TYPE.DOUBLES : BATTLE_GAME_TYPE.SINGLES,
         }
       }
 

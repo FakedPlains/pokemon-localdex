@@ -92,7 +92,7 @@ func (s *BattleStatsTable) toMap() map[string]int {
 
 type PokemonOverrides struct {
 	BaseStats *BattleStatsTable `json:"baseStats,omitempty"`
-	Types     []string          `json:"types,omitempty"`
+	Types     []int             `json:"types,omitempty"`
 }
 
 type PokemonCalcInput struct {
@@ -103,24 +103,24 @@ type PokemonCalcInput struct {
 	AbilityID     FlexID            `json:"abilityId,omitempty"`
 	AbilityOn     *bool             `json:"abilityOn,omitempty"`
 	ItemID        FlexID            `json:"itemId,omitempty"`
-	Gender        string            `json:"gender,omitempty"`
+	Gender        int               `json:"gender,omitempty"`
 	EVs           *BattleStatsTable `json:"evs,omitempty"`
 	IVs           *BattleStatsTable `json:"ivs,omitempty"`
 	Boosts        *BattleStatsTable `json:"boosts,omitempty"`
 	CurHP         *int              `json:"curHP,omitempty"`
-	Status        string            `json:"status,omitempty"`
+	Status        int               `json:"status,omitempty"`
 	ToxicCounter  int               `json:"toxicCounter,omitempty"`
-	TeraType      string            `json:"teraType,omitempty"`
+	TeraType      int               `json:"teraType,omitempty"`
 	IsDynamaxed   bool              `json:"isDynamaxed,omitempty"`
 	AlliesFainted *int              `json:"alliesFainted,omitempty"`
-	BoostedStat   string            `json:"boostedStat,omitempty"`
+	BoostedStat   int               `json:"boostedStat,omitempty"`
 	Overrides     *PokemonOverrides `json:"overrides,omitempty"`
 }
 
 type MoveOverrides struct {
-	BasePower *int   `json:"basePower,omitempty"`
-	Type      string `json:"type,omitempty"`
-	Category  string `json:"category,omitempty"`
+	BasePower *int `json:"basePower,omitempty"`
+	Type      int  `json:"type,omitempty"`
+	Category  int  `json:"category,omitempty"`
 }
 
 type MoveCalcInput struct {
@@ -136,34 +136,34 @@ type MoveCalcInput struct {
 }
 
 type SideInput struct {
-	IsSR           bool   `json:"isSR,omitempty"`
-	Spikes         int    `json:"spikes,omitempty"`
-	Steelsurge     bool   `json:"steelsurge,omitempty"`
-	IsReflect      bool   `json:"isReflect,omitempty"`
-	IsLightScreen  bool   `json:"isLightScreen,omitempty"`
-	IsAuroraVeil   bool   `json:"isAuroraVeil,omitempty"`
-	IsProtected    bool   `json:"isProtected,omitempty"`
-	IsSeeded       bool   `json:"isSeeded,omitempty"`
-	IsNightmared   bool   `json:"isNightmared,omitempty"`
-	IsSaltCured    bool   `json:"isSaltCured,omitempty"`
-	IsForesight    bool   `json:"isForesight,omitempty"`
-	IsCharge       bool   `json:"isCharge,omitempty"`
-	IsFireBoost    bool   `json:"isFireBoost,omitempty"`
-	IsTailwind     bool   `json:"isTailwind,omitempty"`
-	IsHelpingHand  bool   `json:"isHelpingHand,omitempty"`
-	IsFlowerGift   bool   `json:"isFlowerGift,omitempty"`
-	IsPowerTrick   bool   `json:"isPowerTrick,omitempty"`
-	IsSteelySpirit bool   `json:"isSteelySpirit,omitempty"`
-	IsFriendGuard  bool   `json:"isFriendGuard,omitempty"`
-	IsBattery      bool   `json:"isBattery,omitempty"`
-	IsPowerSpot    bool   `json:"isPowerSpot,omitempty"`
-	IsSwitching    string `json:"isSwitching,omitempty"`
+	IsSR           bool `json:"isSR,omitempty"`
+	Spikes         int  `json:"spikes,omitempty"`
+	Steelsurge     bool `json:"steelsurge,omitempty"`
+	IsReflect      bool `json:"isReflect,omitempty"`
+	IsLightScreen  bool `json:"isLightScreen,omitempty"`
+	IsAuroraVeil   bool `json:"isAuroraVeil,omitempty"`
+	IsProtected    bool `json:"isProtected,omitempty"`
+	IsSeeded       bool `json:"isSeeded,omitempty"`
+	IsNightmared   bool `json:"isNightmared,omitempty"`
+	IsSaltCured    bool `json:"isSaltCured,omitempty"`
+	IsForesight    bool `json:"isForesight,omitempty"`
+	IsCharge       bool `json:"isCharge,omitempty"`
+	IsFireBoost    bool `json:"isFireBoost,omitempty"`
+	IsTailwind     bool `json:"isTailwind,omitempty"`
+	IsHelpingHand  bool `json:"isHelpingHand,omitempty"`
+	IsFlowerGift   bool `json:"isFlowerGift,omitempty"`
+	IsPowerTrick   bool `json:"isPowerTrick,omitempty"`
+	IsSteelySpirit bool `json:"isSteelySpirit,omitempty"`
+	IsFriendGuard  bool `json:"isFriendGuard,omitempty"`
+	IsBattery      bool `json:"isBattery,omitempty"`
+	IsPowerSpot    bool `json:"isPowerSpot,omitempty"`
+	IsSwitching    int  `json:"isSwitching,omitempty"`
 }
 
 type FieldCalcInput struct {
-	GameType        string     `json:"gameType,omitempty"`
-	Weather         string     `json:"weather,omitempty"`
-	Terrain         string     `json:"terrain,omitempty"`
+	GameType        int        `json:"gameType,omitempty"`
+	Weather         int        `json:"weather,omitempty"`
+	Terrain         int        `json:"terrain,omitempty"`
 	IsGravity       bool       `json:"isGravity,omitempty"`
 	IsMagicRoom     bool       `json:"isMagicRoom,omitempty"`
 	IsWonderRoom    bool       `json:"isWonderRoom,omitempty"`
@@ -216,34 +216,100 @@ type DamageCalcResult struct {
 	Breakdown     DamageBreakdown `json:"breakdown"`
 }
 
-// ── Engine Request Input Maps & Internal Resolution Types ──
+// ── Battle Numeric Enum Codes (aligned 1:1 with frontend/shared-types/src/constants.ts) ──
 
-var typeZhToEn = map[string]string{
-	"一般": "Normal", "火": "Fire", "水": "Water", "电": "Electric",
-	"草": "Grass", "冰": "Ice", "格斗": "Fighting", "毒": "Poison",
-	"地面": "Ground", "飞行": "Flying", "超能力": "Psychic", "虫": "Bug",
-	"岩石": "Rock", "幽灵": "Ghost", "龙": "Dragon", "恶": "Dark",
-	"钢": "Steel", "妖精": "Fairy", "星晶": "Stellar",
+const (
+	BattleTypeStellar     = 99 // Stellar (星晶)
+	BattleBoostedStatAuto = 99 // auto-select highest stat
+
+	BattleGameTypeSingles = 1 // Singles (单打)
+	BattleGameTypeDoubles = 2 // Doubles (双打)
+
+	BattleSwitchingIn  = 1 // switching in (换入)
+	BattleSwitchingOut = 2 // switching out (换出)
+
+	BattleStatusTox = 4 // badly poisoned (剧毒)
+)
+
+type battleTypeDef struct {
+	en string
+	zh string
 }
 
-var moveCategoryZhToEn = map[string]string{
-	"物理": "Physical", "特殊": "Special", "变化": "Status",
+// Single source of truth for numeric type IDs (1..18 + 99 Stellar) -> English/Chinese names.
+var battleTypeDefs = map[int]battleTypeDef{
+	1:                 {en: "Normal", zh: "一般"},
+	2:                 {en: "Fire", zh: "火"},
+	3:                 {en: "Water", zh: "水"},
+	4:                 {en: "Electric", zh: "电"},
+	5:                 {en: "Grass", zh: "草"},
+	6:                 {en: "Ice", zh: "冰"},
+	7:                 {en: "Fighting", zh: "格斗"},
+	8:                 {en: "Poison", zh: "毒"},
+	9:                 {en: "Ground", zh: "地面"},
+	10:                {en: "Flying", zh: "飞行"},
+	11:                {en: "Psychic", zh: "超能力"},
+	12:                {en: "Bug", zh: "虫"},
+	13:                {en: "Rock", zh: "岩石"},
+	14:                {en: "Ghost", zh: "幽灵"},
+	15:                {en: "Dragon", zh: "龙"},
+	16:                {en: "Dark", zh: "恶"},
+	17:                {en: "Steel", zh: "钢"},
+	18:                {en: "Fairy", zh: "妖精"},
+	BattleTypeStellar: {en: "Stellar", zh: "星晶"},
 }
 
-var weatherKeyToEn = map[string]string{
-	"sun": "Sun", "rain": "Rain", "sand": "Sand", "snow": "Snow", "hail": "Hail",
-	"harshSunlight": "Harsh Sunshine", "heavyRain": "Heavy Rain", "strongWinds": "Strong Winds",
+var battleMoveCategoryEn = map[int]string{
+	1: "Physical",
+	2: "Special",
+	3: "Status",
 }
 
-var terrainKeyToEn = map[string]string{
-	"electric": "Electric", "grassy": "Grassy", "misty": "Misty", "psychic": "Psychic",
+var battleWeatherEn = map[int]string{
+	1: "Sun",
+	2: "Rain",
+	3: "Sand",
+	4: "Snow",
+	5: "Harsh Sunshine",
+	6: "Heavy Rain",
+	7: "Strong Winds",
+	8: "Hail",
 }
 
-var statusMap = map[string]string{
-	"burn": "brn", "paralysis": "par", "poison": "psn",
-	"sleep": "slp", "freeze": "frz", "tox": "tox",
-	"brn": "brn", "par": "par", "psn": "psn", "slp": "slp", "frz": "frz",
-	"烧伤": "brn", "麻痹": "par", "中毒": "psn", "剧毒": "tox", "睡眠": "slp", "冰冻": "frz",
+var battleTerrainEn = map[int]string{
+	1: "Electric",
+	2: "Grassy",
+	3: "Misty",
+	4: "Psychic",
+}
+
+var battleStatusEn = map[int]string{
+	1:               "brn",
+	2:               "par",
+	3:               "psn",
+	BattleStatusTox: "tox",
+	5:               "slp",
+	6:               "frz",
+}
+
+var battleGenderEn = map[int]string{
+	1: "M",
+	2: "F",
+	3: "N",
+}
+
+var battleBoostedStatEn = map[int]string{
+	2:                     "atk",
+	3:                     "def",
+	4:                     "spa",
+	5:                     "spd",
+	6:                     "spe",
+	BattleBoostedStatAuto: "auto",
+}
+
+var battleSwitchingEn = map[int]string{
+	BattleSwitchingIn:  "in",
+	BattleSwitchingOut: "out",
 }
 
 type battleEntityNames struct {
@@ -414,8 +480,8 @@ func buildPokemonOpts(poke *PokemonCalcInput, abilityEn, itemEn string) map[stri
 	if itemEn != "" {
 		opts["item"] = itemEn
 	}
-	if poke.Gender != "" {
-		opts["gender"] = poke.Gender
+	if genderEn, ok := battleGenderEn[poke.Gender]; ok {
+		opts["gender"] = genderEn
 	}
 	if evs := poke.EVs.toMap(); evs != nil {
 		opts["evs"] = evs
@@ -429,24 +495,20 @@ func buildPokemonOpts(poke *PokemonCalcInput, abilityEn, itemEn string) map[stri
 	if poke.CurHP != nil {
 		opts["curHP"] = *poke.CurHP
 	}
-	if poke.Status != "" {
-		statusKey := strings.ToLower(strings.TrimSpace(poke.Status))
-		mapped := firstNonEmpty(statusMap[statusKey], statusMap[poke.Status])
-		if mapped != "" {
-			opts["status"] = mapped
-		}
-		if mapped == "tox" {
+	if statusEn, ok := battleStatusEn[poke.Status]; ok {
+		opts["status"] = statusEn
+		if poke.Status == BattleStatusTox {
 			opts["toxicCounter"] = poke.ToxicCounter
 		}
 	}
-	if poke.TeraType != "" {
-		opts["teraType"] = mapOrKey(typeZhToEn, poke.TeraType)
+	if def, ok := battleTypeDefs[poke.TeraType]; ok {
+		opts["teraType"] = def.en
 	}
 	if poke.AlliesFainted != nil {
 		opts["alliesFainted"] = *poke.AlliesFainted
 	}
-	if poke.BoostedStat != "" {
-		opts["boostedStat"] = poke.BoostedStat
+	if bsEn, ok := battleBoostedStatEn[poke.BoostedStat]; ok {
+		opts["boostedStat"] = bsEn
 	}
 	if poke.Overrides != nil {
 		ov := map[string]any{}
@@ -455,9 +517,9 @@ func buildPokemonOpts(poke *PokemonCalcInput, abilityEn, itemEn string) map[stri
 		}
 		if len(poke.Overrides.Types) > 0 {
 			types := make([]string, 0, len(poke.Overrides.Types))
-			for _, t := range poke.Overrides.Types {
-				if t != "" {
-					types = append(types, mapOrKey(typeZhToEn, t))
+			for _, tid := range poke.Overrides.Types {
+				if def, ok := battleTypeDefs[tid]; ok && tid != BattleTypeStellar {
+					types = append(types, def.en)
 				}
 			}
 			if len(types) > 0 {
@@ -498,11 +560,11 @@ func buildMoveOpts(move *MoveCalcInput, attacker *PokemonCalcInput, atkAbilityEn
 		if move.Overrides.BasePower != nil {
 			mo["basePower"] = *move.Overrides.BasePower
 		}
-		if move.Overrides.Type != "" {
-			mo["type"] = mapOrKey(typeZhToEn, move.Overrides.Type)
+		if def, ok := battleTypeDefs[move.Overrides.Type]; ok {
+			mo["type"] = def.en
 		}
-		if move.Overrides.Category != "" {
-			mo["category"] = mapOrKey(moveCategoryZhToEn, move.Overrides.Category)
+		if catEn, ok := battleMoveCategoryEn[move.Overrides.Category]; ok {
+			mo["category"] = catEn
 		}
 		if len(mo) > 0 {
 			moveOpts["overrides"] = mo
@@ -579,8 +641,8 @@ func buildSideOpts(side *SideInput) map[string]any {
 	if side.IsPowerSpot {
 		m["isPowerSpot"] = true
 	}
-	if side.IsSwitching != "" {
-		m["isSwitching"] = side.IsSwitching
+	if swEn, ok := battleSwitchingEn[side.IsSwitching]; ok {
+		m["isSwitching"] = swEn
 	}
 	if len(m) == 0 {
 		return nil
@@ -588,61 +650,19 @@ func buildSideOpts(side *SideInput) map[string]any {
 	return m
 }
 
-func resolveWeatherEn(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	if w, ok := weatherKeyToEn[raw]; ok {
-		return w
-	}
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "sun":
-		return "Sun"
-	case "rain":
-		return "Rain"
-	case "sand", "sandstorm":
-		return "Sand"
-	case "snow":
-		return "Snow"
-	case "hail":
-		return "Hail"
-	case "harshsunlight", "harsh sunshine", "harsh_sunlight":
-		return "Harsh Sunshine"
-	case "heavyrain", "heavy rain", "heavy_rain":
-		return "Heavy Rain"
-	case "strongwinds", "strong winds", "strong_winds":
-		return "Strong Winds"
-	default:
-		return ""
-	}
-}
-
-func resolveTerrainEn(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	if t, ok := terrainKeyToEn[raw]; ok {
-		return t
-	}
-	if t, ok := terrainKeyToEn[strings.ToLower(strings.TrimSpace(raw))]; ok {
-		return t
-	}
-	return ""
-}
-
 func buildFieldOpts(field *FieldCalcInput) (map[string]any, bool) {
 	fieldOpts := map[string]any{"gameType": "Singles"}
 	if field == nil {
 		return fieldOpts, false
 	}
-	isDoubles := strings.EqualFold(field.GameType, "doubles")
+	isDoubles := field.GameType == BattleGameTypeDoubles
 	if isDoubles {
 		fieldOpts["gameType"] = "Doubles"
 	}
-	if w := resolveWeatherEn(field.Weather); w != "" {
+	if w, ok := battleWeatherEn[field.Weather]; ok {
 		fieldOpts["weather"] = w
 	}
-	if t := resolveTerrainEn(field.Terrain); t != "" {
+	if t, ok := battleTerrainEn[field.Terrain]; ok {
 		fieldOpts["terrain"] = t
 	}
 	fieldOpts["isGravity"] = field.IsGravity
