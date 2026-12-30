@@ -3,7 +3,7 @@
 > **权威来源**：路由与状态码以 `backend/internal/api/` 为准，响应字段以 `backend/internal/service/` 的 JSON tag 与 `backend/internal/battle/types.go` 为准。
 > 本文是前后端联调的接口约定。架构分层与部署见 [`overview.md`](./overview.md)，表结构见 [`database.md`](./database.md)。
 
-实现落点：`backend/internal/api/server.go`（路由与中间件）、`handler_*.go`、`image_proxy.go`、`backend/internal/service/`（DTO）、`backend/cmd/api/main.go`（组合根）。
+实现落点：`backend/internal/api/server.go`（路由与中间件）、`handler_*.go`、`rate_limit.go`、`backend/internal/imageproxy/`（图片代理引擎）、`backend/internal/service/`（DTO）、`backend/cmd/api/main.go`（组合根）。
 
 ---
 
@@ -682,7 +682,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 **Query**：`url`（必填，原始图片 URL，需 URL 编码）。
 
-约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅 80/443；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。代理会规范化剥离 52Poké 静态图 URL 的 query 与 fragment（防随机参数穿透缓存 DoS）；按客户端 IP 做令牌桶限流（默认 30 req/s，突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配，超限返回 `429`）。响应内容按二进制魔数校验，仅允许安全位图格式（`image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`），拒绝 `image/svg+xml` 与伪造 `Content-Type` 的非图片响应。上游拉取受全局并发信号量限制（默认 `6`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配，超限时按最久修改时间淘汰至 80% 水位）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体，`GET` 流式输出。
+约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅允许与协议匹配的默认端口（`http` 仅空/`:80`，`https` 仅空/`:443`）；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。代理会将合法 URL 规范化为统一 `https` + 小写无端口主机，并剥离 query 与 fragment（消除 `http`/`https`、大小写与随机 `?v=...` 造成的重复缓存与缓存穿透 DoS）；按客户端真实 IP 做有界 O(1) LRU 令牌桶限流（默认 30 req/s，突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配；反向代理信任边界由 `TRUSTED_PROXIES` 控制，默认不信任伪造 `X-Forwarded-For`，超限返回 `429`）。上游回源受全局并发信号量限制（默认 `6`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），同 URL 单飞协程脱离单个调用方 `ctx`（仅全员取消排队时提前放弃，避免首请求取消连坐等待者）；前置拦截超大 `Content-Length`（> 10 MiB）与前 512 字节二进制魔数校验（仅允许安全位图 `image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`，拒绝 `image/svg+xml` 与伪造 `Content-Type`），开启磁盘缓存时直接流式写入同卷临时文件并原子落盘，所有响应统一流式输出。磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配），命中时按 1 小时节流异步刷新 `mtime` 实现伪 LRU，超限时淘汰最久未用文件至 80% 水位并清理超时孤立 `.tmp-*`；对确定性上游 `404`/`410` 提供有界内存负缓存（上限 2048 条、TTL 5 分钟，严禁落盘）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体。
 
 成功：响应体为图片字节（HEAD 无 body）。响应头：
 
@@ -695,7 +695,9 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `X-Content-Type-Options` | `nosniff` |
 | `Cross-Origin-Resource-Policy` | `cross-origin` |
 
-校验失败 `400`，`error` 为 `missing url parameter` / `url is too long` / `invalid url` / `unsupported url scheme` / `userinfo is not allowed in url` / `non-standard port is not allowed` / `host "..." is not allowed`。上游失败时 `error` 为拉取错误，状态码由代理返回。
+错误响应与缓存头：
+- 上游 `404`/`410`（含服务端负缓存命中）：返回 `404` + `Cache-Control: public, max-age=60, s-maxage=300`（边缘短缓存 5 分钟、浏览器 1 分钟，不加 `immutable`）；
+- 校验失败 `400`（`missing url parameter` / `url is too long` / `invalid url` / `unsupported url scheme` / `userinfo is not allowed in url` / `non-standard port is not allowed` / `host "..." is not allowed`）、限流 `429`、上游非图/5xx `502`、排队/请求超时 `504`：一律显式返回 `Cache-Control: no-store`（禁止边缘与浏览器缓存瞬态异常）。
 
 ---
 

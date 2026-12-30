@@ -39,7 +39,8 @@ pokemon-localdex/
 │   │   ├── worker/main.go               纯 Go 定时任务 Worker 入口（Cobra）
 │   │   └── crawler/main.go              Go 爬虫 CLI 入口（Cobra + Colly, 12 个子命令）
 │   └── internal/
-│       ├── api/                         Gin 路由、CORS 白名单、Gzip、图片代理中间件
+│       ├── api/                         Gin 路由、CORS 白名单、Gzip、IP 限流与薄 Handler
+│       ├── imageproxy/                  独立 52Poké 图片代理缓存引擎（零 Gin/DB 依赖，单飞/流式落盘/伪 LRU/负缓存）
 │       ├── worker/                      定时任务插件注册中心、jobs.json 声明式配置与 job_*.go
 │       ├── scheduler/                   通用多任务 Cron 引擎（零业务耦合）
 │       ├── service/                     业务逻辑、跨表内存组装、使用率与 Champions 同步
@@ -108,7 +109,7 @@ pokemon-localdex/
 
 - 基于 **Gin**，纯 API 服务，不托管前端静态文件；未知路径统一返回 JSON `404`。
 - 所有路由同时挂载在根路径 `/` 与 `/api` 前缀下，兼容 Vite dev proxy 与 Cloudflare Pages / 独立 API 域名直连。
-- 内置 `gin-contrib/cors`（支持 `ALLOWED_ORIGINS` 白名单）、`gin-contrib/gzip`、高频 GET `Cache-Control: public, max-age=300` 及 52Poké 防盗链图片代理（`GET /api/image-proxy`，带磁盘缓存）。
+- 内置 `gin-contrib/cors`（支持 `ALLOWED_ORIGINS` 白名单）、`gin-contrib/gzip`、有界 O(1) LRU IP 限流器、高频 GET `Cache-Control: public, max-age=300`，并通过薄 Handler 委托独立无 DB 基础设施包 `backend/internal/imageproxy` 提供 52Poké 防盗链图片代理（`GET` / `HEAD /api/image-proxy`）。
 
 详见 [`api.md`](./api.md)。
 
@@ -183,7 +184,8 @@ Go API Server (Gin, :3030, 内嵌 goja 伤害引擎 + 图片代理)
 | **Go API (`backend/cmd/api`)** | `DATABASE_URL` | PostgreSQL 连接串（必填） |
 | | `HOST` / `PORT` | 监听地址与端口，默认 `0.0.0.0:3030` |
 | | `ALLOWED_ORIGINS` | 逗号分隔 CORS 白名单，默认 `*`（生产建议设为 `https://pokechampdex.win,https://cn.pokechampdex.win,https://pokemon-localdex.pages.dev`） |
-| | `IMAGE_CACHE_DIR` / `IMAGE_CACHE_MAX_MB` | 图片代理磁盘缓存目录（默认 `data/cache/images`）与容量上限（默认 `256` MiB，超限自动按最久修改时间淘汰） |
+| | `TRUSTED_PROXIES` | 逗号分隔可信反向代理 IP/CIDR（代码默认留空即不信任任何代理头，生产 Compose 默认填 Docker 内网段以仅信任 `localdex-edge-net` 中的 Tunnel 与 Caddy） |
+| | `IMAGE_CACHE_DIR` / `IMAGE_CACHE_MAX_MB` | 图片代理磁盘缓存目录（默认 `data/cache/images`）与容量上限（默认 `256` MiB，命中节流刷新 `mtime`，超限按伪 LRU 淘汰至 80% 水位） |
 | | `IMAGE_PROXY_MAX_CONCURRENCY` / `IMAGE_PROXY_RATE_LIMIT` | 图片代理全局上游并发信号量（默认 `6`）与按 IP 限流阈值（默认 `30` req/s） |
 | | `BATTLE_VM_POOL_SIZE` | 有界 `goja` 伤害引擎热 VM 池容量，默认 `1`（范围 `1..8`，1C1G 建议保持 `1`） |
 | | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | PostgreSQL 连接池大小，默认 `10` / `5`（Worker 模板覆盖为 `4` / `2`） |
