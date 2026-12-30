@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +18,9 @@ const (
 	imageProxyNotFoundCacheHdr = "public, max-age=60, s-maxage=300"
 	imageProxyNoStoreCacheHdr  = "no-store"
 	imageProxyCSPHeader        = "default-src 'none'; sandbox"
+	msgImageProxyNotFound      = "upstream image not found"
+	msgImageProxyUpstreamError = "upstream image fetch failed"
+	msgImageProxyTimeout       = "image proxy timeout"
 )
 
 // etagMatches implements RFC 9110 weak comparison for If-None-Match headers,
@@ -71,17 +76,27 @@ func respondImageProxyError(c *gin.Context, statusCode int, msg string) {
 	c.JSON(statusCode, gin.H{"error": msg})
 }
 
-func mapImageProxyErrorStatus(err error) int {
+func mapImageProxyError(err error) (statusCode int, clientMsg string) {
 	switch {
 	case errors.Is(err, imageproxy.ErrInvalidURL):
-		return http.StatusBadRequest
+		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, imageproxy.ErrNotFound):
-		return http.StatusNotFound
+		return http.StatusNotFound, msgImageProxyNotFound
 	case errors.Is(err, imageproxy.ErrTimeout):
-		return http.StatusGatewayTimeout
+		return http.StatusGatewayTimeout, msgImageProxyTimeout
 	default:
-		return http.StatusBadGateway
+		return http.StatusBadGateway, msgImageProxyUpstreamError
 	}
+}
+
+func respondImageProxyResolvedError(c *gin.Context, rawURL string, err error) {
+	statusCode, clientMsg := mapImageProxyError(err)
+	// Log detailed internal/upstream errors server-side while suppressing noisy logs
+	// when the client itself cancelled/disconnected mid-request.
+	if statusCode >= http.StatusBadGateway && !errors.Is(err, context.Canceled) && c.Request.Context().Err() == nil {
+		log.Printf("[ImageProxy] %d (%s): %v", statusCode, truncateLogURI(rawURL, maxLogURIBytes), err)
+	}
+	respondImageProxyError(c, statusCode, clientMsg)
 }
 
 func (s *Server) handleImageProxy(c *gin.Context) {
@@ -93,7 +108,7 @@ func (s *Server) handleImageProxy(c *gin.Context) {
 	rawURL := c.Query("url")
 	res, err := s.imgProxy.Resolve(c.Request.Context(), rawURL)
 	if err != nil {
-		respondImageProxyError(c, mapImageProxyErrorStatus(err), err.Error())
+		respondImageProxyResolvedError(c, rawURL, err)
 		return
 	}
 
@@ -111,23 +126,23 @@ func (s *Server) handleImageProxy(c *gin.Context) {
 		return
 	}
 
-	rc, contentType, err := res.Open()
+	rc, contentType, size, err := res.Open()
 	if err != nil && errors.Is(err, imageproxy.ErrCacheStale) {
 		// Disk entry was evicted or corrupted between Resolve and Open; re-fetch once transparently.
 		res, err = s.imgProxy.Resolve(c.Request.Context(), rawURL)
 		if err == nil {
-			rc, contentType, err = res.Open()
+			rc, contentType, size, err = res.Open()
 		}
 	}
 	if err != nil {
-		respondImageProxyError(c, mapImageProxyErrorStatus(err), err.Error())
+		respondImageProxyResolvedError(c, rawURL, err)
 		return
 	}
 	defer rc.Close()
 
 	setImageProxyResponseHeaders(c, res.ETag)
 	c.Header("Content-Type", contentType)
-	c.Header("Content-Length", strconv.FormatInt(res.Size, 10))
+	c.Header("Content-Length", strconv.FormatInt(size, 10))
 	c.Status(http.StatusOK)
 	_, _ = io.Copy(c.Writer, rc)
 }

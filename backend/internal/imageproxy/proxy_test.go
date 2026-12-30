@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 )
@@ -124,14 +125,14 @@ func TestResolveValidationCachingAndMemoryFallback(t *testing.T) {
 	if seenReferer != referer52Poke || seenURL != "https://s1.52poke.com/wiki/1/10/HOME_001.png" {
 		t.Fatalf("upstream referer=%q url=%q", seenReferer, seenURL)
 	}
-	rc, ct, err := res.Open()
+	rc, ct, size, err := res.Open()
 	if err != nil {
 		t.Fatalf("Open => err %v", err)
 	}
 	body, _ := io.ReadAll(rc)
 	_ = rc.Close()
-	if ct != "image/png" || !bytes.Equal(body, samplePNG) {
-		t.Fatalf("opened ct=%q len=%d", ct, len(body))
+	if ct != "image/png" || size != int64(len(samplePNG)) || !bytes.Equal(body, samplePNG) {
+		t.Fatalf("opened ct=%q size=%d len=%d", ct, size, len(body))
 	}
 
 	// Second call with canonical https URL reuses disk cache.
@@ -178,14 +179,14 @@ func TestResolveValidationCachingAndMemoryFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-memory Resolve => err %v", err)
 	}
-	memRC, memCT, err := memRes.Open()
+	memRC, memCT, memSize, err := memRes.Open()
 	if err != nil {
 		t.Fatalf("in-memory Open => err %v", err)
 	}
 	memBytes, _ := io.ReadAll(memRC)
 	_ = memRC.Close()
-	if memCT != "image/png" || !bytes.Equal(memBytes, samplePNG) {
-		t.Fatalf("in-memory content mismatch: ct=%q len=%d", memCT, len(memBytes))
+	if memCT != "image/png" || memSize != int64(len(samplePNG)) || !bytes.Equal(memBytes, samplePNG) {
+		t.Fatalf("in-memory content mismatch: ct=%q size=%d len=%d", memCT, memSize, len(memBytes))
 	}
 }
 
@@ -213,23 +214,104 @@ func TestNegCacheLRUAndExpiry(t *testing.T) {
 }
 
 func TestBlockedRedirectReturnsUpstreamErrorNotInvalidURL(t *testing.T) {
-	client := newDefaultHTTPClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{
-			StatusCode: http.StatusFound,
-			Header:     http.Header{"Location": []string{"https://evil.example.com/secret.png"}},
-			Body:       io.NopCloser(bytes.NewReader(nil)),
-			Request:    req,
-		}, nil
-	}))
+	// Pass a bare custom *http.Client with nil CheckRedirect to verify New()
+	// unconditionally enforces SSRF redirect validation without mutating the caller's client.
+	customClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Header:     http.Header{"Location": []string{"https://evil.example.com/secret.png"}},
+				Body:       io.NopCloser(bytes.NewReader(nil)),
+				Request:    req,
+			}, nil
+		}),
+	}
 	p := New(Config{
 		CacheDir: t.TempDir(),
-		Client:   client,
+		Client:   customClient,
 	})
+	if customClient.CheckRedirect != nil {
+		t.Fatalf("New() mutated caller's custom *http.Client")
+	}
 	_, err := p.Resolve(context.Background(), "https://s1.52poke.com/wiki/redirect.png")
 	if !errors.Is(err, ErrUpstream) {
 		t.Fatalf("blocked redirect err = %v, want ErrUpstream", err)
 	}
 	if errors.Is(err, ErrInvalidURL) {
 		t.Fatalf("blocked redirect must not unwrap to ErrInvalidURL (would misclassify as HTTP 400): %v", err)
+	}
+}
+
+type fakeTimeoutError struct{}
+
+func (fakeTimeoutError) Error() string   { return "i/o timeout" }
+func (fakeTimeoutError) Timeout() bool   { return true }
+func (fakeTimeoutError) Temporary() bool { return true }
+
+type timeoutBodyReader struct {
+	sentHeader bool
+}
+
+func (r *timeoutBodyReader) Read(p []byte) (int, error) {
+	if !r.sentHeader {
+		r.sentHeader = true
+		n := copy(p, samplePNG)
+		return n, nil
+	}
+	return 0, fakeTimeoutError{}
+}
+
+func TestUpstreamTimeoutClassifiedAsErrTimeout(t *testing.T) {
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/wiki/connect-timeout.png" {
+				return nil, fakeTimeoutError{}
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(&timeoutBodyReader{}),
+			}, nil
+		}),
+	}
+	p := New(Config{CacheDir: t.TempDir(), Client: client})
+
+	if _, err := p.Resolve(context.Background(), "https://s1.52poke.com/wiki/connect-timeout.png"); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("connect timeout err = %v, want ErrTimeout", err)
+	}
+	if _, err := p.Resolve(context.Background(), "https://s1.52poke.com/wiki/read-timeout.png"); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("body read timeout err = %v, want ErrTimeout", err)
+	}
+}
+
+func TestOpenReturnsLiveFileStatSize(t *testing.T) {
+	p := New(Config{
+		CacheDir: t.TempDir(),
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/png"}},
+					Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+				}, nil
+			}),
+		},
+	})
+	res, err := p.Resolve(context.Background(), "https://s1.52poke.com/wiki/statcheck.png")
+	if err != nil {
+		t.Fatalf("Resolve => %v", err)
+	}
+	// Simulate concurrent replacement of the underlying file with larger valid PNG bytes.
+	larger := append(append([]byte(nil), samplePNG...), make([]byte, 32)...)
+	if err := os.WriteFile(res.dataPath, larger, 0o644); err != nil {
+		t.Fatalf("overwrite bin: %v", err)
+	}
+	rc, ct, size, err := res.Open()
+	if err != nil {
+		t.Fatalf("Open => %v", err)
+	}
+	defer rc.Close()
+	if ct != "image/png" || size != int64(len(larger)) {
+		t.Fatalf("Open returned ct=%q size=%d, want image/png size=%d", ct, size, len(larger))
 	}
 }

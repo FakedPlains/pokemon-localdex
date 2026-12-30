@@ -238,6 +238,12 @@ func TestDiskCacheLRUEvictionAndStaleTmpCleanup(t *testing.T) {
 	staleTime := time.Now().Add(-10 * time.Minute)
 	_ = os.Chtimes(staleTmp, staleTime, staleTime)
 
+	orphanCT := filepath.Join(filepath.Dir(pathA), "orphan.ct")
+	if err := os.WriteFile(orphanCT, []byte("image/png"), 0o644); err != nil {
+		t.Fatalf("write orphan ct: %v", err)
+	}
+	_ = os.Chtimes(orphanCT, staleTime, staleTime)
+
 	// Access hot_a to trigger asynchronous pseudo-LRU mtime touch.
 	if _, err := p.Resolve(context.Background(), urls[0]); err != nil {
 		t.Fatalf("hot_a hit => %v", err)
@@ -262,6 +268,9 @@ func TestDiskCacheLRUEvictionAndStaleTmpCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(staleTmp); !os.IsNotExist(err) {
 		t.Fatalf("expected stale .tmp-orphan to be removed, err=%v", err)
+	}
+	if _, err := os.Stat(orphanCT); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan .ct without .bin to be removed, err=%v", err)
 	}
 }
 

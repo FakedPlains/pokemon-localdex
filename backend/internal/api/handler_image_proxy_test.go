@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,8 +13,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/fakedplains/pokemon-localdex/internal/imageproxy"
+	"github.com/gin-gonic/gin"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -291,5 +295,97 @@ func TestImageProxyStaleCacheAutoRefetchAndSingleVaryOrigin(t *testing.T) {
 	}
 	if hits.Load() != 2 {
 		t.Fatalf("upstream hits after corruption self-heal = %d, want 2", hits.Load())
+	}
+}
+
+func TestImageProxyDesensitizedErrorsAndTimeoutMapping(t *testing.T) {
+	mockClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/wiki/timeout.png" {
+				return nil, context.DeadlineExceeded
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(samplePNG)),
+			}, nil
+		}),
+	}
+
+	// Point CacheDir at a regular file so streamToDisk fails with an os.PathError
+	// containing a real local filesystem path, verifying 502 response is desensitized.
+	blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blockingFile, []byte("x"), 0o644); err != nil {
+		t.Fatalf("create blocking file: %v", err)
+	}
+	srv := NewServer(nil, Config{
+		ImageProxy:          imageproxy.New(imageproxy.Config{CacheDir: blockingFile, Client: mockClient}),
+		ImageProxyRateLimit: -1,
+	})
+	h := srv.Handler()
+
+	// 1. 502 must return fixed desensitized message and never leak blockingFile path.
+	rec502 := httptest.NewRecorder()
+	h.ServeHTTP(rec502, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fdiskfail.png", nil))
+	if rec502.Code != http.StatusBadGateway {
+		t.Fatalf("disk error => %d, want 502", rec502.Code)
+	}
+	var body502 map[string]string
+	if err := json.Unmarshal(rec502.Body.Bytes(), &body502); err != nil {
+		t.Fatalf("decode 502 json: %v", err)
+	}
+	if body502["error"] != msgImageProxyUpstreamError || strings.Contains(rec502.Body.String(), "not-a-dir") {
+		t.Fatalf("502 leaked internal details: %s", rec502.Body.String())
+	}
+
+	// 2. Upstream timeout maps to 504 with fixed desensitized message and no-store.
+	rec504 := httptest.NewRecorder()
+	h.ServeHTTP(rec504, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Ftimeout.png", nil))
+	if rec504.Code != http.StatusGatewayTimeout || rec504.Header().Get("Cache-Control") != imageProxyNoStoreCacheHdr {
+		t.Fatalf("timeout => code=%d cc=%q, want 504 + no-store", rec504.Code, rec504.Header().Get("Cache-Control"))
+	}
+	var body504 map[string]string
+	_ = json.Unmarshal(rec504.Body.Bytes(), &body504)
+	if body504["error"] != msgImageProxyTimeout {
+		t.Fatalf("504 error = %q, want %q", body504["error"], msgImageProxyTimeout)
+	}
+}
+
+func TestServerRecoveryWrittenGuardAndTruncateLogURI(t *testing.T) {
+	// 1. UTF-8 safe log URI truncation preserves rune boundaries and strips CR/LF.
+	longZh := "/api/pokemon?q=" + strings.Repeat("皮卡丘", 40) + "\r\ninjected"
+	truncated := truncateLogURI(longZh, 32)
+	if !utf8.ValidString(truncated) {
+		t.Fatalf("truncateLogURI produced invalid UTF-8: %q", truncated)
+	}
+	if !strings.HasSuffix(truncated, "...(truncated)") {
+		t.Fatalf("expected truncation suffix, got %q", truncated)
+	}
+	shortCRLF := "/api/pokemon?q=a\r\nb"
+	if got := truncateLogURI(shortCRLF, 64); strings.ContainsAny(got, "\r\n") {
+		t.Fatalf("expected CR/LF to be sanitized, got %q", got)
+	}
+
+	// 2. Panic after streaming bytes have already been written must not append JSON envelope.
+	srv := NewServer(nil, Config{ImageProxyRateLimit: -1})
+	srv.Engine().GET("/test-stream-panic", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+		_, _ = c.Writer.Write([]byte("BINARY_PREFIX"))
+		panic("mid-stream boom")
+	})
+	srv.Engine().GET("/test-early-panic", func(c *gin.Context) {
+		panic("before-write boom")
+	})
+
+	recStream := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recStream, httptest.NewRequest(http.MethodGet, "/test-stream-panic", nil))
+	if recStream.Body.String() != "BINARY_PREFIX" {
+		t.Fatalf("mid-stream panic corrupted response body: %q", recStream.Body.String())
+	}
+
+	recEarly := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recEarly, httptest.NewRequest(http.MethodGet, "/test-early-panic", nil))
+	if !strings.Contains(recEarly.Body.String(), `"code":50000`) {
+		t.Fatalf("early panic should return JSON envelope 50000, got: %s", recEarly.Body.String())
 	}
 }

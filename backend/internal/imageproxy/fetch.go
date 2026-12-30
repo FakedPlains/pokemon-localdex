@@ -5,9 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 )
+
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func classifyUpstreamReadError(prefix string, err error) error {
+	if isTimeoutError(err) {
+		return newProxyError(ErrTimeout, fmt.Sprintf("%s: %v", prefix, err), err)
+	}
+	return newProxyError(ErrUpstream, fmt.Sprintf("%s: %v", prefix, err), err)
+}
 
 type inflightFetch struct {
 	done chan struct{}
@@ -123,7 +142,7 @@ func (p *Proxy) downloadUpstream(ctx context.Context, key, etag, normalized stri
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, newProxyError(ErrUpstream, fmt.Sprintf("upstream fetch failed: %v", err), err)
+		return nil, classifyUpstreamReadError("upstream fetch failed", err)
 	}
 	defer resp.Body.Close()
 
@@ -146,7 +165,7 @@ func (p *Proxy) downloadUpstream(ctx context.Context, key, etag, normalized stri
 	var headerBuf [512]byte
 	headN, headErr := io.ReadFull(resp.Body, headerBuf[:])
 	if headErr != nil && !errors.Is(headErr, io.EOF) && !errors.Is(headErr, io.ErrUnexpectedEOF) {
-		return nil, newProxyError(ErrUpstream, fmt.Sprintf("read upstream image failed: %v", headErr), headErr)
+		return nil, classifyUpstreamReadError("read upstream image failed", headErr)
 	}
 	if headN == 0 {
 		return nil, newProxyError(ErrUpstream, "upstream returned empty body", nil)
@@ -166,6 +185,9 @@ func (p *Proxy) downloadUpstream(ctx context.Context, key, etag, normalized stri
 	if p.cacheDir != "" {
 		meta, streamErr := p.streamToDisk(key, etag, ct, headerBuf[:headN], resp.Body, hasMore)
 		if streamErr != nil {
+			if isTimeoutError(streamErr) {
+				return nil, newProxyError(ErrTimeout, streamErr.Error(), streamErr)
+			}
 			return nil, newProxyError(ErrUpstream, streamErr.Error(), streamErr)
 		}
 		p.negCache.delete(key)
@@ -182,7 +204,7 @@ func (p *Proxy) readIntoMemory(key, etag, ct string, head []byte, body io.Reader
 		remainLimit := int64(MaxImageBytes) - int64(len(head)) + 1
 		rest, err := io.ReadAll(io.LimitReader(body, remainLimit))
 		if err != nil {
-			return nil, newProxyError(ErrUpstream, fmt.Sprintf("read upstream image failed: %v", err), err)
+			return nil, classifyUpstreamReadError("read upstream image failed", err)
 		}
 		data = append(data, rest...)
 		if len(data) > MaxImageBytes {

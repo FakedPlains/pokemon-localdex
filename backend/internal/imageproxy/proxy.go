@@ -104,51 +104,62 @@ type Result struct {
 	data     []byte
 }
 
-// Open returns a streaming reader and magic-verified Content-Type for the resolved image.
-// For disk-backed results it sniffs only the leading 512 bytes before seeking back to 0,
-// avoiding whole-file heap allocations.
-func (r *Result) Open() (io.ReadCloser, string, error) {
+func (r *Result) removeCorruptFiles() {
+	// Remove .ct metadata before .bin data so concurrent peekDiskCache calls stop
+	// observing the entry before the payload file disappears.
+	if r.metaPath != "" {
+		_ = os.Remove(r.metaPath)
+	}
+	if r.dataPath != "" {
+		_ = os.Remove(r.dataPath)
+	}
+}
+
+// Open returns a streaming reader, magic-verified Content-Type, and exact byte size
+// for the resolved image. For disk-backed results it validates f.Stat() and sniffs
+// only the leading 512 bytes before seeking back to 0, guaranteeing Content-Length
+// matches the opened file descriptor without whole-file heap allocations.
+func (r *Result) Open() (io.ReadCloser, string, int64, error) {
 	if r == nil {
-		return nil, "", newProxyError(ErrUpstream, "empty image result", nil)
+		return nil, "", 0, newProxyError(ErrUpstream, "empty image result", nil)
 	}
 	if r.dataPath != "" {
 		f, err := os.Open(r.dataPath)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				return nil, "", newProxyError(ErrCacheStale, "cached image evicted", err)
+				return nil, "", 0, newProxyError(ErrCacheStale, "cached image evicted", err)
 			}
-			return nil, "", newProxyError(ErrUpstream, "failed to read cached image", err)
+			return nil, "", 0, newProxyError(ErrUpstream, "failed to read cached image", err)
+		}
+		info, statErr := f.Stat()
+		if statErr != nil || info.IsDir() || info.Size() <= 0 || info.Size() > MaxImageBytes {
+			_ = f.Close()
+			r.removeCorruptFiles()
+			return nil, "", 0, newProxyError(ErrCacheStale, "cached image size invalid", statErr)
 		}
 		var header [512]byte
 		n, readErr := f.Read(header[:])
 		if n == 0 || (readErr != nil && !errors.Is(readErr, io.EOF)) {
 			_ = f.Close()
 			if n == 0 && (readErr == nil || errors.Is(readErr, io.EOF)) {
-				_ = os.Remove(r.dataPath)
-				if r.metaPath != "" {
-					_ = os.Remove(r.metaPath)
-				}
-				return nil, "", newProxyError(ErrCacheStale, "cached image is empty", nil)
+				r.removeCorruptFiles()
+				return nil, "", 0, newProxyError(ErrCacheStale, "cached image is empty", nil)
 			}
-			return nil, "", newProxyError(ErrUpstream, "failed to read cached image", readErr)
+			return nil, "", 0, newProxyError(ErrUpstream, "failed to read cached image", readErr)
 		}
 		detected, ok := detectSafeContentType(header[:n])
 		if !ok {
 			_ = f.Close()
-			// Remove corrupted cache files so callers can immediately re-fetch cleanly.
-			_ = os.Remove(r.dataPath)
-			if r.metaPath != "" {
-				_ = os.Remove(r.metaPath)
-			}
-			return nil, "", newProxyError(ErrCacheStale, "cached image failed content verification", nil)
+			r.removeCorruptFiles()
+			return nil, "", 0, newProxyError(ErrCacheStale, "cached image failed content verification", nil)
 		}
 		if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
 			_ = f.Close()
-			return nil, "", newProxyError(ErrUpstream, "failed to seek cached image", seekErr)
+			return nil, "", 0, newProxyError(ErrUpstream, "failed to seek cached image", seekErr)
 		}
-		return f, detected, nil
+		return f, detected, info.Size(), nil
 	}
-	return io.NopCloser(bytes.NewReader(r.data)), r.ContentType, nil
+	return io.NopCloser(bytes.NewReader(r.data)), r.ContentType, int64(len(r.data)), nil
 }
 
 // Proxy fetches, validates, deduplicates, and caches whitelisted 52Poke static images.
@@ -203,6 +214,19 @@ func resolveMaxCacheBytes(override int64) int64 {
 	return int64(defaultMaxCacheMB) << 20
 }
 
+func validateRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 3 {
+		return errors.New("too many redirects")
+	}
+	if _, err := ValidateURL(req.URL.String()); err != nil {
+		// Format as plain string so client-level ErrInvalidURL does not leak into
+		// upstream transport errors and misclassify blocked redirects as HTTP 400.
+		return fmt.Errorf("redirect blocked: %s", err.Error())
+	}
+	applyUpstreamHeaders(req)
+	return nil
+}
+
 func newDefaultHTTPClient(transport http.RoundTripper) *http.Client {
 	if transport == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
@@ -212,30 +236,39 @@ func newDefaultHTTPClient(transport http.RoundTripper) *http.Client {
 		transport = t
 	}
 	return &http.Client{
-		Timeout:   defaultUpstreamTimeout,
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("too many redirects")
-			}
-			if _, err := ValidateURL(req.URL.String()); err != nil {
-				// Format as plain string so client-level ErrInvalidURL does not leak into
-				// upstream transport errors and misclassify blocked redirects as HTTP 400.
-				return fmt.Errorf("redirect blocked: %s", err.Error())
-			}
-			applyUpstreamHeaders(req)
-			return nil
-		},
+		Timeout:       defaultUpstreamTimeout,
+		Transport:     transport,
+		CheckRedirect: validateRedirect,
 	}
+}
+
+func wrapHTTPClient(custom *http.Client) *http.Client {
+	if custom == nil {
+		return newDefaultHTTPClient(nil)
+	}
+	// Shallow-copy caller's http.Client to avoid mutating shared caller state while
+	// unconditionally enforcing redirect SSRF host/port whitelist & hop cap.
+	cloned := *custom
+	if cloned.Timeout <= 0 {
+		cloned.Timeout = defaultUpstreamTimeout
+	}
+	origCheck := cloned.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := validateRedirect(req, via); err != nil {
+			return err
+		}
+		if origCheck != nil {
+			return origCheck(req, via)
+		}
+		return nil
+	}
+	return &cloned
 }
 
 // New constructs a Proxy with bounded upstream concurrency, disk LRU pruning, and
 // an in-memory negative cache for upstream 404/410 responses.
 func New(cfg Config) *Proxy {
-	client := cfg.Client
-	if client == nil {
-		client = newDefaultHTTPClient(nil)
-	}
+	client := wrapHTTPClient(cfg.Client)
 	conc := resolveMaxConcurrency(cfg.MaxConcurrency)
 	return &Proxy{
 		cacheDir:         strings.TrimSpace(cfg.CacheDir),

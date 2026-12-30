@@ -3,9 +3,12 @@ package api
 import (
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fakedplains/pokemon-localdex/internal/imageproxy"
 	"github.com/fakedplains/pokemon-localdex/internal/service"
@@ -18,7 +21,10 @@ const (
 	maxJSONRequestBodyBytes = 2 << 20 // 2 MiB
 	maxListLimit            = 200
 	maxResolveArrayItems    = 200
+	maxLogURIBytes          = 256
 )
+
+var setGinModeOnce sync.Once
 
 type Server struct {
 	svc             *service.Service
@@ -62,7 +68,9 @@ func normalizeAllowedOrigins(raw []string) []string {
 }
 
 func NewServer(svc *service.Service, cfg Config) *Server {
-	gin.SetMode(gin.ReleaseMode)
+	setGinModeOnce.Do(func() {
+		gin.SetMode(gin.ReleaseMode)
+	})
 	engine := gin.New()
 	trusted := normalizeTrustedProxies(cfg.TrustedProxies)
 	if len(trusted) == 0 {
@@ -75,12 +83,21 @@ func NewServer(svc *service.Service, cfg Config) *Server {
 		log.Printf("[API] Warning: invalid TRUSTED_PROXIES %v (%v); falling back to trusting none", trusted, err)
 		_ = engine.SetTrustedProxies(nil)
 	}
+	// Mount requestLogger outside CustomRecovery so panicked requests still emit
+	// standard access logs with status code and duration.
+	engine.Use(requestLoggerMiddleware())
 	engine.Use(gin.CustomRecovery(func(c *gin.Context, recovered any) {
-		log.Printf("[API] panic recovered (%s %s): %v", c.Request.Method, c.Request.URL.RequestURI(), recovered)
-		respondFail(c, CodeInternalError, msgInternalError)
+		log.Printf("[API] panic recovered (%s %s): %v",
+			c.Request.Method,
+			truncateLogURI(c.Request.URL.RequestURI(), maxLogURIBytes),
+			recovered,
+		)
+		// Never append a JSON error envelope after streaming binary bytes have already started.
+		if !c.Writer.Written() {
+			respondFail(c, CodeInternalError, msgInternalError)
+		}
 		c.Abort()
 	}))
-	engine.Use(requestLoggerMiddleware())
 	engine.Use(maxBodyBytesMiddleware(maxJSONRequestBodyBytes))
 
 	corsCfg := cors.Config{
@@ -108,7 +125,9 @@ func NewServer(svc *service.Service, cfg Config) *Server {
 
 	imgProxy := cfg.ImageProxy
 	if imgProxy == nil {
-		imgProxy = imageproxy.New(imageproxy.Config{})
+		imgProxy = imageproxy.New(imageproxy.Config{
+			CacheDir: strings.TrimSpace(os.Getenv("IMAGE_CACHE_DIR")),
+		})
 	}
 	s := &Server{
 		svc:             svc,
@@ -233,6 +252,23 @@ func clampOffset(offset int) int {
 	return offset
 }
 
+func truncateLogURI(raw string, maxBytes int) string {
+	clean := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' {
+			return ' '
+		}
+		return r
+	}, raw)
+	if maxBytes <= 0 || len(clean) <= maxBytes {
+		return clean
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(clean[cut]) {
+		cut--
+	}
+	return clean[:cut] + "...(truncated)"
+}
+
 func requestLoggerMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
@@ -241,7 +277,7 @@ func requestLoggerMiddleware() gin.HandlerFunc {
 		if path != "/health" && path != "/api/health" {
 			log.Printf("[API] %s %s %d %s",
 				c.Request.Method,
-				c.Request.URL.RequestURI(),
+				truncateLogURI(c.Request.URL.RequestURI(), maxLogURIBytes),
 				c.Writer.Status(),
 				time.Since(start).Round(time.Microsecond),
 			)

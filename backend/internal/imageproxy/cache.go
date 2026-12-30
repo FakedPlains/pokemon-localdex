@@ -240,6 +240,15 @@ func (p *Proxy) PruneDiskCache() {
 			}
 			return nil
 		}
+		if strings.HasSuffix(name, ".ct") {
+			binPath := strings.TrimSuffix(path, ".ct") + ".bin"
+			if _, statErr := os.Stat(binPath); os.IsNotExist(statErr) {
+				if info, infoErr := d.Info(); infoErr == nil && info.ModTime().Before(staleTmpCutoff) {
+					_ = os.Remove(path)
+				}
+			}
+			return nil
+		}
 		if !strings.HasSuffix(name, ".bin") {
 			return nil
 		}
@@ -269,6 +278,8 @@ func (p *Proxy) PruneDiskCache() {
 
 	// Pass 1: prefer evicting entries older than recentProtectAge so files that just
 	// finished streaming to disk are never deleted before in-flight waiters open them.
+	// Always remove .ct metadata before .bin payload (reverse of commit order) so
+	// concurrent readers stop seeing the entry before the payload vanishes.
 	var recent []diskEntry
 	for _, e := range entries {
 		if totalSize <= targetBytes {
@@ -278,8 +289,8 @@ func (p *Proxy) PruneDiskCache() {
 			recent = append(recent, e)
 			continue
 		}
-		_ = os.Remove(e.dataPath)
 		_ = os.Remove(e.metaPath)
+		_ = os.Remove(e.dataPath)
 		totalSize -= e.size
 	}
 	// Pass 2: if disk usage still exceeds hard maxCacheBytes (e.g. tiny cap or burst
@@ -289,8 +300,8 @@ func (p *Proxy) PruneDiskCache() {
 			if totalSize <= targetBytes {
 				break
 			}
-			_ = os.Remove(e.dataPath)
 			_ = os.Remove(e.metaPath)
+			_ = os.Remove(e.dataPath)
 			totalSize -= e.size
 		}
 	}
