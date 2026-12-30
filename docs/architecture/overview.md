@@ -39,7 +39,8 @@ pokemon-localdex/
 │   │   ├── worker/main.go               纯 Go 定时任务 Worker 入口（Cobra）
 │   │   └── crawler/main.go              Go 爬虫 CLI 入口（Cobra + Colly, 12 个子命令）
 │   └── internal/
-│       ├── api/                         Gin 路由、CORS 白名单、Gzip、图片代理中间件
+│       ├── api/                         Gin 路由、CORS 白名单、Gzip、IP 限流与薄 Handler
+│       ├── imageproxy/                  独立 52Poké 图片代理缓存引擎（零 Gin/DB 依赖，单飞/流式落盘/伪 LRU/负缓存）
 │       ├── worker/                      定时任务插件注册中心、jobs.json 声明式配置与 job_*.go
 │       ├── scheduler/                   通用多任务 Cron 引擎（零业务耦合）
 │       ├── service/                     业务逻辑、跨表内存组装、使用率与 Champions 同步
@@ -108,7 +109,7 @@ pokemon-localdex/
 
 - 基于 **Gin**，纯 API 服务，不托管前端静态文件；未知路径统一返回 JSON `404`。
 - 所有路由同时挂载在根路径 `/` 与 `/api` 前缀下，兼容 Vite dev proxy 与 Cloudflare Pages / 独立 API 域名直连。
-- 内置 `gin-contrib/cors`（支持 `ALLOWED_ORIGINS` 白名单）、`gin-contrib/gzip`、高频 GET `Cache-Control: public, max-age=300` 及 52Poké 防盗链图片代理（`GET /api/image-proxy`，带磁盘缓存）。
+- 内置 `gin-contrib/cors`（支持 `ALLOWED_ORIGINS` 白名单）、`gin-contrib/gzip`、有界 O(1) LRU IP 限流器、高频 GET `Cache-Control: public, max-age=300`，并通过薄 Handler 委托独立无 DB 基础设施包 `backend/internal/imageproxy` 提供 52Poké 防盗链图片代理（`GET` / `HEAD /api/image-proxy`）。
 
 详见 [`api.md`](./api.md)。
 

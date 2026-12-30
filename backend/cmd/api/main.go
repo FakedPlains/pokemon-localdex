@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/api"
+	"github.com/fakedplains/pokemon-localdex/internal/imageproxy"
 	"github.com/fakedplains/pokemon-localdex/internal/service"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
@@ -53,8 +54,11 @@ func main() {
 			}
 			warmupCancel()
 
+			imgProxy := imageproxy.New(imageproxy.Config{
+				CacheDir: imageCacheDir,
+			})
 			srv := api.NewServer(svc, api.Config{
-				ImageCacheDir:  imageCacheDir,
+				ImageProxy:     imgProxy,
 				AllowedOrigins: strings.Split(allowedOrigins, ","),
 				TrustedProxies: strings.Split(trustedProxies, ","),
 			})

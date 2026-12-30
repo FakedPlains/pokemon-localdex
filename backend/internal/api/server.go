@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fakedplains/pokemon-localdex/internal/imageproxy"
 	"github.com/fakedplains/pokemon-localdex/internal/service"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-contrib/gzip"
@@ -20,19 +21,17 @@ const (
 )
 
 type Server struct {
-	svc      *service.Service
-	imgProxy *imageProxy
-	engine   *gin.Engine
+	svc             *service.Service
+	imgProxy        *imageproxy.Proxy
+	imgProxyLimiter *ipRateLimiter
+	engine          *gin.Engine
 }
 
 type Config struct {
-	ImageCacheDir            string
-	ImageProxyClient         *http.Client
-	ImageProxyMaxConcurrency int
-	ImageCacheMaxBytes       int64
-	ImageProxyRateLimit      int // requests/sec per IP; 0 uses env/default, <0 disables
-	AllowedOrigins           []string
-	TrustedProxies           []string // CIDR/IP list for Gin SetTrustedProxies; empty disables proxy header trust
+	ImageProxy          *imageproxy.Proxy // optional; nil creates a default env-configured proxy
+	ImageProxyRateLimit int               // requests/sec per IP; 0 uses env/default, <0 disables
+	AllowedOrigins      []string
+	TrustedProxies      []string // CIDR/IP list for Gin SetTrustedProxies; empty disables proxy header trust
 }
 
 func normalizeTrustedProxies(raw []string) []string {
@@ -107,10 +106,15 @@ func NewServer(svc *service.Service, cfg Config) *Server {
 		}),
 	))
 
+	imgProxy := cfg.ImageProxy
+	if imgProxy == nil {
+		imgProxy = imageproxy.New(imageproxy.Config{})
+	}
 	s := &Server{
-		svc:      svc,
-		imgProxy: newImageProxy(cfg.ImageCacheDir, cfg.ImageProxyClient, cfg.ImageProxyMaxConcurrency, cfg.ImageCacheMaxBytes, cfg.ImageProxyRateLimit),
-		engine:   engine,
+		svc:             svc,
+		imgProxy:        imgProxy,
+		imgProxyLimiter: newIPRateLimiter(resolveImageProxyRateLimit(cfg.ImageProxyRateLimit)),
+		engine:          engine,
 	}
 	s.registerRoutes()
 	return s

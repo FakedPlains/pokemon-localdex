@@ -3,7 +3,7 @@
 > **权威来源**：路由与状态码以 `backend/internal/api/` 为准，响应字段以 `backend/internal/service/` 的 JSON tag 与 `backend/internal/battle/types.go` 为准。
 > 本文是前后端联调的接口约定。架构分层与部署见 [`overview.md`](./overview.md)，表结构见 [`database.md`](./database.md)。
 
-实现落点：`backend/internal/api/server.go`（路由与中间件）、`handler_*.go`、`image_proxy.go`、`backend/internal/service/`（DTO）、`backend/cmd/api/main.go`（组合根）。
+实现落点：`backend/internal/api/server.go`（路由与中间件）、`handler_*.go`、`rate_limit.go`、`backend/internal/imageproxy/`（图片代理引擎）、`backend/internal/service/`（DTO）、`backend/cmd/api/main.go`（组合根）。
 
 ---
 

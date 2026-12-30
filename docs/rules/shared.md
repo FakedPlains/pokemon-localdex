@@ -153,6 +153,8 @@ Parser 之间共用文本、URL 和形态名规则。新解析逻辑先调用这
 
 伤害计算入口：`battle.CalculateDamage`（单条）、`battle.CalculateDamageBatch`（批量，≤64 条，复用单热 VM 槽位）、`battle.Warmup`（启动预热）与 `battle.ConfigurePool`（有界 VM 池容量配置）。不要绕过它们直接调 goja。
 
+图片代理引擎入口（`backend/internal/imageproxy`）：`imageproxy.New`（构造代理实例）、`Proxy.Resolve`（URL 校验规范化 + 磁盘/负缓存 + 单飞回源）、`Result.Open`（流式打开并校验前 512B 位图魔数）、`imageproxy.ValidateURL`（SSRF 白名单与规范化）。不要在 `internal/api` 或其他包重复实现 52Poké 图片拉取与磁盘缓存逻辑。
+
 ---
 
 ## 六、共享类型与常量（`frontend/shared-types/src`）
