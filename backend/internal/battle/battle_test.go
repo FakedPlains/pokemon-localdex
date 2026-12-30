@@ -353,7 +353,7 @@ func TestUpstreamSyncChampionsGmaxCurHPAndImmunity(t *testing.T) {
 		MoveNameEn:   "Last Respects",
 	})
 	if err != nil || lrFive.RawDesc.MoveBP != 300 || lrFive.Max <= lrBase.Max {
-		t.Fatalf("Last Respects 5 allies fainted expected 300 BP > base, got bp=%d max=%d (base=%d) err=%v", lrFive.RawDesc.MoveBP, lrFive.Max, lrBase.Max, err)
+		t.Fatalf("Last Respects 5 allies fainted expected 300 BP > base, got bp=%v max=%d (base=%d) err=%v", lrFive.RawDesc.MoveBP, lrFive.Max, lrBase.Max, err)
 	}
 
 	// 2. Partial curHP must keep defenderHp == maxHP (not originalCurHP) so percentages match fullDesc()
@@ -443,5 +443,121 @@ func TestUpstreamSyncChampionsGmaxCurHPAndImmunity(t *testing.T) {
 	if err != nil || !chargedElec.RawDesc.IsCharge || chargedElec.Max <= baseElec.Max {
 		t.Fatalf("Charged Thunderbolt expected isCharge=true and higher damage, got isCharge=%v max=%d base=%d err=%v",
 			chargedElec.RawDesc.IsCharge, chargedElec.Max, baseElec.Max, err)
+	}
+}
+
+func TestEngineExtendedResultFields(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Drain move exposes Recovery, AttackerHP, DefenderCurHP, DefenderAtFullHP, MovePower
+	drainRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Venusaur",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}},
+		DefNameEn:    "Blastoise",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Giga Drain",
+	})
+	if err != nil {
+		t.Fatalf("Giga Drain eval failed: %v", err)
+	}
+	if drainRes.AttackerHP <= 0 || drainRes.DefenderCurHP != drainRes.DefenderHP || !drainRes.DefenderAtFullHP {
+		t.Fatalf("unexpected HP metadata: atkHP=%d defHP=%d defCurHP=%d full=%v",
+			drainRes.AttackerHP, drainRes.DefenderHP, drainRes.DefenderCurHP, drainRes.DefenderAtFullHP)
+	}
+	if drainRes.MovePower != 75 {
+		t.Fatalf("expected Giga Drain movePower=75, got %v", drainRes.MovePower)
+	}
+	if drainRes.Recovery == nil || drainRes.Recovery.Min <= 0 || drainRes.Recovery.Max < drainRes.Recovery.Min || drainRes.Recovery.MinPercent <= 0 {
+		t.Fatalf("expected positive Recovery for Giga Drain, got %+v", drainRes.Recovery)
+	}
+
+	// 2. Recoil move exposes Recoil, suppressed by Rock Head
+	recoilRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Charizard",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}},
+		DefNameEn:    "Blastoise",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Flare Blitz",
+	})
+	if err != nil {
+		t.Fatalf("Flare Blitz eval failed: %v", err)
+	}
+	if recoilRes.Recoil == nil || recoilRes.Recoil.Kind != "recoil" || recoilRes.Recoil.Min <= 0 || recoilRes.Recoil.MinPercent <= 0 {
+		t.Fatalf("expected positive Recoil for Flare Blitz, got %+v", recoilRes.Recoil)
+	}
+	rockHeadRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Aerodactyl",
+		AttackerOpts: map[string]any{"level": 50, "ability": "Rock Head"},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Double-Edge",
+	})
+	if err != nil {
+		t.Fatalf("Rock Head eval failed: %v", err)
+	}
+	if rockHeadRes.Recoil != nil {
+		t.Fatalf("expected nil Recoil with Rock Head, got %+v", rockHeadRes.Recoil)
+	}
+
+	// 3. Crash damage normalizes accurately to 50% (working around upstream desc.ts 24/50 swap)
+	crashRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Medicham",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Blastoise",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "High Jump Kick",
+	})
+	if err != nil {
+		t.Fatalf("High Jump Kick eval failed: %v", err)
+	}
+	if crashRes.Recoil == nil || crashRes.Recoil.Kind != "crash" || crashRes.Recoil.MinPercent != 50 || crashRes.Recoil.MaxPercent != 50 {
+		t.Fatalf("expected 50%% crash Recoil, got %+v", crashRes.Recoil)
+	}
+
+	// 4. Dynamic movePower (Knock Off vs item = 97 BP), Hazards, EOT, and partial curHP
+	knockRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Weavile",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash", "curHP": 100},
+		MoveNameEn:   "Knock Off",
+		FieldOpts: map[string]any{
+			"weather":      "Sand",
+			"defenderSide": map[string]any{"isSR": true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Knock Off hazard/EOT eval failed: %v", err)
+	}
+	if knockRes.MovePower != 97.5 {
+		t.Fatalf("expected Knock Off boosted movePower=97.5, got %v", knockRes.MovePower)
+	}
+	if knockRes.DefenderCurHP != 100 || knockRes.DefenderAtFullHP {
+		t.Fatalf("expected partial curHP=100 atFull=false, got curHP=%d full=%v", knockRes.DefenderCurHP, knockRes.DefenderAtFullHP)
+	}
+	if knockRes.HazardDamage <= 0 || knockRes.EotDamage >= 0 {
+		t.Fatalf("expected SR HazardDamage>0 and Sand EotDamage<0, got hazard=%d eot=%d", knockRes.HazardDamage, knockRes.EotDamage)
+	}
+
+	// Heavy-Duty Boots negates Stealth Rock hazard damage
+	bootsRes, err := Eval(ctx, EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Weavile",
+		AttackerOpts: map[string]any{"level": 50},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50, "item": "Heavy-Duty Boots"},
+		MoveNameEn:   "Ice Shard",
+		FieldOpts:    map[string]any{"defenderSide": map[string]any{"isSR": true}},
+	})
+	if err != nil {
+		t.Fatalf("Heavy-Duty Boots eval failed: %v", err)
+	}
+	if bootsRes.HazardDamage != 0 {
+		t.Fatalf("expected Heavy-Duty Boots HazardDamage=0, got %d", bootsRes.HazardDamage)
 	}
 }

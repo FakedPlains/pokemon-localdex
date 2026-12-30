@@ -604,14 +604,23 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `min` / `max` | number | 伤害区间 |
 | `average` | number | |
 | `minPercent` / `maxPercent` | number | 相对防守方最大 HP（`defender.maxHP()`）的百分比 |
+| `attackerHp` | number? | 攻击方最大 HP（极巨化时为翻倍后最大 HP） |
 | `defenderHp` | number | 防守方最大 HP（极巨化时为翻倍后最大 HP） |
+| `defenderCurHp` | number? | 防守方当前 HP（`defender.curHP()`） |
 | `moveType` | string? | 运行时实际招式中文属性（反映皮肤特性/气象球/太晶爆发等变属性） |
 | `moveCategory` | string? | 运行时实际招式分类（`physical` / `special` / `status`） |
-| `koText` / `koTextZh` | string? | 含钉子与回合末结算的原始英文/中文 KO 判定文本 |
+| `movePower` | number? | 运行时实际招式威力（反映扫墓/拍落/打草结/杂技/太晶保底等动态威力） |
+| `moveHits` | number? | 实际命中段数（连击招式 `> 1`） |
+| `survivesAtOneHp` | boolean? | 是否触发满血保命（`气势披带` / `结实` 留 1 HP；若回合末伤害仍补刀则 `koN = 1`） |
+| `koText` / `koTextZh` | string? | 含钉子、满血保命与回合末结算的原始英文/中文 KO 判定文本 |
 | `koN` / `koChance` / `koGuaranteed` | number / number? / boolean? | 结构化 N-HKO 次数、概率（`0..1`）与是否确定击杀 |
+| `recovery` | DamageRecoveryInfo? | 吸取/贝壳之铃/分担痛楚/超极巨幸福圆满回复信息（`min`、`max`、`minPercent`、`maxPercent`、`text`、`textZh`） |
+| `recoil` | DamageRecoilInfo? | 反伤/踢空/挣扎反伤信息（`kind`：`recoil`/`crash`/`struggle`，及 `min`、`max`、`minPercent`、`maxPercent`、`text`、`textZh`） |
+| `hazardDamage` | number? | 防守方入场场地钉子伤害 HP（隐形岩/撒菱/超极巨钢铁阵，计入厚底靴与魔法防守） |
+| `eotDamage` | number? | 防守方单回合末净 HP 变动（不含剧毒递增；正值为回复、负值为扣血） |
 | `description` | string | 英文描述 |
-| `descriptionZh` | string | 中文描述（实体中文名均由后端按 ID 还原） |
-| `damageRolls` | number[] | 16 档乱数 |
+| `descriptionZh` | string | 中文描述（实体中文名均由后端按 ID 还原，并与保命修正后的 `koTextZh` 保持一致） |
+| `damageRolls` | number[] | 16 档乱数（触发满血保命时保留原始溢出乱数） |
 | `breakdown.typeEffectiveness` | number | |
 | `breakdown.stab` | boolean | |
 | `breakdown.factors` | DamageFactor[] | `name` `effect` `value?` `category` |

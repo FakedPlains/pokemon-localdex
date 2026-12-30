@@ -211,11 +211,15 @@ export default function PokemonConfigPanel({
       spreadIndex,
       lockItem: isItemLocked,
     });
+    const nextNatureId = patch.natureId || natureNameToId(patch.nature) || 13;
+    const nextChampNature = patch.champNature || patch.nature || "认真";
+    const nextChampNatureId = patch.champNatureId || natureNameToId(nextChampNature) || nextNatureId;
     const nextMember = {
       ...member,
       nature: patch.nature,
-      natureId: patch.natureId || natureNameToId(patch.nature) || 13,
-      champNature: patch.champNature,
+      natureId: nextNatureId,
+      champNature: nextChampNature,
+      champNatureId: nextChampNatureId,
       abilityId: patch.abilityId || member.abilityId,
       abilityName: patch.abilityName || member.abilityName,
       statMode: patch.statMode,
@@ -350,16 +354,19 @@ export default function PokemonConfigPanel({
     let finalIvs = cfg.ivs && Object.keys(cfg.ivs).length > 0 ? cfg.ivs : draft.ivs;
     let finalEvs = cfg.evs && Object.keys(cfg.evs).length > 0 ? cfg.evs : draft.evs;
     let finalSps = cfg.sps && Object.keys(cfg.sps).length > 0 ? cfg.sps : {};
-    let finalNature = cfg.nature || cfg.champNature || "认真";
+    let finalNature = targetMode === "champions"
+      ? (cfg.champNature || cfg.nature || "认真")
+      : (cfg.nature || cfg.champNature || "认真");
 
     if (cfgMode === "classic" && targetMode === "champions") {
       finalSps = convertEvsToSps(finalEvs);
-      finalNature = cfg.nature || "认真";
+      finalNature = cfg.nature || cfg.champNature || "认真";
     } else if (cfgMode === "champions" && targetMode === "classic") {
       finalEvs = convertSpsToEvs(finalSps);
       finalIvs = Object.fromEntries(STAT_KEYS.map((k) => [k, 31]));
       finalNature = cfg.champNature || cfg.nature || "认真";
     }
+    const finalNatureId = natureNameToId(finalNature) || 13;
 
     onChange({
       ...draft,
@@ -370,7 +377,9 @@ export default function PokemonConfigPanel({
       imageUrl: cfg.imageUrl || "",
       level: cfg.level || 50,
       nature: finalNature,
-      natureId: natureNameToId(finalNature) || 13,
+      natureId: finalNatureId,
+      champNature: finalNature,
+      champNatureId: finalNatureId,
       abilityId: cfg.abilityId || "",
       abilityName: cfg.abilityName || "",
       itemId: cfg.itemId || "",
@@ -691,9 +700,18 @@ export default function PokemonConfigPanel({
             <div className="dc-config-field dc-nature-field">
               <span className="dc-field-label">性格</span>
               <SearchSelect
-                value={member.nature || "认真"}
+                value={isChampions ? (member.champNature || member.nature || "认真") : (member.nature || "认真")}
                 options={NATURE_SELECT_OPTIONS}
-                onChange={(val) => onChange({ ...member, nature: val, natureId: natureNameToId(val) || 13 })}
+                onChange={(val) => {
+                  const nid = natureNameToId(val) || 13;
+                  onChange({
+                    ...member,
+                    nature: val,
+                    natureId: nid,
+                    champNature: val,
+                    champNatureId: nid,
+                  });
+                }}
                 placeholder="选择性格"
               />
             </div>

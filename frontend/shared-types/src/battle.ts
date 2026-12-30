@@ -122,20 +122,48 @@ export interface DamageBreakdown {
   factors: DamageFactor[];
 }
 
+export interface DamageRecoveryInfo {
+  min: number;
+  max: number;
+  minPercent: number;
+  maxPercent: number;
+  text: string;
+  textZh: string;
+}
+
+export interface DamageRecoilInfo {
+  kind: "recoil" | "crash" | "struggle";
+  min: number;
+  max: number;
+  minPercent: number;
+  maxPercent: number;
+  text: string;
+  textZh: string;
+}
+
 export interface DamageCalcResult {
   min: number;
   max: number;
   average: number;
   minPercent: number;
   maxPercent: number;
+  attackerHp?: number;
   defenderHp: number;
+  defenderCurHp?: number;
   moveType?: string;
   moveCategory?: string;
+  movePower?: number;
+  moveHits?: number;
+  survivesAtOneHp?: boolean;
   koText?: string;
   koTextZh?: string;
   koN?: number;
   koChance?: number | null;
   koGuaranteed?: boolean;
+  recovery?: DamageRecoveryInfo | null;
+  recoil?: DamageRecoilInfo | null;
+  hazardDamage?: number;
+  eotDamage?: number;
   description: string;
   descriptionZh: string;
   damageRolls: number[];

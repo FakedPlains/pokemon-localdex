@@ -90,11 +90,17 @@ export default function DamageResultPanel({ result, calculating }) {
       koText = describeKO(koResult);
     }
     const killRollCount = effectiveHp > 0 ? rolls.filter((r) => r >= effectiveHp).length : 0;
+    // When Focus Sash / Sturdy prevents a turn-1 OHKO (koN > 1), floor remaining HP at 1
+    // so the HP bar and roll highlights stay consistent with the 2HKO+ verdict.
+    const survivalPreventsOhko = Boolean(result.survivesAtOneHp && result.koN > 1);
+    const remainFloor = survivalPreventsOhko ? 1 : 0;
+    const minRemainHp = Math.max(remainFloor, effectiveHp - result.max);
+    const maxRemainHp = Math.max(remainFloor, effectiveHp - result.min);
 
     // Remaining HP range as percentage of defender max HP.
     const startPct = maxHp > 0 ? Math.min(100, (effectiveHp / maxHp) * 100) : 100;
-    const minRemainPct = maxHp > 0 ? Math.max(0, ((effectiveHp - result.max) / maxHp) * 100) : 0;
-    const maxRemainPct = maxHp > 0 ? Math.max(0, ((effectiveHp - result.min) / maxHp) * 100) : 0;
+    const minRemainPct = maxHp > 0 ? (minRemainHp / maxHp) * 100 : 0;
+    const maxRemainPct = maxHp > 0 ? (maxRemainHp / maxHp) * 100 : 0;
 
     return {
       rolls,
@@ -103,6 +109,9 @@ export default function DamageResultPanel({ result, calculating }) {
       koResult,
       koText,
       killRollCount,
+      survivalPreventsOhko,
+      minRemainHp,
+      maxRemainHp,
       startPct,
       minRemainPct,
       maxRemainPct,
@@ -129,6 +138,12 @@ export default function DamageResultPanel({ result, calculating }) {
               <span className="dc-result-category">
                 {result.category === "physical" ? "物理" : result.category === "status" ? "变化" : "特殊"}
               </span>
+              {result.movePower > 0 && (
+                <span className="dc-result-move-meta">威力 {result.movePower}</span>
+              )}
+              {result.moveHits > 1 && (
+                <span className="dc-result-move-meta">×{result.moveHits}</span>
+              )}
             </span>
             <svg className="dc-result-arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 8h10M9 4l4 4-4 4" />
@@ -169,9 +184,11 @@ export default function DamageResultPanel({ result, calculating }) {
                 </div>
                 <div className="dc-hp-bar-meta">
                   <span>
-                    残余 HP：{Math.max(0, rollAnalysis.effectiveHp - result.max)}–{Math.max(0, rollAnalysis.effectiveHp - result.min)} / {rollAnalysis.maxHp}
+                    残余 HP：{rollAnalysis.minRemainHp}–{rollAnalysis.maxRemainHp} / {rollAnalysis.maxHp}
                   </span>
-                  {rollAnalysis.killRollCount > 0 && rollAnalysis.rolls.length > 0 && (
+                  {rollAnalysis.survivalPreventsOhko ? (
+                    <span className="dc-hp-survive-note">满血保命留 1 HP</span>
+                  ) : rollAnalysis.killRollCount > 0 && rollAnalysis.rolls.length > 0 && (
                     <span className="dc-hp-kill-count">
                       {rollAnalysis.killRollCount}/{rollAnalysis.rolls.length} 乱数击杀
                     </span>
@@ -197,6 +214,26 @@ export default function DamageResultPanel({ result, calculating }) {
             </div>
           </div>
 
+          {(result.recovery?.textZh || result.recoil?.textZh || result.hazardDamage > 0) && (
+            <div className="dc-result-extras">
+              {result.recovery?.textZh && (
+                <span className={`dc-result-extra-chip ${result.recovery.min < 0 ? "is-recoil" : "is-heal"}`}>
+                  {result.recovery.textZh}
+                </span>
+              )}
+              {result.recoil?.textZh && (
+                <span className="dc-result-extra-chip is-recoil">
+                  {result.recoil.textZh}
+                </span>
+              )}
+              {result.hazardDamage > 0 && (
+                <span className="dc-result-extra-chip is-hazard">
+                  钉子 -{result.hazardDamage} HP
+                </span>
+              )}
+            </div>
+          )}
+
           <BreakdownSection breakdown={result.breakdown} />
 
           {/* 16 乱数明细 */}
@@ -216,7 +253,7 @@ export default function DamageResultPanel({ result, calculating }) {
               {rollsExpanded && (
                 <div className="dc-rolls-grid">
                   {rollAnalysis.rolls.map((val, idx) => {
-                    const isKill = rollAnalysis.effectiveHp > 0 && val >= rollAnalysis.effectiveHp;
+                    const isKill = !rollAnalysis.survivalPreventsOhko && rollAnalysis.effectiveHp > 0 && val >= rollAnalysis.effectiveHp;
                     return (
                       <span
                         key={idx}

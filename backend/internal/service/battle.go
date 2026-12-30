@@ -196,24 +196,52 @@ type DamageBreakdown struct {
 	Factors           []DamageFactor `json:"factors"`
 }
 
+type DamageRecoveryInfo struct {
+	Min        int     `json:"min"`
+	Max        int     `json:"max"`
+	MinPercent float64 `json:"minPercent"`
+	MaxPercent float64 `json:"maxPercent"`
+	Text       string  `json:"text"`
+	TextZh     string  `json:"textZh"`
+}
+
+type DamageRecoilInfo struct {
+	Kind       string  `json:"kind"` // "recoil" | "crash" | "struggle"
+	Min        int     `json:"min"`
+	Max        int     `json:"max"`
+	MinPercent float64 `json:"minPercent"`
+	MaxPercent float64 `json:"maxPercent"`
+	Text       string  `json:"text"`
+	TextZh     string  `json:"textZh"`
+}
+
 type DamageCalcResult struct {
-	Min           int             `json:"min"`
-	Max           int             `json:"max"`
-	Average       float64         `json:"average"`
-	MinPercent    float64         `json:"minPercent"`
-	MaxPercent    float64         `json:"maxPercent"`
-	DefenderHP    int             `json:"defenderHp"`
-	MoveType      string          `json:"moveType,omitempty"`
-	MoveCategory  string          `json:"moveCategory,omitempty"`
-	KoText        string          `json:"koText,omitempty"`
-	KoTextZh      string          `json:"koTextZh,omitempty"`
-	KoN           int             `json:"koN,omitempty"`
-	KoChance      *float64        `json:"koChance,omitempty"`
-	KoGuaranteed  bool            `json:"koGuaranteed,omitempty"`
-	Description   string          `json:"description"`
-	DescriptionZh string          `json:"descriptionZh"`
-	DamageRolls   []int           `json:"damageRolls"`
-	Breakdown     DamageBreakdown `json:"breakdown"`
+	Min             int                 `json:"min"`
+	Max             int                 `json:"max"`
+	Average         float64             `json:"average"`
+	MinPercent      float64             `json:"minPercent"`
+	MaxPercent      float64             `json:"maxPercent"`
+	AttackerHP      int                 `json:"attackerHp,omitempty"`
+	DefenderHP      int                 `json:"defenderHp"`
+	DefenderCurHP   int                 `json:"defenderCurHp,omitempty"`
+	MoveType        string              `json:"moveType,omitempty"`
+	MoveCategory    string              `json:"moveCategory,omitempty"`
+	MovePower       float64             `json:"movePower,omitempty"`
+	MoveHits        int                 `json:"moveHits,omitempty"`
+	SurvivesAtOneHP bool                `json:"survivesAtOneHp,omitempty"`
+	KoText          string              `json:"koText,omitempty"`
+	KoTextZh        string              `json:"koTextZh,omitempty"`
+	KoN             int                 `json:"koN,omitempty"`
+	KoChance        *float64            `json:"koChance,omitempty"`
+	KoGuaranteed    bool                `json:"koGuaranteed,omitempty"`
+	Recovery        *DamageRecoveryInfo `json:"recovery,omitempty"`
+	Recoil          *DamageRecoilInfo   `json:"recoil,omitempty"`
+	HazardDamage    int                 `json:"hazardDamage,omitempty"`
+	EotDamage       int                 `json:"eotDamage,omitempty"`
+	Description     string              `json:"description"`
+	DescriptionZh   string              `json:"descriptionZh"`
+	DamageRolls     []int               `json:"damageRolls"`
+	Breakdown       DamageBreakdown     `json:"breakdown"`
 }
 
 // ── Battle Numeric Enum Codes (aligned 1:1 with frontend/shared-types/src/constants.ts) ──
@@ -751,6 +779,10 @@ func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (batt
 		MoveOpts:       buildMoveOpts(input.Move, input.Attacker, atkAb.NameEn, atkIt.NameEn),
 		FieldOpts:      fieldOpts,
 	}
+	timesUsed := 1
+	if input.Move.TimesUsed != nil && *input.Move.TimesUsed > 1 {
+		timesUsed = *input.Move.TimesUsed
+	}
 	rc := resolvedCalcContext{
 		Generation:   *input.Generation,
 		AtkNameZh:    atkNames.NameZh,
@@ -770,6 +802,8 @@ func buildEngineRequest(input DamageCalcInput, bundle *battleEntityBundle) (batt
 		AtkItemID:    atkItID,
 		DefItemID:    defItID,
 		IsDoubles:    isDoubles,
+		IsMagicRoom:  input.Field != nil && input.Field.IsMagicRoom,
+		TimesUsed:    timesUsed,
 	}
 	return req, rc, nil
 }

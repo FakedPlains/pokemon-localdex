@@ -328,8 +328,8 @@ export default function DamagePage() {
 
   // Debounced recalculation when any combatant, field, or modifier changes.
   const recalcKey = useMemo(() => JSON.stringify({
-    atk: [attacker.pokemonId, attacker.formId, attacker.natureId, attacker.nature, attacker.abilityId, attacker.itemId, attacker.evs, attacker.sps, attacker.ivs],
-    def: [defender.pokemonId, defender.formId, defender.natureId, defender.nature, defender.abilityId, defender.itemId, defender.evs, defender.sps, defender.ivs],
+    atk: [attacker.pokemonId, attacker.formId, attacker.natureId, attacker.nature, attacker.champNatureId, attacker.champNature, attacker.abilityId, attacker.itemId, attacker.evs, attacker.sps, attacker.ivs],
+    def: [defender.pokemonId, defender.formId, defender.natureId, defender.nature, defender.champNatureId, defender.champNature, defender.abilityId, defender.itemId, defender.evs, defender.sps, defender.ivs],
     level, generation, calcDirection,
     atkExtras: attackerMoveExtras.recalcKey,
     defExtras: defenderMoveExtras.recalcKey,

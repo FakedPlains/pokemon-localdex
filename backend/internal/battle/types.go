@@ -92,7 +92,7 @@ type RawDesc struct {
 	IsSwitching            string      `json:"isSwitching,omitempty"`
 	Rivalry                string      `json:"rivalry,omitempty"`
 	MoveName               string      `json:"moveName,omitempty"`
-	MoveBP                 int         `json:"moveBP,omitempty"`
+	MoveBP                 float64     `json:"moveBP,omitempty"`
 	MoveType               string      `json:"moveType,omitempty"`
 	MoveTurns              string      `json:"moveTurns,omitempty"`
 	Hits                   int         `json:"hits,omitempty"`
@@ -118,28 +118,58 @@ type RawDesc struct {
 	IsVesselOfRuin         bool        `json:"isVesselOfRuin,omitempty"`
 }
 
+// EngineRecovery mirrors normalized result.recovery('%') output from smogon-calc.
+type EngineRecovery struct {
+	Min        int     `json:"min"`
+	Max        int     `json:"max"`
+	MinPercent float64 `json:"minPercent"`
+	MaxPercent float64 `json:"maxPercent"`
+	Text       string  `json:"text"`
+}
+
+// EngineRecoil mirrors normalized result.recoil('%') output from smogon-calc.
+type EngineRecoil struct {
+	Kind       string  `json:"kind"` // "recoil" | "crash" | "struggle"
+	Min        int     `json:"min"`
+	Max        int     `json:"max"`
+	MinPercent float64 `json:"minPercent"`
+	MaxPercent float64 `json:"maxPercent"`
+	Text       string  `json:"text"`
+}
+
 // EngineResponse is the raw JSON response returned by __localdexCalc in smogon_bundle.js.
 type EngineResponse struct {
-	Min               int      `json:"min"`
-	Max               int      `json:"max"`
-	Average           float64  `json:"average"`
-	MinPercent        float64  `json:"minPercent"`
-	MaxPercent        float64  `json:"maxPercent"`
-	DefenderHP        int      `json:"defenderHp"`
-	Description       string   `json:"description"`
-	DamageRolls       []int    `json:"damageRolls"`
-	RawDesc           RawDesc  `json:"rawDesc"`
-	MoveType          string   `json:"moveType"`
-	MoveCategory      string   `json:"moveCategory,omitempty"`
-	MoveHits          int      `json:"moveHits,omitempty"`
-	AttackerTypes     []string `json:"attackerTypes,omitempty"`
-	DefenderTypes     []string `json:"defenderTypes"`
-	TypeEffectiveness float64  `json:"typeEffectiveness"`
-	HasStab           bool     `json:"hasStab"`
-	KoText            string   `json:"koText"`
-	KoN               int      `json:"koN,omitempty"`
-	KoChance          *float64 `json:"koChance,omitempty"`
-	KoGuaranteed      bool     `json:"koGuaranteed,omitempty"`
+	Min               int             `json:"min"`
+	Max               int             `json:"max"`
+	Average           float64         `json:"average"`
+	MinPercent        float64         `json:"minPercent"`
+	MaxPercent        float64         `json:"maxPercent"`
+	AttackerHP        int             `json:"attackerHp,omitempty"`
+	DefenderHP        int             `json:"defenderHp"`
+	DefenderCurHP     int             `json:"defenderCurHp,omitempty"`
+	DefenderAtFullHP  bool            `json:"defenderAtFullHp,omitempty"`
+	Description       string          `json:"description"`
+	DamageRolls       []int           `json:"damageRolls"`
+	RawDesc           RawDesc         `json:"rawDesc"`
+	MoveType          string          `json:"moveType"`
+	MoveCategory      string          `json:"moveCategory,omitempty"`
+	MovePower         float64         `json:"movePower,omitempty"`
+	MoveHits          int             `json:"moveHits,omitempty"`
+	AttackerTypes     []string        `json:"attackerTypes,omitempty"`
+	DefenderTypes     []string        `json:"defenderTypes"`
+	TypeEffectiveness float64         `json:"typeEffectiveness"`
+	HasStab           bool            `json:"hasStab"`
+	KoText            string          `json:"koText"`
+	KoN               int             `json:"koN,omitempty"`
+	KoChance          *float64        `json:"koChance,omitempty"`
+	KoGuaranteed      bool            `json:"koGuaranteed,omitempty"`
+	Recovery          *EngineRecovery `json:"recovery,omitempty"`
+	Recoil            *EngineRecoil   `json:"recoil,omitempty"`
+	HazardDamage      int             `json:"hazardDamage,omitempty"`
+	HazardTexts       []string        `json:"hazardTexts,omitempty"`
+	EotDamage         int             `json:"eotDamage,omitempty"`
+	EotTexts          []string        `json:"eotTexts,omitempty"`
+	ToxicCounter      int             `json:"toxicCounter,omitempty"`
 }
 
 // EngineBatchItem captures the isolated outcome of one slot in EvalBatch.

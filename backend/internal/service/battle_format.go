@@ -91,6 +91,8 @@ type resolvedCalcContext struct {
 	AtkItemID    int
 	DefItemID    int
 	IsDoubles    bool
+	IsMagicRoom  bool
+	TimesUsed    int
 	AbilityMods  map[int]*damageModifierInfo
 	ItemMods     map[int]*damageModifierInfo
 }
@@ -245,29 +247,60 @@ func assembleCalcResult(resp *battle.EngineResponse, rc resolvedCalcContext) *Da
 	if rolls == nil {
 		rolls = make([]int, 0)
 	}
+	koText := resp.KoText
 	koTextZh := translateKoChance(resp.KoText)
+	koN := resp.KoN
+	koChance := resp.KoChance
+	koGuaranteed := resp.KoGuaranteed
+
+	breakdown := buildBreakdown(resp, rc)
+	survivesAtOneHP := false
+	if survival := evaluateSingleCalcSurvival(resp, rc); survival.Triggered {
+		survivesAtOneHP = true
+		koText = survival.KoText
+		koTextZh = survival.KoTextZh
+		koN = survival.KoN
+		koChance = survival.KoChance
+		koGuaranteed = survival.KoGuaranteed
+		breakdown.Factors = upsertSurvivalFactor(breakdown.Factors, survival.Factor)
+	}
+
 	var moveTypeZh string
 	if resp.MoveType != "" {
 		moveTypeZh = mapOrKey(typeEnToZh, resp.MoveType)
 	}
+	moveHits := resp.MoveHits
+	if moveHits <= 0 {
+		moveHits = 1
+	}
+
 	return &DamageCalcResult{
-		Min:           resp.Min,
-		Max:           resp.Max,
-		Average:       resp.Average,
-		MinPercent:    resp.MinPercent,
-		MaxPercent:    resp.MaxPercent,
-		DefenderHP:    resp.DefenderHP,
-		MoveType:      moveTypeZh,
-		MoveCategory:  strings.ToLower(strings.TrimSpace(resp.MoveCategory)),
-		KoText:        resp.KoText,
-		KoTextZh:      koTextZh,
-		KoN:           resp.KoN,
-		KoChance:      resp.KoChance,
-		KoGuaranteed:  resp.KoGuaranteed,
-		Description:   resp.Description,
-		DescriptionZh: buildChineseDescription(resp, rc),
-		DamageRolls:   rolls,
-		Breakdown:     buildBreakdown(resp, rc),
+		Min:             resp.Min,
+		Max:             resp.Max,
+		Average:         resp.Average,
+		MinPercent:      resp.MinPercent,
+		MaxPercent:      resp.MaxPercent,
+		AttackerHP:      resp.AttackerHP,
+		DefenderHP:      resp.DefenderHP,
+		DefenderCurHP:   resp.DefenderCurHP,
+		MoveType:        moveTypeZh,
+		MoveCategory:    strings.ToLower(strings.TrimSpace(resp.MoveCategory)),
+		MovePower:       resp.MovePower,
+		MoveHits:        moveHits,
+		SurvivesAtOneHP: survivesAtOneHP,
+		KoText:          koText,
+		KoTextZh:        koTextZh,
+		KoN:             koN,
+		KoChance:        koChance,
+		KoGuaranteed:    koGuaranteed,
+		Recovery:        formatRecoveryInfo(resp.Recovery),
+		Recoil:          formatRecoilInfo(resp.Recoil),
+		HazardDamage:    resp.HazardDamage,
+		EotDamage:       resp.EotDamage,
+		Description:     resp.Description,
+		DescriptionZh:   buildChineseDescription(resp, rc, koTextZh),
+		DamageRolls:     rolls,
+		Breakdown:       breakdown,
 	}
 }
 
@@ -497,17 +530,28 @@ var koAfterTermZh = map[string]string{
 	"poison damage":           "中毒伤害",
 	"toxic damage":            "剧毒伤害",
 	"Leech Seed damage":       "寄生种子伤害",
+	"Leech Seed recovery":     "寄生种子回复",
+	"Liquid Ooze damage":      "污泥浆伤害",
+	"Salt Cure":               "盐腌伤害",
 	"Salt Cure damage":        "盐腌伤害",
 	"Dry Skin recovery":       "干燥皮肤回复",
 	"Dry Skin damage":         "干燥皮肤伤害",
 	"Rain Dish recovery":      "雨盘回复",
 	"Ice Body recovery":       "冰冻之躯回复",
 	"Solar Power damage":      "太阳之力伤害",
+	"Poison Heal":             "毒疗回复",
 	"Poison Heal recovery":    "毒疗回复",
+	"reduced burn damage":     "耐热烧伤伤害",
 	"Sticky Barb damage":      "附着针伤害",
 	"trapping damage":         "束缚伤害",
 	"Nightmare damage":        "噩梦伤害",
+	"Bad Dreams":              "梦魇伤害",
 	"Bad Dreams damage":       "梦魇伤害",
+	"Sea of Fire damage":      "火海伤害",
+	"Vine Lash damage":        "超极巨灰飞鞭灭伤害",
+	"Wildfire damage":         "超极巨地狱灭焰伤害",
+	"Cannonade damage":        "超极巨水炮轰击伤害",
+	"Volcalith damage":        "超极巨岩阵以待伤害",
 	"G-Max Wildfire damage":   "超极巨地狱灭焰伤害",
 	"G-Max Vine Lash damage":  "超极巨灰飞鞭灭伤害",
 	"G-Max Cannonade damage":  "超极巨水炮轰击伤害",
@@ -551,6 +595,17 @@ func nToZh(n int) string {
 	}
 }
 
+func translateKoTerm(item string) string {
+	item = strings.TrimSpace(item)
+	if zh, ok := koAfterTermZh[item]; ok {
+		return zh
+	}
+	if m := reSpikesLayers.FindStringSubmatch(item); len(m) == 2 {
+		return m[1] + "层撒菱"
+	}
+	return item
+}
+
 func translateKoAfterClause(after string) string {
 	after = strings.TrimSpace(after)
 	if after == "" {
@@ -566,13 +621,7 @@ func translateKoAfterClause(after string) string {
 		if item == "" {
 			continue
 		}
-		if zh, ok := koAfterTermZh[item]; ok {
-			translated = append(translated, zh)
-		} else if m := reSpikesLayers.FindStringSubmatch(item); len(m) == 2 {
-			translated = append(translated, m[1]+"层撒菱")
-		} else {
-			translated = append(translated, item)
-		}
+		translated = append(translated, translateKoTerm(item))
 	}
 	if len(translated) == 0 {
 		return ""
@@ -639,7 +688,7 @@ func formatSignedBoost(boost int) string {
 	return strconv.Itoa(boost)
 }
 
-func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext) string {
+func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext, koTextZh string) string {
 	rawDesc := resp.RawDesc
 	parts := make([]string, 0, 24)
 
@@ -696,7 +745,7 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 
 	moveDetails := make([]string, 0, 2)
 	if rawDesc.MoveBP != 0 {
-		moveDetails = append(moveDetails, fmt.Sprintf("%d威力", rawDesc.MoveBP))
+		moveDetails = append(moveDetails, fmt.Sprintf("%s威力", formatFloatCompact(rawDesc.MoveBP)))
 	}
 	if rawDesc.MoveType != "" {
 		moveDetails = append(moveDetails, mapOrKey(typeEnToZh, rawDesc.MoveType))
@@ -776,8 +825,8 @@ func buildChineseDescription(resp *battle.EngineResponse, rc resolvedCalcContext
 	parts = append(parts, fmt.Sprintf("%d-%d", resp.Min, resp.Max),
 		fmt.Sprintf("(%s%% - %s%%)", formatFloatCompact(resp.MinPercent), formatFloatCompact(resp.MaxPercent)))
 
-	if koText := translateKoChance(resp.KoText); koText != "" {
-		parts = append(parts, "--", koText)
+	if koTextZh != "" {
+		parts = append(parts, "--", koTextZh)
 	}
 
 	return reMultiSpace.ReplaceAllString(strings.Join(parts, " "), " ")

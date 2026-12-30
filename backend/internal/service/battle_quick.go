@@ -371,18 +371,9 @@ func assembleQuickRows(rows []QuickDamageRow, jobs []quickEvalJob, evalItems []b
 
 // ── Quick Meta Calc N-HKO Evaluation & Aggregation ──
 
-var (
-	moldBreakerAbilities = map[string]bool{
-		"Mold Breaker": true, "Teravolt": true, "Turboblaze": true,
-	}
-	moldBreakerMoves = map[string]bool{
-		"Sunsteel Strike": true, "Moongeist Beam": true, "Photon Geyser": true,
-		"Searing Sunraze Smash": true, "Menacing Moonraze Maelstrom": true, "Light That Burns the Sky": true,
-	}
-	pinchHealingBerries = map[string]bool{
-		"Figy Berry": true, "Wiki Berry": true, "Mago Berry": true, "Aguav Berry": true, "Iapapa Berry": true,
-	}
-)
+var pinchHealingBerries = map[string]bool{
+	"Figy Berry": true, "Wiki Berry": true, "Mago Berry": true, "Aguav Berry": true, "Iapapa Berry": true,
+}
 
 type quickDPState struct {
 	hp        int
@@ -397,7 +388,7 @@ func evaluateQuickKO(resp *battle.EngineResponse, kctx quickKOContext) *QuickDam
 		return nil
 	}
 
-	ignoresAbility := moldBreakerAbilities[kctx.AtkAbilityEn] || moldBreakerMoves[kctx.MoveNameEn]
+	ignoresAbility := moldBreakerAbilities[kctx.AtkAbilityEn] || moldBreakerMoves[kctx.MoveNameEn] || kctx.AtkAbilityEn == "Neutralizing Gas"
 	moveHits := resp.MoveHits
 	if moveHits <= 0 {
 		moveHits = 1

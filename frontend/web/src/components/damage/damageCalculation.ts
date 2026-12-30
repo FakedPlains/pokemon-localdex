@@ -9,6 +9,7 @@ import {
 import {
   SWITCHING_STATE,
   gameTypeToId,
+  natureNameToId,
   terrainToId,
   weatherToId,
 } from "@pokemon-localdex/store-types/constants";
@@ -66,12 +67,20 @@ function buildPokemonPayload({
   alliesFainted,
   isChampions,
 }: AnyRecord): DamagePokemonInput {
+  // Match SimpleStatEditor / statCalcModel: Champions mode reads champNature first.
+  const effectiveNature = isChampions
+    ? (member.champNature || member.nature || "认真")
+    : (member.nature || "认真");
+  const effectiveNatureId = isChampions
+    ? (member.champNatureId || (member.champNature ? natureNameToId(member.champNature) : undefined) || member.natureId)
+    : member.natureId;
+
   return buildDamagePokemonInput({
     pokemonId: member.pokemonId,
     formId: member.formId,
     level: Number(level || 50),
-    natureId: member.natureId,
-    nature: member.nature || "认真",
+    natureId: effectiveNatureId,
+    nature: effectiveNature,
     abilityId: member.abilityId,
     abilityOn: Boolean(abilityOn),
     itemId: member.itemId,
@@ -184,17 +193,25 @@ export function buildDamageResult(data: Partial<DamageCalcResult>, meta: AnyReco
     moveName: meta.selectedMove.nameZh || "",
     moveType,
     category,
+    movePower: data.movePower || 0,
+    moveHits: data.moveHits || 1,
     attackerName: meta.realAttacker.nameZh || (meta.isReverse ? "防守方" : "攻击方"),
     defenderName: meta.realDefender.nameZh || (meta.isReverse ? "攻击方" : "防守方"),
+    atkHp: data.attackerHp || 0,
     defHp: data.defenderHp || 0,
-    defCurHp: meta.realDefCurHP || 0,
+    defCurHp: data.defenderCurHp || meta.realDefCurHP || 0,
     minPercent: data.minPercent || 0,
     maxPercent: data.maxPercent || 0,
+    survivesAtOneHp: Boolean(data.survivesAtOneHp),
     koText: data.koText || "",
     koTextZh: data.koTextZh || "",
     koN: data.koN || 0,
     koChance: data.koChance ?? null,
     koGuaranteed: Boolean(data.koGuaranteed),
+    recovery: data.recovery || null,
+    recoil: data.recoil || null,
+    hazardDamage: data.hazardDamage || 0,
+    eotDamage: data.eotDamage || 0,
     direction: meta.calcDirection,
     breakdown: data.breakdown || null,
   };

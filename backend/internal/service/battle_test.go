@@ -365,16 +365,16 @@ func TestChineseDescriptionAndBreakdownAccuracy(t *testing.T) {
 		Min: 80, Max: 95, MinPercent: 50, MaxPercent: 59.4,
 		KoText: "guaranteed 2HKO after Stealth Rock",
 		RawDesc: battle.RawDesc{
-			AttackEVs:  "0- Atk",
-			MoveBP:     100,
-			MoveType:   "Electric",
+			AttackEVs:    "0- Atk",
+			MoveBP:       100,
+			MoveType:     "Electric",
 			DefenderTera: "Ground",
 		},
 	}, resolvedCalcContext{
 		AtkNameZh:  "多边兽2",
 		DefNameZh:  "基格尔德-10%形态",
 		MoveNameZh: "1000万伏特",
-	})
+	}, translateKoChance("guaranteed 2HKO after Stealth Rock"))
 	if !strings.Contains(desc, "多边兽2") || !strings.Contains(desc, "基格尔德-10%形态") || !strings.Contains(desc, "1000万伏特") {
 		t.Fatalf("entity names were mangled in Chinese description: %q", desc)
 	}
@@ -495,5 +495,191 @@ func TestChineseDescriptionAndBreakdownAccuracy(t *testing.T) {
 	}, quickKOContext{DefAbilityEn: "Multiscale", MoveNameEn: "Surging Strikes"})
 	if msMultiKO == nil || msMultiKO.N != 3 || !msMultiKO.Guaranteed {
 		t.Fatalf("Multiscale + 3-hit (100 dmg vs 250 HP) should be guaranteed 3HKO (100+120=220<250), got %+v", msMultiKO)
+	}
+}
+
+func TestSingleCalcFocusSashAndSturdySurvival(t *testing.T) {
+	ctx := context.Background()
+
+	evalAndAssemble := func(req battle.EngineRequest, rc resolvedCalcContext) *DamageCalcResult {
+		t.Helper()
+		resp, err := battle.Eval(ctx, req)
+		if err != nil {
+			t.Fatalf("battle.Eval failed: %v", err)
+		}
+		return assembleCalcResult(resp, rc)
+	}
+
+	// 1. Full HP + Focus Sash turns guaranteed OHKO into guaranteed 2HKO while preserving overflow damage rolls
+	sashRes := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}, "item": "Light Ball"},
+		DefNameEn:    "Gyarados",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash"},
+		MoveNameEn:   "Thunderbolt",
+	}, resolvedCalcContext{
+		Generation: 9, AtkNameZh: "皮卡丘", DefNameZh: "暴鲤龙", MoveNameZh: "十万伏特", MoveNameEn: "Thunderbolt",
+		AtkItemZh: "电气球", AtkItemEn: "Light Ball", DefItemZh: "气势披带", DefItemEn: "Focus Sash",
+	})
+	if !sashRes.SurvivesAtOneHP || sashRes.KoN != 2 || !sashRes.KoGuaranteed {
+		t.Fatalf("expected Focus Sash 2HKO survival, got survives=%v koN=%d guar=%v koTextZh=%q",
+			sashRes.SurvivesAtOneHP, sashRes.KoN, sashRes.KoGuaranteed, sashRes.KoTextZh)
+	}
+	if sashRes.Min <= sashRes.DefenderHP {
+		t.Fatalf("expected overflow damage preserved (min=%d > defHP=%d)", sashRes.Min, sashRes.DefenderHP)
+	}
+	if !strings.Contains(sashRes.KoTextZh, "确定两次击杀") || !strings.Contains(sashRes.KoTextZh, "气势披带保留 1 HP") {
+		t.Fatalf("unexpected Focus Sash koTextZh: %q", sashRes.KoTextZh)
+	}
+	if !strings.Contains(sashRes.DescriptionZh, "确定两次击杀") {
+		t.Fatalf("expected descriptionZh to reflect Focus Sash 2HKO, got %q", sashRes.DescriptionZh)
+	}
+	foundSashFactor := false
+	for _, f := range sashRes.Breakdown.Factors {
+		if f.Category == "item" && f.Name == "气势披带" && f.Value == "满血留1HP" {
+			foundSashFactor = true
+		}
+	}
+	if !foundSashFactor {
+		t.Fatalf("expected Focus Sash factor in breakdown, got %+v", sashRes.Breakdown.Factors)
+	}
+
+	// 2. Focus Sash + Sandstorm finishes off the 1 HP defender on turn 1 (still OHKO)
+	sashSandRes := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}, "item": "Light Ball"},
+		DefNameEn:    "Gyarados",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash"},
+		MoveNameEn:   "Thunderbolt",
+		FieldOpts:    map[string]any{"weather": "Sand"},
+	}, resolvedCalcContext{
+		Generation: 9, AtkNameZh: "皮卡丘", DefNameZh: "暴鲤龙", MoveNameZh: "十万伏特", MoveNameEn: "Thunderbolt",
+		DefItemZh: "气势披带", DefItemEn: "Focus Sash",
+	})
+	if !sashSandRes.SurvivesAtOneHP || sashSandRes.KoN != 1 || !sashSandRes.KoGuaranteed {
+		t.Fatalf("expected Focus Sash + Sandstorm OHKO, got survives=%v koN=%d guar=%v koTextZh=%q",
+			sashSandRes.SurvivesAtOneHP, sashSandRes.KoN, sashSandRes.KoGuaranteed, sashSandRes.KoTextZh)
+	}
+	if !strings.Contains(sashSandRes.KoTextZh, "确定一击必杀") || !strings.Contains(sashSandRes.KoTextZh, "沙暴伤害") {
+		t.Fatalf("expected Sandstorm finish-off text, got %q", sashSandRes.KoTextZh)
+	}
+
+	// 3. Partial HP, Stealth Rock, Magic Room, Klutz, and multi-hit moves all prevent Focus Sash survival
+	partialRes := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}, "item": "Light Ball"},
+		DefNameEn:    "Gyarados",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash", "curHP": 160},
+		MoveNameEn:   "Thunderbolt",
+	}, resolvedCalcContext{Generation: 9, DefItemZh: "气势披带", DefItemEn: "Focus Sash"})
+	if partialRes.SurvivesAtOneHP || partialRes.KoN != 1 {
+		t.Fatalf("partial HP must not trigger Focus Sash, got survives=%v koN=%d", partialRes.SurvivesAtOneHP, partialRes.KoN)
+	}
+
+	srRes := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}, "item": "Light Ball"},
+		DefNameEn:    "Gyarados",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash"},
+		MoveNameEn:   "Thunderbolt",
+		FieldOpts:    map[string]any{"defenderSide": map[string]any{"isSR": true}},
+	}, resolvedCalcContext{Generation: 9, DefItemZh: "气势披带", DefItemEn: "Focus Sash"})
+	if srRes.SurvivesAtOneHP || srRes.KoN != 1 || srRes.HazardDamage <= 0 {
+		t.Fatalf("Stealth Rock must break Focus Sash, got survives=%v koN=%d hazard=%d", srRes.SurvivesAtOneHP, srRes.KoN, srRes.HazardDamage)
+	}
+
+	magicRoomRes := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Pikachu",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}, "item": "Light Ball"},
+		DefNameEn:    "Gyarados",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash"},
+		MoveNameEn:   "Thunderbolt",
+		FieldOpts:    map[string]any{"isMagicRoom": true},
+	}, resolvedCalcContext{Generation: 9, DefItemZh: "气势披带", DefItemEn: "Focus Sash", IsMagicRoom: true})
+	if magicRoomRes.SurvivesAtOneHP || magicRoomRes.KoN != 1 {
+		t.Fatalf("Magic Room must suppress Focus Sash, got survives=%v koN=%d", magicRoomRes.SurvivesAtOneHP, magicRoomRes.KoN)
+	}
+
+	multiHitRes := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Urshifu-Rapid-Strike",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}},
+		DefNameEn:    "Charizard",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash"},
+		MoveNameEn:   "Surging Strikes",
+	}, resolvedCalcContext{Generation: 9, MoveNameEn: "Surging Strikes", DefItemZh: "气势披带", DefItemEn: "Focus Sash"})
+	if multiHitRes.SurvivesAtOneHP || multiHitRes.MoveHits != 3 {
+		t.Fatalf("Surging Strikes (3 hits) must break Focus Sash, got survives=%v hits=%d", multiHitRes.SurvivesAtOneHP, multiHitRes.MoveHits)
+	}
+
+	// 4. Knock Off removes item AFTER dealing damage, so Focus Sash still activates on hit 1
+	knockOffSash := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Weavile",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}},
+		DefNameEn:    "Alakazam",
+		DefenderOpts: map[string]any{"level": 50, "item": "Focus Sash"},
+		MoveNameEn:   "Knock Off",
+	}, resolvedCalcContext{Generation: 9, MoveNameEn: "Knock Off", DefItemZh: "气势披带", DefItemEn: "Focus Sash"})
+	if !knockOffSash.SurvivesAtOneHP || knockOffSash.KoN != 2 {
+		t.Fatalf("Knock Off must still allow Focus Sash on hit 1, got survives=%v koN=%d", knockOffSash.SurvivesAtOneHP, knockOffSash.KoN)
+	}
+
+	// 5. Sturdy + Heavy-Duty Boots survives even with Stealth Rock, while Mold Breaker bypasses Sturdy
+	sturdyBoots := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Garchomp",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}},
+		DefNameEn:    "Magnezone",
+		DefenderOpts: map[string]any{"level": 50, "ability": "Sturdy", "item": "Heavy-Duty Boots"},
+		MoveNameEn:   "Earthquake",
+		FieldOpts:    map[string]any{"defenderSide": map[string]any{"isSR": true}},
+	}, resolvedCalcContext{Generation: 9, DefAbilityZh: "结实", DefAbilityEn: "Sturdy", DefItemEn: "Heavy-Duty Boots"})
+	if !sturdyBoots.SurvivesAtOneHP || sturdyBoots.KoN != 2 || !strings.Contains(sturdyBoots.KoTextZh, "结实保留 1 HP") {
+		t.Fatalf("expected Sturdy + Heavy-Duty Boots survival, got survives=%v koN=%d koTextZh=%q",
+			sturdyBoots.SurvivesAtOneHP, sturdyBoots.KoN, sturdyBoots.KoTextZh)
+	}
+
+	moldBreakerVsSturdy := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Excadrill",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}, "ability": "Mold Breaker"},
+		DefNameEn:    "Magnezone",
+		DefenderOpts: map[string]any{"level": 50, "ability": "Sturdy"},
+		MoveNameEn:   "Earthquake",
+	}, resolvedCalcContext{Generation: 9, AtkAbilityEn: "Mold Breaker", DefAbilityZh: "结实", DefAbilityEn: "Sturdy"})
+	if moldBreakerVsSturdy.SurvivesAtOneHP || moldBreakerVsSturdy.KoN != 1 {
+		t.Fatalf("Mold Breaker must bypass Sturdy, got survives=%v koN=%d", moldBreakerVsSturdy.SurvivesAtOneHP, moldBreakerVsSturdy.KoN)
+	}
+
+	// 6. Recovery & Recoil formatting on DamageCalcResult
+	drainRes := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Venusaur",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Modest", "evs": map[string]int{"spa": 252}},
+		DefNameEn:    "Blastoise",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Giga Drain",
+	}, resolvedCalcContext{Generation: 9, AtkNameZh: "妙蛙花", DefNameZh: "水箭龟", MoveNameZh: "终极吸取", MoveNameEn: "Giga Drain"})
+	if drainRes.Recovery == nil || !strings.HasPrefix(drainRes.Recovery.TextZh, "回复 ") || drainRes.MovePower != 75 || drainRes.AttackerHP <= 0 {
+		t.Fatalf("expected formatted Recovery + MovePower + AttackerHP, got rec=%+v bp=%v atkHP=%d",
+			drainRes.Recovery, drainRes.MovePower, drainRes.AttackerHP)
+	}
+
+	recoilRes := evalAndAssemble(battle.EngineRequest{
+		Generation:   9,
+		AtkNameEn:    "Charizard",
+		AttackerOpts: map[string]any{"level": 50, "nature": "Adamant", "evs": map[string]int{"atk": 252}},
+		DefNameEn:    "Blastoise",
+		DefenderOpts: map[string]any{"level": 50},
+		MoveNameEn:   "Flare Blitz",
+	}, resolvedCalcContext{Generation: 9, AtkNameZh: "喷火龙", DefNameZh: "水箭龟", MoveNameZh: "闪焰冲锋", MoveNameEn: "Flare Blitz"})
+	if recoilRes.Recoil == nil || !strings.HasPrefix(recoilRes.Recoil.TextZh, "反伤 ") {
+		t.Fatalf("expected formatted Recoil, got %+v", recoilRes.Recoil)
 	}
 }
