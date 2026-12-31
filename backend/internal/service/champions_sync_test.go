@@ -68,9 +68,11 @@ type mockChampionsRepo struct {
 	regPokes []store.ChampionsRegulationPokemonModel
 	regItems []store.ChampionsRegulationItemModel
 
-	pokes []store.PokemonModel
-	forms []store.PokemonFormModel
-	items []store.ItemModel
+	pokes     []store.PokemonModel
+	forms     []store.PokemonFormModel
+	items     []store.ItemModel
+	abilities []store.AbilityModel
+	formAbs   []store.PokemonFormAbilityModel
 
 	txCount          int
 	nextRegID        int
@@ -198,6 +200,24 @@ func (m *mockChampionsRepo) ListAllPokemonFormsForResolve(_ context.Context) ([]
 
 func (m *mockChampionsRepo) ListAllItemsForResolve(_ context.Context) ([]store.ItemModel, error) {
 	return m.items, nil
+}
+
+func (m *mockChampionsRepo) ListAllAbilitiesForResolve(_ context.Context) ([]store.AbilityModel, error) {
+	return m.abilities, nil
+}
+
+func (m *mockChampionsRepo) ListFormAbilitiesByFormIDs(_ context.Context, formIDs []int, _ bool) ([]store.PokemonFormAbilityModel, error) {
+	want := make(map[int]bool, len(formIDs))
+	for _, id := range formIDs {
+		want[id] = true
+	}
+	var out []store.PokemonFormAbilityModel
+	for _, fa := range m.formAbs {
+		if want[fa.FormID] {
+			out = append(out, fa)
+		}
+	}
+	return out, nil
 }
 
 func (m *mockChampionsRepo) UpsertChampionsRegulation(_ context.Context, row *store.ChampionsRegulationModel) (int, error) {
@@ -910,5 +930,77 @@ func TestChampionsSyncCombinedRegsAndItemsProtectsArchivedRegulations(t *testing
 	}
 	if counts[1] != 1 || counts[2] != 2 || counts[regEID] != 1 {
 		t.Fatalf("expected off-season update only on latest M-E (1), preserving M-A (1) and M-D (2); got %+v", counts)
+	}
+}
+
+func TestChampionsBackfillPlanAndCalcDataGaps(t *testing.T) {
+	repo := newMockChampionsRepo()
+	// Give default forms abilities, but leave Charizard Mega-X (602) without abilities (simulating Z-A Mega).
+	abID := 1
+	repo.abilities = []store.AbilityModel{
+		{ID: 1, NameZh: "猛火", NameEn: strPtr("Blaze")},
+		{ID: 2, NameZh: "未填英文名特性"},
+	}
+	repo.formAbs = []store.PokemonFormAbilityModel{
+		{FormID: 301, AbilityID: &abID, AbilityNameZh: "猛火", Slot: 1},
+		{FormID: 2601, AbilityID: &abID, AbilityNameZh: "猛火", Slot: 1},
+	}
+
+	src := &mockChampionsSource{
+		regsSnap: &ChampionsRegulationsSnapshot{
+			Regulations: []ChampionsRegulationInput{
+				{
+					RegulationCode: "M-E",
+					Name:           "赛制M-E",
+					StartAt:        shanghaiTime(2027, 1, 6, 10, 0, 0),
+					EndAt:          shanghaiTime(2027, 4, 7, 9, 59, 59),
+					Pokemon: []ChampionsPokemonInput{
+						{DexNumber: intPtr(6), MSPCode: "0006MX", FormCode: "MX", InferredFormType: "mega-x", NameZh: "喷火龙（超级进化X）", SortOrder: 1},
+						{DexNumber: intPtr(26), MSPCode: "0026MX", FormCode: "MX", InferredFormType: "mega-x", NameZh: "雷丘（超级进化X）", SortOrder: 2},
+					},
+				},
+			},
+		},
+		itemsSnap: &ChampionsItemsSnapshot{
+			Items: []ChampionsItemInput{
+				{NameZh: "气势披带", IsBattleItem: true, SortOrder: 1},
+				{NameZh: "雷丘进化石Ｘ", IsBattleItem: true, SortOrder: 2},
+			},
+		},
+	}
+
+	svc := NewChampionsSyncWithRepo(repo, src)
+	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 10, 12, 0, 0) }
+	plan, err := svc.InspectBackfillPlan(context.Background(), ChampionsSyncRequest{IgnoreWindow: true})
+	if err != nil {
+		t.Fatalf("InspectBackfillPlan: %v", err)
+	}
+	if !plan.HasWork() {
+		t.Fatalf("expected plan.HasWork()=true, got %+v", plan)
+	}
+	if len(plan.MissingItems) != 1 || plan.MissingItems[0] != "雷丘进化石Ｘ" {
+		t.Fatalf("expected missing item 雷丘进化石Ｘ, got %v", plan.MissingItems)
+	}
+	// Dex 6 (abilityless Mega-X 602) and Dex 26 (missing Mega Raichu X form) must both be scheduled for refresh.
+	if len(plan.RefreshPokemonDex) != 2 || plan.RefreshPokemonDex[0] != 6 || plan.RefreshPokemonDex[1] != 26 {
+		t.Fatalf("expected RefreshPokemonDex=[6,26], got %v", plan.RefreshPokemonDex)
+	}
+	if len(plan.AbilitylessFormIDs) != 1 || plan.AbilitylessFormIDs[0] != 602 {
+		t.Fatalf("expected AbilitylessFormIDs=[602], got %v", plan.AbilitylessFormIDs)
+	}
+
+	// Persist regulation M-E and inspect calc data gaps (forms/items missing name_en and form 602 missing ability).
+	if _, err := svc.Sync(context.Background(), ChampionsSyncRequest{Scopes: "regulations,items", IgnoreWindow: true}); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	gaps, err := svc.InspectCalcDataGaps(context.Background(), []string{"M-E"})
+	if err != nil || gaps == nil {
+		t.Fatalf("expected non-nil calc data gaps, got gaps=%+v err=%v", gaps, err)
+	}
+	if len(gaps.FormsMissingAbilities) != 1 || gaps.FormsMissingAbilities[0] != "超级喷火龙X" {
+		t.Fatalf("expected FormsMissingAbilities=[超级喷火龙X], got %+v", gaps)
+	}
+	if len(gaps.FormsMissingNameEn) != 1 || len(gaps.ItemsMissingNameEn) != 1 {
+		t.Fatalf("expected missing name_en reported for form and item, got %+v", gaps)
 	}
 }

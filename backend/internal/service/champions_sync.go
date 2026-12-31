@@ -102,6 +102,8 @@ type ChampionsSyncRepo interface {
 	ListAllPokemonForResolve(ctx context.Context) ([]store.PokemonModel, error)
 	ListAllPokemonFormsForResolve(ctx context.Context) ([]store.PokemonFormModel, error)
 	ListAllItemsForResolve(ctx context.Context) ([]store.ItemModel, error)
+	ListAllAbilitiesForResolve(ctx context.Context) ([]store.AbilityModel, error)
+	ListFormAbilitiesByFormIDs(ctx context.Context, formIDs []int, currentOnly bool) ([]store.PokemonFormAbilityModel, error)
 
 	UpsertChampionsRegulation(ctx context.Context, row *store.ChampionsRegulationModel) (int, error)
 	UpsertChampionsSeasons(ctx context.Context, rows []store.ChampionsSeasonModel) (int, error)

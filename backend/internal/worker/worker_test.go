@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
+	"github.com/fakedplains/pokemon-localdex/internal/service"
 )
 
 func TestDefaultConfigAndEnvPrecedence(t *testing.T) {
@@ -57,8 +58,25 @@ func TestWorkerPluginRegistryAndValidation(t *testing.T) {
 		t.Fatalf("worker.New: %v", err)
 	}
 	statuses := w.Statuses()
-	if len(statuses) != 2 || statuses[0].Name != "champions-season-sync" || statuses[1].Name != "usage-sync" {
-		t.Fatalf("expected [champions-season-sync, usage-sync] registered, got %+v", statuses)
+	byName := make(map[string]scheduler.JobStatus, len(statuses))
+	for _, st := range statuses {
+		byName[st.Name] = st
+	}
+	wantDefaultEnabled := []string{
+		"ability-sync", "catalog-pipeline", "champions-season-sync", "evolution-sync",
+		"field-effect-sync", "form-item-sync", "item-sync", "learnset-sync",
+		"move-sync", "pokemon-sync", "usage-sync",
+	}
+	if len(statuses) != len(wantDefaultEnabled) {
+		t.Fatalf("expected %d default enabled jobs, got %d: %+v", len(wantDefaultEnabled), len(statuses), statuses)
+	}
+	for _, name := range wantDefaultEnabled {
+		if _, ok := byName[name]; !ok {
+			t.Fatalf("expected default job %q registered", name)
+		}
+	}
+	if _, ok := byName["champions-regulation-sync"]; ok {
+		t.Fatal("expected champions-regulation-sync disabled by default")
 	}
 
 	t.Run("invalid usage formats", func(t *testing.T) {
@@ -84,7 +102,12 @@ func TestWorkerPluginRegistryAndValidation(t *testing.T) {
 
 	t.Run("disable all jobs via json", func(t *testing.T) {
 		cfg := DefaultConfig()
-		cfg.JobsConfigJSON = `{"jobs":{"champions-season-sync":{"enabled":false},"usage-sync":{"enabled":false}}}`
+		cfg.JobsConfigJSON = `{"jobs":{
+			"ability-sync":{"enabled":false},"item-sync":{"enabled":false},"move-sync":{"enabled":false},
+			"field-effect-sync":{"enabled":false},"pokemon-sync":{"enabled":false},"form-item-sync":{"enabled":false},
+			"evolution-sync":{"enabled":false},"learnset-sync":{"enabled":false},"catalog-pipeline":{"enabled":false},
+			"champions-season-sync":{"enabled":false},"usage-sync":{"enabled":false}
+		}}`
 		w, err := New(nil, cfg, nil, nil)
 		if err != nil {
 			t.Fatalf("worker.New with all jobs disabled: %v", err)
@@ -201,12 +224,19 @@ func TestDeclarativeJobsConfigPrecedenceAndErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("deploy/worker/jobs.json failed validation: %v", err)
 		}
-		names := make([]string, 0, len(w.Statuses()))
+		byName := make(map[string]scheduler.JobStatus, len(w.Statuses()))
 		for _, st := range w.Statuses() {
-			names = append(names, st.Name)
+			byName[st.Name] = st
 		}
-		if len(names) != 2 || names[0] != "champions-season-sync" || names[1] != "usage-sync" {
-			t.Fatalf("expected enabled jobs [champions-season-sync usage-sync], got %v", names)
+		if len(byName) != 11 {
+			t.Fatalf("expected 11 enabled jobs in deploy/worker/jobs.json, got %d: %+v", len(byName), w.Statuses())
+		}
+		if _, ok := byName["champions-regulation-sync"]; ok {
+			t.Fatal("expected champions-regulation-sync disabled in deploy/worker/jobs.json")
+		}
+		if byName["ability-sync"].Schedule != "" || byName["catalog-pipeline"].Schedule != "" {
+			t.Fatalf("expected manual-only schedule=\"\" for atomic & pipeline jobs, got ability=%q pipeline=%q",
+				byName["ability-sync"].Schedule, byName["catalog-pipeline"].Schedule)
 		}
 	})
 }
@@ -404,5 +434,134 @@ func TestTriggerHTTPRejectsInvalidParams(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("POST /trigger/champions-season-sync payload=%s -> HTTP %d, want 400 (body=%s)", payload, rec.Code, rec.Body.String())
 		}
+	}
+
+	for _, payload := range []string{`{"mode":"bogus"}`, `{"steps":["non-existent"]}`, `{"generations":[0]}`} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/trigger/catalog-pipeline", strings.NewReader(payload))
+		w.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /trigger/catalog-pipeline payload=%s -> HTTP %d, want 400 (body=%s)", payload, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestCatalogPipelineOrderedExecutionAndUnknownAbilityLoop(t *testing.T) {
+	sched, err := scheduler.New(scheduler.Config{Timezone: "Asia/Shanghai"}, nil)
+	if err != nil {
+		t.Fatalf("scheduler.New: %v", err)
+	}
+
+	var calls []string
+	var pokeRun int
+	if err := scheduler.Register(sched, scheduler.JobConfig[catalogEntityJobParams]{
+		Name:     "ability-sync",
+		Defaults: defaultCatalogEntityJobParams,
+		Validate: catalogEntityJobParams.Validate,
+		Fn: func(_ context.Context, p catalogEntityJobParams) (any, error) {
+			calls = append(calls, "ability-sync:"+p.Mode+":"+strings.Join(p.Names, ","))
+			return &service.CatalogEntitySyncSummary{Mode: p.Mode, Upserted: 1}, nil
+		},
+	}); err != nil {
+		t.Fatalf("register ability-sync: %v", err)
+	}
+	if err := scheduler.Register(sched, scheduler.JobConfig[pokemonSyncJobParams]{
+		Name:     "pokemon-sync",
+		Defaults: defaultPokemonSyncJobParams,
+		Validate: pokemonSyncJobParams.Validate,
+		Fn: func(_ context.Context, p pokemonSyncJobParams) (any, error) {
+			pokeRun++
+			calls = append(calls, "pokemon-sync:"+p.Mode)
+			if pokeRun == 1 {
+				return &service.PokemonSyncSummary{Mode: p.Mode, Upserted: 1, UnknownAbilities: []string{"雷霆跃迁"}}, nil
+			}
+			return &service.PokemonSyncSummary{Mode: p.Mode, Upserted: 1}, nil
+		},
+	}); err != nil {
+		t.Fatalf("register pokemon-sync: %v", err)
+	}
+
+	// Pass steps in reverse dependency order — pipeline must still enforce ability-sync -> pokemon-sync,
+	// then close the unknownAbilities loop with targeted ability-sync -> second pokemon-sync.
+	p := defaultCatalogPipelineParams()
+	p.Mode = "targeted"
+	p.DexNumbers = []int{26}
+	p.Steps = []string{"pokemon-sync", "ability-sync"}
+
+	sum, err := executeCatalogPipeline(context.Background(), sched, p)
+	if err != nil {
+		t.Fatalf("executeCatalogPipeline: %v", err)
+	}
+	wantCalls := []string{
+		"ability-sync:targeted:",
+		"pokemon-sync:targeted",
+		"ability-sync:targeted:雷霆跃迁",
+		"pokemon-sync:targeted",
+	}
+	if strings.Join(calls, " -> ") != strings.Join(wantCalls, " -> ") {
+		t.Fatalf("unexpected pipeline call order:\n got: %v\nwant: %v", calls, wantCalls)
+	}
+	if len(sum.Steps) != 4 {
+		t.Fatalf("expected 4 recorded pipeline steps, got %d: %+v", len(sum.Steps), sum.Steps)
+	}
+}
+
+func TestOrchestrateChampionsBackfillOrder(t *testing.T) {
+	sched, err := scheduler.New(scheduler.Config{Timezone: "Asia/Shanghai"}, nil)
+	if err != nil {
+		t.Fatalf("scheduler.New: %v", err)
+	}
+	var order []string
+	registerStub := func(name string, fn func(context.Context, map[string]any) (any, error)) {
+		if err := scheduler.Register(sched, scheduler.JobConfig[map[string]any]{
+			Name:     name,
+			Defaults: func() map[string]any { return map[string]any{} },
+			Fn:       fn,
+		}); err != nil {
+			t.Fatalf("register %s: %v", name, err)
+		}
+	}
+	registerStub("ability-sync", func(_ context.Context, p map[string]any) (any, error) {
+		order = append(order, "ability-sync")
+		return map[string]any{"ok": true}, nil
+	})
+	registerStub("item-sync", func(_ context.Context, p map[string]any) (any, error) {
+		order = append(order, "item-sync")
+		return map[string]any{"ok": true}, nil
+	})
+	registerStub("pokemon-sync", func(_ context.Context, p map[string]any) (any, error) {
+		order = append(order, "pokemon-sync")
+		return &service.PokemonSyncSummary{Upserted: 2}, nil
+	})
+	registerStub("form-item-sync", func(_ context.Context, p map[string]any) (any, error) {
+		order = append(order, "form-item-sync")
+		return map[string]any{"ok": true}, nil
+	})
+	registerStub("learnset-sync", func(_ context.Context, p map[string]any) (any, error) {
+		order = append(order, "learnset-sync")
+		return map[string]any{"ok": true}, nil
+	})
+	registerStub("move-sync", func(_ context.Context, p map[string]any) (any, error) {
+		order = append(order, "move-sync")
+		return map[string]any{"ok": true}, nil
+	})
+
+	plan := &service.ChampionsBackfillPlan{
+		MissingItems:      []string{"雷丘进化石Ｘ"},
+		RefreshPokemonDex: []int{6, 26},
+		LearnsetDex:       []int{6, 26},
+	}
+	p := defaultChampionsRegulationSyncParams()
+	p.RefreshChanges = true
+	steps, err := orchestrateChampionsBackfill(context.Background(), sched, plan, p, true)
+	if err != nil {
+		t.Fatalf("orchestrateChampionsBackfill: %v", err)
+	}
+	want := "ability-sync -> item-sync -> pokemon-sync -> form-item-sync -> learnset-sync -> ability-sync -> move-sync"
+	if got := strings.Join(order, " -> "); got != want {
+		t.Fatalf("unexpected backfill order:\n got: %s\nwant: %s", got, want)
+	}
+	if len(steps) != 7 {
+		t.Fatalf("expected 7 backfill steps, got %d", len(steps))
 	}
 }
