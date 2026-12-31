@@ -123,12 +123,12 @@ var (
 	reHeightM          = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(?:m|米)`)
 	reWeightKg         = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(?:kg|千克|公斤)`)
 	reAbilityBrackets  = regexp.MustCompile(`[()\[\]{}]`)
-	reAbilityChange    = regexp.MustCompile(`第([一二三四五六七八九])世代</a>前[^。]{0,48}?特性[为為]\s*<a\b[^>]*title=["']([^"']+（特性）)["'][^>]*>([\s\S]*?)</a>`)
+	reAbilityChange    = regexp.MustCompile(`第([一二三四五六七八九十]+)世代</a>前[^。]{0,48}?特性[为為]\s*<a\b[^>]*title=["']([^"']+（特性）)["'][^>]*>([\s\S]*?)</a>`)
 	reTogglerFormIdx   = regexp.MustCompile(`_toggler_show-form(\d+)`)
 	reTogglePBaseIdx   = regexp.MustCompile(`toggle-p-(\d+)base`)
 	reToggleCBaseIdx   = regexp.MustCompile(`toggle-(\d+)base`)
 	reToggleFormClass  = regexp.MustCompile(`^form(\d+)$`)
-	reStatGenMarker    = regexp.MustCompile(`[（(]?(第[一二三四五六七八九十]世代(?:起|之前|以前)?)[）)]?`)
+	reStatGenMarker    = regexp.MustCompile(`[（(]?(第[一二三四五六七八九十]+世代(?:起|之前|以前)?)[）)]?`)
 	reStatHP           = regexp.MustCompile(`(?:ＨＰ|HP)\s*[：:]\s*(\d+)`)
 	reStatAtk          = regexp.MustCompile(`攻击\s*[：:]\s*(\d+)`)
 	reStatDef          = regexp.MustCompile(`防御\s*[：:]\s*(\d+)`)
@@ -192,8 +192,12 @@ func ParsePokemonListPage(html string) []PokemonSeed {
 		}
 
 		introGen := InferGenerationFromDex(dex)
-		gens := make([]int, 0, 10-introGen)
-		for g := introGen; g <= 9; g++ {
+		maxGen := CurrentMaxMainlineGeneration
+		if introGen > maxGen {
+			maxGen = introGen
+		}
+		gens := make([]int, 0, maxGen-introGen+1)
+		for g := introGen; g <= maxGen; g++ {
 			gens = append(gens, g)
 		}
 
@@ -246,7 +250,7 @@ func ExtractAbilityChanges(html string) []AbilityChange {
 		if len(m) < 4 {
 			continue
 		}
-		gen, ok := GenerationLabelToNum[m[1]]
+		gen, ok := parseChineseGenNum(m[1])
 		if !ok || gen <= 0 {
 			continue
 		}
@@ -459,7 +463,11 @@ func NormalizePokemonDetailPage(page *RawPage, seed PokemonSeed) PokemonPayload 
 	}
 	if len(payload.Generations) == 0 {
 		intro := InferGenerationFromDex(seed.DexNumber)
-		for g := intro; g <= 9; g++ {
+		maxGen := CurrentMaxMainlineGeneration
+		if intro > maxGen {
+			maxGen = intro
+		}
+		for g := intro; g <= maxGen; g++ {
 			payload.Generations = append(payload.Generations, g)
 		}
 	}
@@ -539,7 +547,9 @@ func NormalizePokemonDetailPage(page *RawPage, seed PokemonSeed) PokemonPayload 
 				ef.SecondaryType = payload.SecondaryType
 			}
 		}
-		if len(ef.Abilities) == 0 && ef.HiddenAbility == "" {
+		// Mega forms must not blindly inherit base-form abilities or hidden abilities when
+		// their infobox has none (e.g. Legends: Z-A Mega forms debuted without abilities).
+		if len(ef.Abilities) == 0 && ef.HiddenAbility == "" && ef.FormCategory != "mega" {
 			ef.Abilities = payload.Abilities
 			ef.HiddenAbility = payload.HiddenAbility
 		}

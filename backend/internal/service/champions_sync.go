@@ -244,10 +244,11 @@ type preparedChampionsReg struct {
 }
 
 type championsExistingPools struct {
-	pokeByRegID  map[int][]store.ChampionsRegulationPokemonModel
-	itemByRegID  map[int][]store.ChampionsRegulationItemModel
-	itemRegIDs   []int
-	resolver     *championsSyncResolver
+	pokeByRegID        map[int][]store.ChampionsRegulationPokemonModel
+	itemByRegID        map[int][]store.ChampionsRegulationItemModel
+	itemRegIDs         []int
+	itemTargetRegCodes map[string]bool
+	resolver           *championsSyncResolver
 }
 
 func (s *ChampionsSyncService) fetchChampionsSnapshots(
@@ -325,7 +326,13 @@ func (s *ChampionsSyncService) loadScopedExistingData(
 
 	if itemsSnap != nil {
 		if regsSnap != nil {
+			// Global Champions items page reflects the current pool; apply it only to newly added
+			// or active regulations so archived regulations keep their historical item pools intact.
+			pools.itemTargetRegCodes = selectItemTargetRegulationCodes(regsSnap, existingRegIDByCode, now)
 			for _, reg := range regsSnap.Regulations {
+				if !pools.itemTargetRegCodes[reg.RegulationCode] {
+					continue
+				}
 				if id, ok := existingRegIDByCode[reg.RegulationCode]; ok {
 					pools.itemRegIDs = append(pools.itemRegIDs, id)
 				}
@@ -473,6 +480,7 @@ func prepareRegulationChanges(
 func prepareItemChanges(
 	itemsSnap *ChampionsItemsSnapshot,
 	preparedRegs []preparedChampionsReg,
+	itemTargetRegCodes map[string]bool,
 	itemExistingTargetRegIDs []int,
 	existingItemsByRegID map[int][]store.ChampionsRegulationItemModel,
 	resolver *championsSyncResolver,
@@ -510,9 +518,11 @@ func prepareItemChanges(
 	sort.Strings(itemStat.Unmatched)
 
 	anyChanged := false
-	for _, pr := range preparedRegs {
-		if pr.isNew {
-			anyChanged = true
+	if len(linkedItems) > 0 {
+		for _, pr := range preparedRegs {
+			if pr.isNew && itemTargetRegCodes[pr.model.RegulationCode] {
+				anyChanged = true
+			}
 		}
 	}
 
@@ -538,6 +548,7 @@ func (s *ChampionsSyncService) persistChampionsSyncTx(
 	existingRegIDByCode map[string]int,
 	preparedRegs []preparedChampionsReg,
 	linkedItems []store.ChampionsRegulationItemModel,
+	itemTargetRegCodes map[string]bool,
 	itemExistingTargetRegIDs []int,
 ) error {
 	return s.repo.WithTx(ctx, func(tx ChampionsSyncRepo) error {
@@ -564,6 +575,9 @@ func (s *ChampionsSyncService) persistChampionsSyncTx(
 			var itemTargetRegIDs []int
 			if len(preparedRegs) > 0 {
 				for _, pr := range preparedRegs {
+					if !itemTargetRegCodes[pr.model.RegulationCode] {
+						continue
+					}
 					if id := regIDByCode[pr.model.RegulationCode]; id > 0 {
 						itemTargetRegIDs = append(itemTargetRegIDs, id)
 					}
@@ -674,7 +688,7 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 		var itemStat *ChampionsItemsSyncStat
 		var itemsChanged bool
 		linkedItems, itemStat, itemsChanged, err = prepareItemChanges(
-			itemsSnap, preparedRegs, pools.itemRegIDs, pools.itemByRegID, pools.resolver, req.AllowShrink,
+			itemsSnap, preparedRegs, pools.itemTargetRegCodes, pools.itemRegIDs, pools.itemByRegID, pools.resolver, req.AllowShrink,
 		)
 		if err != nil {
 			return summary, err
@@ -704,7 +718,7 @@ func (s *ChampionsSyncService) Sync(ctx context.Context, req ChampionsSyncReques
 		return summary, nil
 	}
 
-	if err := s.persistChampionsSyncTx(ctx, existingRegIDByCode, preparedRegs, linkedItems, pools.itemRegIDs); err != nil {
+	if err := s.persistChampionsSyncTx(ctx, existingRegIDByCode, preparedRegs, linkedItems, pools.itemTargetRegCodes, pools.itemRegIDs); err != nil {
 		return summary, err
 	}
 
@@ -736,6 +750,68 @@ func validateRegulationScopes(raw string) ([]string, error) {
 	return out, nil
 }
 
+// isActiveRegulation reports whether a regulation has not yet ended at now (Asia/Shanghai).
+func isActiveRegulation(endAt *time.Time, now time.Time) bool {
+	if endAt == nil || endAt.IsZero() {
+		return true
+	}
+	return !endAt.In(utils.ShanghaiLocation).Before(now.In(utils.ShanghaiLocation))
+}
+
+func timePtrAfter(a, b *time.Time) bool {
+	aZero := a == nil || a.IsZero()
+	bZero := b == nil || b.IsZero()
+	if aZero || bZero {
+		return !aZero && bZero
+	}
+	return a.After(*b)
+}
+
+func regulationPeriodAfter(aEnd, aStart, bEnd, bStart *time.Time) bool {
+	if timePtrAfter(aEnd, bEnd) {
+		return true
+	}
+	if timePtrAfter(bEnd, aEnd) {
+		return false
+	}
+	return timePtrAfter(aStart, bStart)
+}
+
+// selectItemTargetRegulationCodes picks regulation codes from regsSnap that should receive the
+// global current Champions items snapshot: newly introduced regulations and active regulations.
+// When every fetched regulation already exists and has ended (off-season), it falls back to the
+// single latest regulation so archived history is never overwritten by newer item pools.
+func selectItemTargetRegulationCodes(
+	regsSnap *ChampionsRegulationsSnapshot,
+	existingRegIDByCode map[string]int,
+	now time.Time,
+) map[string]bool {
+	targets := make(map[string]bool)
+	if regsSnap == nil || len(regsSnap.Regulations) == 0 {
+		return targets
+	}
+	for _, reg := range regsSnap.Regulations {
+		_, exists := existingRegIDByCode[reg.RegulationCode]
+		if !exists || isActiveRegulation(reg.EndAt, now) {
+			targets[reg.RegulationCode] = true
+		}
+	}
+	if len(targets) > 0 {
+		return targets
+	}
+	latestIdx := 0
+	for i := 1; i < len(regsSnap.Regulations); i++ {
+		if regulationPeriodAfter(
+			regsSnap.Regulations[i].EndAt, regsSnap.Regulations[i].StartAt,
+			regsSnap.Regulations[latestIdx].EndAt, regsSnap.Regulations[latestIdx].StartAt,
+		) {
+			latestIdx = i
+		}
+	}
+	targets[regsSnap.Regulations[latestIdx].RegulationCode] = true
+	return targets
+}
+
 // activeRegulationIDs returns IDs of regulations that have not yet ended at now
 // (end_at IS NULL or end_at >= now). If all regulations are already archived (off-season),
 // it falls back to the latest regulation only, avoiding re-writing historical regulations.
@@ -743,15 +819,23 @@ func activeRegulationIDs(existingRegs []store.ChampionsRegulationModel, now time
 	if len(existingRegs) == 0 {
 		return nil
 	}
-	at := now.In(utils.ShanghaiLocation)
 	ids := make([]int, 0, len(existingRegs))
 	for _, er := range existingRegs {
-		if er.EndAt == nil || !er.EndAt.In(utils.ShanghaiLocation).Before(at) {
+		if isActiveRegulation(er.EndAt, now) {
 			ids = append(ids, er.ID)
 		}
 	}
 	if len(ids) == 0 {
-		return []int{existingRegs[0].ID}
+		latestIdx := 0
+		for i := 1; i < len(existingRegs); i++ {
+			if regulationPeriodAfter(
+				existingRegs[i].EndAt, existingRegs[i].StartAt,
+				existingRegs[latestIdx].EndAt, existingRegs[latestIdx].StartAt,
+			) {
+				latestIdx = i
+			}
+		}
+		return []int{existingRegs[latestIdx].ID}
 	}
 	return ids
 }

@@ -59,6 +59,11 @@ var TypeZhAliases = map[string]string{
 	"蟲":  "虫",
 }
 
+// CurrentMaxMainlineGeneration is the latest known mainline generation floor used when
+// building default generation spans; species introduced in later generations (dex > 1025)
+// expand dynamically above this value.
+const CurrentMaxMainlineGeneration = 9
+
 // GenerationNames maps generation numbers to Chinese titles.
 var GenerationNames = map[int]string{
 	1:  "第一世代",
@@ -70,6 +75,9 @@ var GenerationNames = map[int]string{
 	7:  "第七世代",
 	8:  "第八世代",
 	9:  "第九世代",
+	10: "第十世代",
+	11: "第十一世代",
+	12: "第十二世代",
 	99: "宝可梦冠军",
 }
 
@@ -77,9 +85,12 @@ var GenerationNames = map[int]string{
 var GenerationLabelToNum = map[string]int{
 	"第一世代": 1, "第二世代": 2, "第三世代": 3, "第四世代": 4,
 	"第五世代": 5, "第六世代": 6, "第七世代": 7, "第八世代": 8, "第九世代": 9,
+	"第十世代": 10, "第十一世代": 11, "第十二世代": 12,
 	"冠军": 99, "宝可梦冠军": 99, "champions": 99,
 	"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+	"十": 10, "十一": 11, "十二": 12,
 	"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8, "IX": 9,
+	"X": 10, "XI": 11, "XII": 12,
 }
 
 // GameVersionMeta maps a Chinese game version name to (generation, game_version_code).
@@ -171,11 +182,15 @@ var DexRanges = []struct {
 }
 
 // InferGenerationFromDex returns the generation number for a National Dex number.
+// Dex numbers beyond the last closed range (#1025) map to the next generation (Gen 10).
 func InferGenerationFromDex(dex int) int {
 	for _, r := range DexRanges {
 		if dex >= r.Start && dex <= r.End {
 			return r.Gen
 		}
 	}
-	return 9
+	if len(DexRanges) > 0 && dex > DexRanges[len(DexRanges)-1].End {
+		return DexRanges[len(DexRanges)-1].Gen + 1
+	}
+	return CurrentMaxMainlineGeneration
 }

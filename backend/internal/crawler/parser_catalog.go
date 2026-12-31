@@ -196,10 +196,10 @@ var (
 	reLeadingDigits     = regexp.MustCompile(`^(\d{1,4})`)
 	reBracketedVersion  = regexp.MustCompile(`[《「](.+?)[》」]`)
 	reBracketStrip      = regexp.MustCompile(`\[.*?\]`)
-	reGenCNChange       = regexp.MustCompile(`第([一二三四五六七八九])世代`)
+	reGenCNChange       = regexp.MustCompile(`第([一二三四五六七八九十]+)世代`)
 	reOnlyInPrefix      = regexp.MustCompile(`^(?:仅在|僅在)|中$`)
 	reWgCategories      = regexp.MustCompile(`"wgCategories"\s*:\s*\[([^\]]+)\]`)
-	reMoveGenCat        = regexp.MustCompile(`^第([一二三四五六七八九])世代招式$`)
+	reMoveGenCat        = regexp.MustCompile(`^第([一二三四五六七八九十]+)世代招式$`)
 	reMovePower         = regexp.MustCompile(`威力\s+(\d+|—)`)
 	reMoveAcc           = regexp.MustCompile(`命中\s+(\d+|—)`)
 	reMovePP            = regexp.MustCompile(`[PＰ]{2}\s+(\d+)`)
@@ -288,7 +288,7 @@ func DetectGenerationMarker(line string) (int, string, bool) {
 		return 0, "", false
 	}
 	if m := reGenCNChange.FindStringSubmatch(line); len(m) == 2 {
-		if g, ok := GenerationLabelToNum[m[1]]; ok {
+		if g, ok := parseChineseGenNum(m[1]); ok {
 			return g, "", true
 		}
 	}
@@ -792,7 +792,7 @@ func extractMoveInfoFromHTML(html, nameZh string) MovePayload {
 				}
 			}
 			if gm := reMoveGenCat.FindStringSubmatch(cat); len(gm) == 2 && info.IntroducedGeneration == nil {
-				if g, ok := GenerationLabelToNum[gm[1]]; ok {
+				if g, ok := parseChineseGenNum(gm[1]); ok {
 					info.IntroducedGeneration = intPtr(g)
 				}
 			}
@@ -916,14 +916,14 @@ func NormalizeMoveDetailPage(page *RawPage, seed MoveSeed) MovePayload {
 
 // --- Ability List & Detail Parsers ---
 
-// ParseAbilityListPage parses 52Poké 特性列表 HTML using header column indices and table-order generations.
+// ParseAbilityListPage parses 52Poké 特性列表 HTML using header column indices and heading/table-order generations.
 func ParseAbilityListPage(html string) []AbilitySeed {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		return nil
 	}
 	var seeds []AbilitySeed
-	seenIdx := make(map[int]int) // number -> index in seeds (keep last)
+	seenIdx := make(map[string]int) // "num:<id>" or "name:<nameZh>" -> index in seeds (keep last)
 	tableIndex := 0
 	headingGen := 0
 
@@ -951,39 +951,45 @@ func ParseAbilityListPage(html string) []AbilitySeed {
 		})
 		numIdx, hasNum := col["编号"]
 		nameIdx, hasName := col["中文名"]
-		_, hasEn := col["英文名"]
-		if !hasNum || !hasName || !hasEn {
+		enIdx, hasEn := col["英文名"]
+		descIdx, hasDesc := col["说明"]
+		if !hasName || !hasEn || (!hasNum && !hasDesc) {
 			return
 		}
 		jaIdx, hasJa := col["日文名"]
-		enIdx := col["英文名"]
-		descIdx, hasDesc := col["说明"]
 
-		gen := 9
+		gen := CurrentMaxMainlineGeneration
 		if headingGen > 0 {
 			gen = headingGen
 		} else if tableIndex < len(abilityTableGenList) {
 			gen = abilityTableGenList[tableIndex]
+		} else {
+			// Abilities debuted in Gen 3, so untitled tables beyond the static list map to Gen 3 + tableIndex.
+			gen = 3 + tableIndex
 		}
 		tableIndex++
 
 		rows.Slice(1, rows.Length()).Each(func(_ int, tr *goquery.Selection) {
 			cells := tr.Find("th, td")
-			if cells.Length() <= numIdx || cells.Length() <= nameIdx {
-				return
-			}
-			rawNum := CleanInlineText(cells.Eq(numIdx).Text())
-			m := reLeadingDigits.FindStringSubmatch(rawNum)
-			if len(m) < 2 {
-				return
-			}
-			numVal, convErr := strconv.Atoi(m[1])
-			if convErr != nil || numVal <= 0 {
+			if cells.Length() <= nameIdx || cells.Length() <= enIdx {
 				return
 			}
 			nameZh := ToSimplified(CleanInlineText(cells.Eq(nameIdx).Text()))
 			if !looksLikeChineseName(nameZh) {
 				return
+			}
+
+			// Allow unnumbered rows (e.g. Champions-exclusive abilities marked "—" or "?") with
+			// Number=nil so UpsertAbilityDetail assigns stable IDs >= UnnumberedAbilityIDBase.
+			var numPtr *int
+			if hasNum && cells.Length() > numIdx {
+				rawNum := CleanInlineText(cells.Eq(numIdx).Text())
+				if m := reLeadingDigits.FindStringSubmatch(rawNum); len(m) == 2 {
+					if numVal, convErr := strconv.Atoi(m[1]); convErr == nil && numVal > 0 {
+						v := numVal
+						numPtr = &v
+					}
+				}
 			}
 
 			var detailURL string
@@ -1008,9 +1014,8 @@ func ParseAbilityListPage(html string) []AbilitySeed {
 			}
 
 			gCopy := gen
-			nCopy := numVal
 			item := AbilitySeed{
-				Number:               &nCopy,
+				Number:               numPtr,
 				NameZh:               nameZh,
 				NameJa:               nameJa,
 				NameEn:               nameEn,
@@ -1018,10 +1023,16 @@ func ParseAbilityListPage(html string) []AbilitySeed {
 				IntroducedGeneration: &gCopy,
 				DetailURL:            detailURL,
 			}
-			if prevIdx, exists := seenIdx[numVal]; exists {
+			var seenKey string
+			if numPtr != nil {
+				seenKey = "num:" + strconv.Itoa(*numPtr)
+			} else {
+				seenKey = "name:" + nameZh
+			}
+			if prevIdx, exists := seenIdx[seenKey]; exists {
 				seeds[prevIdx] = item
 			} else {
-				seenIdx[numVal] = len(seeds)
+				seenIdx[seenKey] = len(seeds)
 				seeds = append(seeds, item)
 			}
 		})
@@ -1326,7 +1337,7 @@ func NormalizeItemDetailPage(page *RawPage, seed ItemSeed) ItemPayload {
 	if payload.IntroducedGeneration == nil {
 		if doc, err := goquery.NewDocumentFromReader(strings.NewReader(page.HTML)); err == nil {
 			if m := reGenCNChange.FindStringSubmatch(doc.Text()); len(m) == 2 {
-				if g, ok := GenerationLabelToNum[m[1]]; ok {
+				if g, ok := parseChineseGenNum(m[1]); ok {
 					payload.IntroducedGeneration = intPtr(g)
 				}
 			}

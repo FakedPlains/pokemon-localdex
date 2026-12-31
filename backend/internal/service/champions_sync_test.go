@@ -751,3 +751,164 @@ func TestChampionsSyncEmptyResolvedPoolDoesNotReportChanged(t *testing.T) {
 		t.Fatalf("expected existing pools untouched, got pokes=%d items=%d", len(repo.regPokes), len(repo.regItems))
 	}
 }
+
+func TestChampionsSyncMissingAlternateFormDoesNotFallbackToDefault(t *testing.T) {
+	repo := newMockChampionsRepo()
+	src := &mockChampionsSource{
+		regsSnap: &ChampionsRegulationsSnapshot{
+			Regulations: []ChampionsRegulationInput{
+				{
+					RegulationCode: "M-E",
+					Name:           "赛制M-E",
+					StartAt:        shanghaiTime(2027, 1, 6, 10, 0, 0),
+					EndAt:          shanghaiTime(2027, 4, 7, 9, 59, 59),
+					Pokemon: []ChampionsPokemonInput{
+						{DexNumber: intPtr(26), MSPCode: "0026", FormCode: "", NameZh: "雷丘", SortOrder: 1},
+						// MSP backfill format: bare species name with explicit FormCode="A" must match Alola (2602), not default (2601).
+						{DexNumber: intPtr(26), MSPCode: "0026A", FormCode: "A", NameZh: "雷丘", SortOrder: 2},
+						// Missing Mega Raichu X must NOT collapse into default Raichu (2601).
+						{DexNumber: intPtr(26), MSPCode: "0026MX", FormCode: "MX", InferredFormType: "mega-x", NameZh: "雷丘（超级进化X）", SortOrder: 3},
+						// Missing alternate form without FormCode must NOT collapse into default Charizard (601) or Mega-X (602).
+						{DexNumber: intPtr(6), MSPCode: "0006", FormCode: "", InferredFormType: "mega-z", NameZh: "喷火龙（超级进化Z）", SortOrder: 4},
+					},
+				},
+			},
+		},
+	}
+
+	svc := NewChampionsSyncWithRepo(repo, src)
+	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 10, 12, 0, 0) }
+	summary, err := svc.Sync(context.Background(), ChampionsSyncRequest{
+		Scopes:       "regulations",
+		IgnoreWindow: true,
+	})
+	if err != nil {
+		t.Fatalf("Sync failed: %v", err)
+	}
+
+	gotForms := make(map[int]bool)
+	for _, rp := range repo.regPokes {
+		gotForms[rp.FormID] = true
+	}
+	if len(gotForms) != 2 || !gotForms[2601] || !gotForms[2602] {
+		t.Fatalf("expected only default Raichu (2601) and Alolan Raichu (2602) linked, got %+v", gotForms)
+	}
+	wantUnmatched := map[string]bool{
+		"雷丘（超级进化X） (form=MX)": true,
+		"喷火龙（超级进化Z）":          true,
+	}
+	if len(summary.UnmatchedPokemon) != len(wantUnmatched) {
+		t.Fatalf("expected %d unmatched forms, got %v", len(wantUnmatched), summary.UnmatchedPokemon)
+	}
+	for _, u := range summary.UnmatchedPokemon {
+		if !wantUnmatched[u] {
+			t.Fatalf("unexpected unmatched entry %q in %v", u, summary.UnmatchedPokemon)
+		}
+	}
+}
+
+func TestChampionsSyncCombinedRegsAndItemsProtectsArchivedRegulations(t *testing.T) {
+	repo := newMockChampionsRepo()
+	oldName := "赛制M-A"
+	curName := "赛制M-D"
+	repo.regs = []store.ChampionsRegulationModel{
+		{ID: 1, RegulationCode: "M-A", Name: &oldName, StartAt: shanghaiTime(2026, 3, 1, 10, 0, 0), EndAt: shanghaiTime(2026, 6, 1, 9, 59, 59)},
+		{ID: 2, RegulationCode: "M-D", Name: &curName, StartAt: shanghaiTime(2026, 12, 2, 10, 0, 0), EndAt: shanghaiTime(2027, 3, 3, 9, 59, 59)},
+	}
+	repo.regPokes = []store.ChampionsRegulationPokemonModel{
+		{ID: 1, RegulationID: 1, PokemonID: 3, FormID: 301, SortOrder: 1},
+		{ID: 2, RegulationID: 2, PokemonID: 6, FormID: 601, SortOrder: 1},
+	}
+	repo.regItems = []store.ChampionsRegulationItemModel{
+		{ID: 1, RegulationID: 1, ItemID: 501, SortOrder: 1},
+		{ID: 2, RegulationID: 2, ItemID: 501, SortOrder: 1},
+	}
+
+	src := &mockChampionsSource{
+		regsSnap: &ChampionsRegulationsSnapshot{
+			Regulations: []ChampionsRegulationInput{
+				{
+					RegulationCode: "M-A",
+					Name:           "赛制M-A",
+					StartAt:        shanghaiTime(2026, 3, 1, 10, 0, 0),
+					EndAt:          shanghaiTime(2026, 6, 1, 9, 59, 59),
+					Pokemon:        []ChampionsPokemonInput{{DexNumber: intPtr(3), MSPCode: "0003", NameZh: "妙蛙花", SortOrder: 1}},
+				},
+				{
+					RegulationCode: "M-D",
+					Name:           "赛制M-D",
+					StartAt:        shanghaiTime(2026, 12, 2, 10, 0, 0),
+					EndAt:          shanghaiTime(2027, 3, 3, 9, 59, 59),
+					Pokemon:        []ChampionsPokemonInput{{DexNumber: intPtr(6), MSPCode: "0006", NameZh: "喷火龙", SortOrder: 1}},
+				},
+				{
+					RegulationCode: "M-E",
+					Name:           "赛制M-E",
+					StartAt:        shanghaiTime(2027, 3, 3, 10, 0, 0),
+					EndAt:          shanghaiTime(2027, 6, 1, 9, 59, 59),
+					Pokemon:        []ChampionsPokemonInput{{DexNumber: intPtr(26), MSPCode: "0026", NameZh: "雷丘", SortOrder: 1}},
+				},
+			},
+		},
+		itemsSnap: &ChampionsItemsSnapshot{
+			Items: []ChampionsItemInput{
+				{NameZh: "喷火龙进化石X", IsBattleItem: true, SortOrder: 1},
+				{NameZh: "气势披带", IsBattleItem: true, SortOrder: 2},
+			},
+		},
+	}
+
+	svc := NewChampionsSyncWithRepo(repo, src)
+	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 1, 3, 3, 30, 0) }
+	if _, err := svc.Sync(context.Background(), ChampionsSyncRequest{
+		Scopes:       "regulations,items",
+		IgnoreWindow: true,
+	}); err != nil {
+		t.Fatalf("combined sync failed: %v", err)
+	}
+
+	// Only existing active regulation M-D (ID=2) should be queried for existing items; archived M-A (ID=1) must be skipped.
+	if len(repo.itemQueryRegIDs) != 1 || len(repo.itemQueryRegIDs[0]) != 1 || repo.itemQueryRegIDs[0][0] != 2 {
+		t.Fatalf("expected item query only for active existing reg [2], got %v", repo.itemQueryRegIDs)
+	}
+
+	var regEID int
+	for _, r := range repo.regs {
+		if r.RegulationCode == "M-E" {
+			regEID = r.ID
+		}
+	}
+	if regEID == 0 {
+		t.Fatalf("expected M-E created")
+	}
+
+	counts := map[int]int{}
+	for _, it := range repo.regItems {
+		counts[it.RegulationID]++
+	}
+	if counts[1] != 1 || counts[2] != 2 || counts[regEID] != 2 {
+		t.Fatalf("expected archived M-A=1 item (untouched), active M-D=2, new M-E=2; got %+v", counts)
+	}
+
+	// Off-season fallback: when all fetched regulations have ended, only the single latest regulation (M-E) receives items.
+	repo.itemQueryRegIDs = nil
+	src.itemsSnap.Items = []ChampionsItemInput{{NameZh: "喷火龙进化石X", IsBattleItem: true, SortOrder: 1}}
+	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 8, 1, 0, 0, 0) }
+	if _, err := svc.Sync(context.Background(), ChampionsSyncRequest{
+		Scopes:       "regulations,items",
+		IgnoreWindow: true,
+		AllowShrink:  true,
+	}); err != nil {
+		t.Fatalf("off-season combined sync failed: %v", err)
+	}
+	if len(repo.itemQueryRegIDs) != 1 || len(repo.itemQueryRegIDs[0]) != 1 || repo.itemQueryRegIDs[0][0] != regEID {
+		t.Fatalf("expected off-season item query only for latest reg [%d], got %v", regEID, repo.itemQueryRegIDs)
+	}
+	counts = map[int]int{}
+	for _, it := range repo.regItems {
+		counts[it.RegulationID]++
+	}
+	if counts[1] != 1 || counts[2] != 2 || counts[regEID] != 1 {
+		t.Fatalf("expected off-season update only on latest M-E (1), preserving M-A (1) and M-D (2); got %+v", counts)
+	}
+}

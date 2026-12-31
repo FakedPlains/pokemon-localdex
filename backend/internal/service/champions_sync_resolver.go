@@ -154,7 +154,38 @@ func (r *championsSyncResolver) defaultFormID(pokemonID int) *int {
 	return nil
 }
 
-// LookupFormID mirrors crawler.lookupChampionsFormIDTx in memory with zero DB queries.
+// isDefaultChampionsEntry reports whether an upstream Champions pool entry explicitly
+// refers to the species' default form (no formCode / non-default inferredFormType, and
+// either bare species name or a known default-form label).
+func isDefaultChampionsEntry(speciesName, normName, formCode, inferredFormType string) bool {
+	if strings.TrimSpace(formCode) != "" {
+		return false
+	}
+	ft := strings.TrimSpace(inferredFormType)
+	if ft != "" && ft != "default" {
+		return false
+	}
+	if defaultChampionsFormLabels[normName] {
+		return true
+	}
+	if speciesName != "" {
+		if normName == speciesName {
+			return true
+		}
+		if strings.HasPrefix(normName, speciesName) {
+			rest := strings.TrimSpace(strings.TrimPrefix(normName, speciesName))
+			rest = strings.TrimSpace(strings.Trim(rest, "()（）"))
+			if defaultChampionsFormLabels[rest] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// LookupFormID resolves a Champions regulation entry to a pokemon_forms.id in memory.
+// Entries explicitly naming an alternate form (via formCode, inferredFormType, or form suffix)
+// return nil when no matching form exists in DB instead of silently collapsing into default.
 func (r *championsSyncResolver) LookupFormID(pokemonID *int, nameZh, formCode, inferredFormType string) *int {
 	if pokemonID == nil {
 		return nil
@@ -163,7 +194,7 @@ func (r *championsSyncResolver) LookupFormID(pokemonID *int, nameZh, formCode, i
 	speciesName := r.speciesNameByID[pid]
 	defID := r.defaultFormID(pid)
 	normName := strings.TrimSpace(norm.NFKC.String(nameZh))
-	if speciesName == normName && formCode == "" {
+	if isDefaultChampionsEntry(speciesName, normName, formCode, inferredFormType) {
 		return defID
 	}
 
@@ -173,44 +204,52 @@ func (r *championsSyncResolver) LookupFormID(pokemonID *int, nameZh, formCode, i
 	}
 	checkType := formType
 	if checkType == "" {
-		checkType = formCode
+		checkType = strings.TrimSpace(formCode)
 	}
+	requireNonDefault := strings.TrimSpace(formCode) != "" || (formType != "" && formType != "default")
 
 	forms := r.formsByPID[pid]
-	for _, f := range forms {
-		if f.nameZh == normName || f.displayNameZh == normName || (checkType != "" && f.formType == checkType) {
-			id := f.id
-			return &id
-		}
-	}
-
-	if matched := r.resolveFormFuzzy(pid, speciesName, normName, defID); matched != nil && (defID == nil || *matched != *defID) {
-		return matched
-	}
-
-	if formType != "" {
+	// Prefer exact form_type match first so MSP backfill entries like "0026A\雷丘" (where
+	// NameZh is the bare species name but FormCode="A") hit the regional/mega form rather than default.
+	if checkType != "" {
 		for _, f := range forms {
-			if f.formType == formType {
+			if f.formType == checkType {
 				id := f.id
 				return &id
 			}
 		}
 	}
-	return defID
+	for _, f := range forms {
+		if requireNonDefault && f.isDefault {
+			continue
+		}
+		if f.nameZh == normName || f.displayNameZh == normName {
+			id := f.id
+			return &id
+		}
+	}
+
+	if matched := r.resolveFormFuzzy(pid, speciesName, normName, formType, requireNonDefault); matched != nil {
+		return matched
+	}
+	return nil
 }
 
-func (r *championsSyncResolver) resolveFormFuzzy(pokemonID int, speciesName, sourceLabel string, defID *int) *int {
+func (r *championsSyncResolver) resolveFormFuzzy(pokemonID int, speciesName, sourceLabel, explicitFormType string, requireNonDefault bool) *int {
 	forms := r.formsByPID[pokemonID]
 	if len(forms) == 0 {
 		return nil
 	}
 	label := strings.TrimSpace(norm.NFKC.String(sourceLabel))
-	if defaultChampionsFormLabels[label] || (speciesName != "" && label == speciesName) {
-		return defID
+	if !requireNonDefault && isDefaultChampionsEntry(speciesName, label, "", "") {
+		return r.defaultFormID(pokemonID)
 	}
 
 	normLabel := normalizeFormIdent(label)
 	for _, f := range forms {
+		if requireNonDefault && f.isDefault {
+			continue
+		}
 		if normalizeFormIdent(f.formType) == normLabel ||
 			normalizeFormIdent(f.nameZh) == normLabel ||
 			normalizeFormIdent(f.displayNameZh) == normLabel ||
@@ -225,6 +264,9 @@ func (r *championsSyncResolver) resolveFormFuzzy(pokemonID int, speciesName, sou
 	} {
 		if strings.Contains(label, pair[0]) {
 			for _, f := range forms {
+				if requireNonDefault && f.isDefault {
+					continue
+				}
 				if strings.HasPrefix(normalizeFormIdent(f.formType), pair[1]) ||
 					strings.Contains(f.nameZh, pair[0]) ||
 					strings.Contains(f.displayNameZh, pair[0]) {
@@ -237,6 +279,9 @@ func (r *championsSyncResolver) resolveFormFuzzy(pokemonID int, speciesName, sou
 
 	compact := normalizeFormCompact(label, speciesName)
 	if compact != "" {
+		// Disallow loose substring matching when an explicit formType (e.g. mega-x) was already
+		// inferred so a missing Mega-X/Z form cannot falsely match an existing plain Mega form.
+		allowSubstring := explicitFormType == ""
 		for _, f := range forms {
 			if f.isDefault {
 				continue
@@ -244,16 +289,19 @@ func (r *championsSyncResolver) resolveFormFuzzy(pokemonID int, speciesName, sou
 			zh := normalizeFormCompact(f.nameZh, speciesName)
 			dz := normalizeFormCompact(f.displayNameZh, speciesName)
 			ft := normalizeFormCompact(f.formType, speciesName)
-			if zh == compact || dz == compact || ft == compact ||
-				(zh != "" && (strings.Contains(zh, compact) || strings.Contains(compact, zh))) ||
-				(dz != "" && (strings.Contains(dz, compact) || strings.Contains(compact, dz))) {
+			if zh == compact || dz == compact || ft == compact {
+				id := f.id
+				return &id
+			}
+			if allowSubstring && ((zh != "" && (strings.Contains(zh, compact) || strings.Contains(compact, zh))) ||
+				(dz != "" && (strings.Contains(dz, compact) || strings.Contains(compact, dz)))) {
 				id := f.id
 				return &id
 			}
 		}
 	}
 
-	return defID
+	return nil
 }
 
 func normalizeFormIdent(s string) string {

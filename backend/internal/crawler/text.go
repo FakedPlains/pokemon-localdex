@@ -19,7 +19,7 @@ var (
 	reRefTag          = regexp.MustCompile(`\[\d+\]|\[注\s*\d+\]|\[来源请求\]`)
 	reMultiNewline    = regexp.MustCompile(`\n{3,}`)
 	reNonSlug         = regexp.MustCompile(`[^\p{L}\p{N}]+`)
-	reGenCN           = regexp.MustCompile(`第([一二三四五六七八九\d]+)世代`)
+	reGenCN           = regexp.MustCompile(`第([一二三四五六七八九十\d]+)世代`)
 	reGenNum          = regexp.MustCompile(`(?i)gen(?:eration)?\s*(\d+)`)
 	reIntExtract      = regexp.MustCompile(`-?\d+`)
 	reFloatExtract    = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
@@ -156,7 +156,27 @@ func ParseNullableFloat(s string) *float64 {
 	return &v
 }
 
-// ParseGenerationFromText extracts a generation number from text like "第一世代", "第九世代", "Gen 9", "Champions".
+// parseChineseGenNum parses Chinese numerals 1..20 (一..二十) or Arabic digits 1..20.
+func parseChineseGenNum(token string) (int, bool) {
+	if n, err := strconv.Atoi(token); err == nil && n >= 1 && n <= 20 {
+		return n, true
+	}
+	if n, ok := GenerationLabelToNum[token]; ok && n > 0 {
+		return n, true
+	}
+	runes := []rune(token)
+	if len(runes) == 2 && runes[0] == '十' {
+		if ones, ok := GenerationLabelToNum[string(runes[1])]; ok && ones >= 1 && ones <= 9 {
+			return 10 + ones, true
+		}
+	}
+	if token == "二十" {
+		return 20, true
+	}
+	return 0, false
+}
+
+// ParseGenerationFromText extracts a generation number from text like "第一世代", "第十世代", "Gen 10", "Champions".
 func ParseGenerationFromText(s string) *int {
 	cleaned := ToSimplified(CleanInlineText(s))
 	if cleaned == "" {
@@ -168,16 +188,12 @@ func ParseGenerationFromText(s string) *int {
 		return &v
 	}
 	if m := reGenCN.FindStringSubmatch(cleaned); len(m) == 2 {
-		token := m[1]
-		if n, err := strconv.Atoi(token); err == nil && n >= 1 && n <= 9 {
-			return &n
-		}
-		if n, ok := GenerationLabelToNum[token]; ok {
+		if n, ok := parseChineseGenNum(m[1]); ok {
 			return &n
 		}
 	}
 	if m := reGenNum.FindStringSubmatch(cleaned); len(m) == 2 {
-		if n, err := strconv.Atoi(m[1]); err == nil && (n >= 1 && n <= 9 || n == 99) {
+		if n, err := strconv.Atoi(m[1]); err == nil && ((n >= 1 && n <= 20) || n == 99) {
 			return &n
 		}
 	}

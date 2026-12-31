@@ -305,6 +305,156 @@ func TestTextAndOpenCC(t *testing.T) {
 	}
 }
 
+func TestGeneration10PlusParsing(t *testing.T) {
+	if got := InferGenerationFromDex(1025); got != 9 {
+		t.Errorf("InferGenerationFromDex(1025) = %d, want 9", got)
+	}
+	if got := InferGenerationFromDex(1026); got != 10 {
+		t.Errorf("InferGenerationFromDex(1026) = %d, want 10", got)
+	}
+
+	for _, tc := range []struct {
+		text string
+		want int
+	}{
+		{"第十世代", 10},
+		{"第十一世代", 11},
+		{"第10世代", 10},
+		{"Gen 10", 10},
+		{"Pokémon Champions", 99},
+		{"宝可梦冠军", 99},
+	} {
+		got := ParseGenerationFromText(tc.text)
+		if got == nil || *got != tc.want {
+			t.Errorf("ParseGenerationFromText(%q) = %v, want %d", tc.text, got, tc.want)
+		}
+	}
+
+	if g, gv, ok := DetectGenerationMarker("第十世代"); !ok || g != 10 || gv != "" {
+		t.Errorf("DetectGenerationMarker(第十世代) = (%d,%q,%v), want (10,\"\",true)", g, gv, ok)
+	}
+
+	changes := ExtractAbilityChanges(`第十世代</a>前特性为<a title="飘浮（特性）">飘浮</a>。`)
+	if len(changes) != 1 || changes[0].BeforeGeneration != 10 || changes[0].Ability != "飘浮" {
+		t.Errorf("ExtractAbilityChanges(Gen10) = %+v", changes)
+	}
+
+	listHTML := `<table><tr><td>#1026</td><td><a href="/wiki/%E6%96%B0%E5%AE%9D%E5%8F%AF%E6%A2%A6">新宝可梦</a></td><td>シンポケ</td><td>Newmon</td></tr></table>`
+	seeds := ParsePokemonListPage(listHTML)
+	if len(seeds) != 1 || seeds[0].DexNumber != 1026 || len(seeds[0].Generations) != 1 || seeds[0].Generations[0] != 10 {
+		t.Errorf("ParsePokemonListPage(#1026) = %+v, want Generations=[10]", seeds)
+	}
+}
+
+func TestParseAbilityListPageUnnumberedAndGen10(t *testing.T) {
+	html := `
+	<div class="mw-parser-output">
+	  <h2>第九世代</h2>
+	  <table>
+	    <tr><th>编号</th><th>中文名</th><th>日文名</th><th>英文名</th><th>说明</th></tr>
+	    <tr><td>310</td><td><a href="/wiki/毒锁链（特性）">毒锁链</a></td><td>どくのくさり</td><td>Toxic Chain</td><td>使对手陷入剧毒。</td></tr>
+	  </table>
+	  <h2>第十世代</h2>
+	  <table>
+	    <tr><th>编号</th><th>中文名</th><th>日文名</th><th>英文名</th><th>说明</th></tr>
+	    <tr><td>320</td><td><a href="/wiki/新风（特性）">新风</a></td><td>しんぷう</td><td>New Gale</td><td>第十世代新特性。</td></tr>
+	  </table>
+	  <h2>Pokémon Champions</h2>
+	  <table>
+	    <tr><th>编号</th><th>中文名</th><th>日文名</th><th>英文名</th><th>说明</th></tr>
+	    <tr><td>—</td><td><a href="/wiki/冠军之力（特性）">冠军之力</a></td><td>チャンピオンパワー</td><td>Champion Power</td><td>Champions专属新特性。</td></tr>
+	  </table>
+	  <h3>宝可梦冠军补充</h3>
+	  <table>
+	    <tr><th>中文名</th><th>英文名</th><th>说明</th></tr>
+	    <tr><td><a href="/wiki/无编号特性（特性）">无编号特性</a></td><td>Unnumbered Trait</td><td>无编号列也应保留。</td></tr>
+	  </table>
+	</div>`
+
+	seeds := ParseAbilityListPage(html)
+	if len(seeds) != 4 {
+		t.Fatalf("expected 4 abilities, got %d: %+v", len(seeds), seeds)
+	}
+
+	byName := make(map[string]AbilitySeed, len(seeds))
+	for _, s := range seeds {
+		byName[s.NameZh] = s
+	}
+
+	if s := byName["毒锁链"]; s.Number == nil || *s.Number != 310 || s.IntroducedGeneration == nil || *s.IntroducedGeneration != 9 {
+		t.Errorf("unexpected Gen9 ability: %+v", s)
+	}
+	if s := byName["新风"]; s.Number == nil || *s.Number != 320 || s.IntroducedGeneration == nil || *s.IntroducedGeneration != 10 {
+		t.Errorf("unexpected Gen10 ability: %+v", s)
+	}
+	if s := byName["冠军之力"]; s.Number != nil || s.IntroducedGeneration == nil || *s.IntroducedGeneration != 99 || s.NameEn != "Champion Power" {
+		t.Errorf("expected unnumbered Champions ability (Number=nil, Gen=99), got %+v", s)
+	}
+	if s := byName["无编号特性"]; s.Number != nil || s.IntroducedGeneration == nil || *s.IntroducedGeneration != 99 {
+		t.Errorf("expected no-number-column Champions ability (Number=nil, Gen=99), got %+v", s)
+	}
+}
+
+func TestNormalizePokemonDetailPageMegaDoesNotInheritBaseAbilities(t *testing.T) {
+	html := `
+	<div class="mw-parser-output">
+	  <table>
+	    <tr>
+	      <th class="_toggler_show-form1 bgl-电">雷丘</th>
+	      <th class="_toggler_show-form2 bgl-电">超级雷丘X</th>
+	      <th class="_toggler_show-form3 bgl-电">外观异色形态</th>
+	    </tr>
+	  </table>
+	  <div class="_toggle form1">
+	    <table class="fulltable">
+	      <tr><td><a title="特性">特性</a>
+	        <table class="bgwhite">
+	          <tr><td><a title="静电（特性）">静电</a></td><td><a title="避雷针（特性）">避雷针</a><small>隐藏特性</small></td></tr>
+	        </table>
+	      </td></tr>
+	    </table>
+	  </div>
+	  <div class="_toggle form2">
+	    <table class="fulltable"><tr><td>无特性展示（Legends: Z-A）</td></tr></table>
+	  </div>
+	  <div class="_toggle form3">
+	    <table class="fulltable"><tr><td>纯外观变体</td></tr></table>
+	  </div>
+	</div>`
+
+	payload := NormalizePokemonDetailPage(&RawPage{HTML: html}, PokemonSeed{
+		DexNumber: 26,
+		NameZh:    "雷丘",
+		NameEn:    "Raichu",
+	})
+	if len(payload.Forms) != 3 {
+		t.Fatalf("expected 3 forms, got %d: %+v", len(payload.Forms), payload.Forms)
+	}
+
+	byName := make(map[string]FormPayload, len(payload.Forms))
+	for _, f := range payload.Forms {
+		byName[f.NameZh] = f
+	}
+
+	def := byName["雷丘"]
+	if len(def.Abilities) != 1 || def.Abilities[0] != "静电" || def.HiddenAbility != "避雷针" {
+		t.Fatalf("unexpected default abilities: %+v", def)
+	}
+
+	mega := byName["超级雷丘X"]
+	if mega.FormCategory != "mega" {
+		t.Fatalf("expected mega FormCategory, got %q", mega.FormCategory)
+	}
+	if len(mega.Abilities) != 0 || mega.HiddenAbility != "" {
+		t.Fatalf("ability-less Mega form must NOT inherit base abilities, got abilities=%v hidden=%q", mega.Abilities, mega.HiddenAbility)
+	}
+
+	cosmetic := byName["外观异色形态"]
+	if len(cosmetic.Abilities) != 1 || cosmetic.Abilities[0] != "静电" || cosmetic.HiddenAbility != "避雷针" {
+		t.Fatalf("non-mega alternate form without explicit abilities should still inherit base abilities, got %+v", cosmetic)
+	}
+}
+
 func TestUpsertPokemonProtectsExistingNameEn(t *testing.T) {
 	db := openTestDBFromSchema(t)
 
