@@ -2,6 +2,7 @@ import {
   TYPE_ID_BY_NAME,
   STAT_KEYS,
   LEARN_METHOD_LABELS,
+  LATEST_MAINLINE_GENERATION,
   typeNameToId,
   typeIdToName,
 } from "@pokemon-localdex/store-types/constants";
@@ -19,10 +20,10 @@ import { parseExpandParam as parseExpandParamFromRouter } from "./router.ts";
 
 /* ─── 局部输入类型 ─── */
 
-/** statVariants / typeVariants / abilityVariants 的公共形状 */
+/** statVariants / typeVariants / abilityVariants 的公共形状（生效世代 + 版本覆盖模型） */
 interface GenerationVariant {
-  generationStart?: number;
-  generationEnd?: number;
+  generation?: number;
+  gameVersionCode?: string;
 }
 
 interface DraftPokemon {
@@ -186,15 +187,18 @@ export function resolveMoveGenerationRecord(
 
 /**
  * 从形态的 statVariants / typeVariants / abilityVariants 推导可用世代列表。
- * 不再依赖 detail.generations（pokemon_generation_regions 表），
- * 避免详情首开需要额外请求 /generations。
  *
- * 推导逻辑：收集所有 variant 的 generationStart / generationEnd，
- * 展开为连续的世代范围。如果没有任何 variant 则返回空数组（单世代无需切换）。
+ * 推导逻辑：
+ * - 主系列通用变体（gameVersionCode 为空且 generation < 99）按最小有效世代到最新主系列世代连续展开；
+ * - Champions 专属变体（generation === 99）作为独立特殊项追加在末尾，不参与 1..99 连续展开；
+ * - 若无任何多变体记录则返回空数组（无需世代切换）。
  */
 export function buildPokemonGenerationOptions(detail: PokemonDetail): number[] {
   const forms = detail.forms || [];
-  const values = new Set<number>();
+  let hasAnyVariant = false;
+  let hasBaseline = false;
+  let hasChampions = false;
+  const mainlineGens: number[] = [];
 
   const collectVariants = (form: FormOption): GenerationVariant[] => [
     ...(form.statVariants || []),
@@ -204,47 +208,68 @@ export function buildPokemonGenerationOptions(detail: PokemonDetail): number[] {
 
   for (const form of forms) {
     for (const v of collectVariants(form)) {
-      if (v.generationStart) values.add(Number(v.generationStart));
-      if (v.generationEnd) values.add(Number(v.generationEnd));
+      hasAnyVariant = true;
+      const g = Number(v.generation ?? 0);
+      if (g === CHAMPIONS_GENERATION) {
+        hasChampions = true;
+      } else if (g > 0 && g < CHAMPIONS_GENERATION) {
+        mainlineGens.push(g);
+      } else if (g === 0) {
+        hasBaseline = true;
+      }
     }
   }
 
-  // 如果没有任何 variant，世代切换没有意义——返回空数组
-  if (values.size === 0) return [];
-
-  // 补齐连续世代：从最小到最大（上界默认到 9）
-  const sorted = [...values].filter(Boolean).sort((a, b) => a - b);
-  const min = sorted[0];
-  const hasOpenEnd = forms.some((f) =>
-    collectVariants(f).some((v) => v.generationStart && !v.generationEnd),
-  );
-  const max = hasOpenEnd ? 9 : sorted[sorted.length - 1];
+  if (!hasAnyVariant) return [];
 
   const result: number[] = [];
-  for (let g = min; g <= max; g++) result.push(g);
+  if (mainlineGens.length > 0 || hasBaseline) {
+    const min = hasBaseline ? 1 : Math.min(...mainlineGens);
+    const max = mainlineGens.length > 0
+      ? Math.max(LATEST_MAINLINE_GENERATION, ...mainlineGens)
+      : LATEST_MAINLINE_GENERATION;
+    for (let g = min; g <= max; g++) result.push(g);
+  }
+  if (hasChampions) {
+    result.push(CHAMPIONS_GENERATION);
+  }
   return result;
 }
 
 /**
- * 根据世代从 variants 数组中选择匹配的变体。
- * variants 中每个元素有 generationStart/generationEnd 字段。
- * 返回匹配的变体，如果没有匹配则返回 undefined。
+ * 根据生效世代与版本覆盖模型（generation + gameVersionCode）从 variants 中选择匹配变体：
+ * - 未指定 gen 时，取主系列（gameVersionCode 为空且 generation < 99）中 generation 最大者；
+ * - gen === 99 (Champions) 时，优先匹配 generation === 99，未命中则回退到最新主系列；
+ * - 主系列 gen (1..N) 时，取主系列中满足 v.generation <= gen 的最大 generation（生效起点语义）。
  */
 function _resolveVariantForGeneration<T extends GenerationVariant>(
   variants: T[] | undefined,
   gen: number,
 ): T | undefined {
   if (!variants || variants.length === 0) return undefined;
-  if (!gen) return variants.find((v) => !v.generationEnd) || variants[variants.length - 1];
-  const matched = variants.find((v) => {
-    const gs = v.generationStart;
-    const ge = v.generationEnd;
-    if (gs && ge) return gen >= gs && gen <= ge;
-    if (gs) return gen >= gs;
-    if (ge) return gen <= ge;
-    return true;
-  });
-  return matched || variants.find((v) => !v.generationEnd) || variants[variants.length - 1];
+
+  const isMainline = (v: T) => !v.gameVersionCode && Number(v.generation ?? 0) < CHAMPIONS_GENERATION;
+  const mainline = variants
+    .filter(isMainline)
+    .sort((a, b) => Number(a.generation ?? 0) - Number(b.generation ?? 0));
+  const latestMainline = mainline.length > 0 ? mainline[mainline.length - 1] : variants[variants.length - 1];
+
+  if (!gen) return latestMainline;
+
+  if (gen === CHAMPIONS_GENERATION) {
+    const champExact =
+      variants.find((v) => Number(v.generation ?? 0) === CHAMPIONS_GENERATION && v.gameVersionCode === "CHAMP") ||
+      variants.find((v) => Number(v.generation ?? 0) === CHAMPIONS_GENERATION);
+    return champExact || latestMainline;
+  }
+
+  let matched: T | undefined;
+  for (const v of mainline) {
+    if (Number(v.generation ?? 0) <= gen) {
+      matched = v;
+    }
+  }
+  return matched || mainline[0] || latestMainline;
 }
 
 export function buildPokemonFormOptions(

@@ -181,7 +181,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `TYPE_DEFS` 及 `TYPE_OPTIONS` / `TYPE_CHART` / `TYPE_CHART_BY_ID` / `TYPE_COLORS` / `TYPE_ZH_TO_EN` | `constants.ts` | 18 属性的 ID、中英名、颜色、克制行 |
 | `STAT_DEFS` 及 `STAT_KEYS` / `STAT_LABELS` / `STAT_COLORS` | `constants.ts` | 六维 key、中文短名和颜色 |
 | `NATURE_DEFS` 及 `NATURE_OPTIONS` / `NATURE_EFFECTS` | `constants.ts` | 25 性格及加减维 |
-| `GENERATION_OPTIONS` / `GENERATIONS` / `GAME_VERSIONS` | `constants.ts` | 世代 1–9 与版本代码对照 |
+| `LATEST_MAINLINE_GENERATION` / `GENERATION_OPTIONS` / `GENERATIONS` / `GAME_VERSIONS` | `constants.ts` | 最新主系列世代单点常量、世代 1–9（+99 Champions）与版本代码对照 |
 | `LEARN_METHOD_OPTIONS` | `constants.ts` | 升级、招式机、遗传等学习方式 |
 | `CATEGORY_OPTIONS` | `constants.ts` | 物理 / 特殊 / 变化的 ID 与颜色 |
 | `WEATHER_DEFS` / `TERRAIN_DEFS` 及对应 `*_UI_OPTIONS`、`*_PICKER_OPTIONS` | `constants.ts` | 天气（`1..8` 含冰雹）、场地（`1..4`）的整数 ID、英文名和界面选项 |

@@ -8,18 +8,21 @@ import (
 )
 
 type formStatEntry struct {
-	genStart, genEnd *int
-	stats            StatBlock
+	generation      int
+	gameVersionCode string
+	stats           StatBlock
 }
 
 type formTypeEntry struct {
-	genStart, genEnd *int
-	types            []string
+	generation      int
+	gameVersionCode string
+	types           []string
 }
 
 type formAbilityEntry struct {
-	genStart, genEnd *int
-	abilities        []FormAbilityItem
+	generation      int
+	gameVersionCode string
+	abilities       []FormAbilityItem
 }
 
 func (s *Service) loadFormStatsMap(ctx context.Context, formIDs []int) (map[int][]formStatEntry, error) {
@@ -30,9 +33,9 @@ func (s *Service) loadFormStatsMap(ctx context.Context, formIDs []int) (map[int]
 	fsMap := make(map[int][]formStatEntry, len(formIDs))
 	for _, sr := range statRows {
 		fsMap[sr.FormID] = append(fsMap[sr.FormID], formStatEntry{
-			genStart: sr.GenerationStart,
-			genEnd:   sr.GenerationEnd,
-			stats:    StatBlock{HP: sr.HP, Atk: sr.Atk, Def: sr.Def, SpA: sr.SpA, SpD: sr.SpD, Spe: sr.Spe},
+			generation:      sr.Generation,
+			gameVersionCode: sr.GameVersionCode,
+			stats:           StatBlock{HP: sr.HP, Atk: sr.Atk, Def: sr.Def, SpA: sr.SpA, SpD: sr.SpD, Spe: sr.Spe},
 		})
 	}
 	return fsMap, nil
@@ -48,13 +51,13 @@ func (s *Service) loadFormTypesMap(ctx context.Context, formIDs []int) (map[int]
 		arr := ftMap[tr.FormID]
 		var grp *formTypeEntry
 		for _, g := range arr {
-			if sameIntPtr(g.genStart, tr.GenerationStart) && sameIntPtr(g.genEnd, tr.GenerationEnd) {
+			if g.generation == tr.Generation && g.gameVersionCode == tr.GameVersionCode {
 				grp = g
 				break
 			}
 		}
 		if grp == nil {
-			grp = &formTypeEntry{genStart: tr.GenerationStart, genEnd: tr.GenerationEnd}
+			grp = &formTypeEntry{generation: tr.Generation, gameVersionCode: tr.GameVersionCode}
 			ftMap[tr.FormID] = append(arr, grp)
 		}
 		grp.types = append(grp.types, tr.TypeName)
@@ -76,13 +79,13 @@ func (s *Service) loadFormAbilitiesMap(ctx context.Context, formIDs []int) (map[
 		arr := faMap[ar.FormID]
 		var grp *formAbilityEntry
 		for _, g := range arr {
-			if sameIntPtr(g.genStart, ar.GenerationStart) && sameIntPtr(g.genEnd, ar.GenerationEnd) {
+			if g.generation == ar.Generation && g.gameVersionCode == ar.GameVersionCode {
 				grp = g
 				break
 			}
 		}
 		if grp == nil {
-			grp = &formAbilityEntry{genStart: ar.GenerationStart, genEnd: ar.GenerationEnd, abilities: make([]FormAbilityItem, 0, 3)}
+			grp = &formAbilityEntry{generation: ar.Generation, gameVersionCode: ar.GameVersionCode, abilities: make([]FormAbilityItem, 0, 3)}
 			faMap[ar.FormID] = append(arr, grp)
 		}
 		grp.abilities = append(grp.abilities, FormAbilityItem{
@@ -125,18 +128,24 @@ func (s *Service) loadFormImagesMap(ctx context.Context, formIDs []int) (map[int
 	return fiMap, nil
 }
 
-// pickCurrentVariant selects the open-ended (generation_end == nil) entry when present,
-// falling back to the first entry to preserve legacy behavior for forms without current rows.
-func pickCurrentVariant[T any](entries []T, genEndOf func(T) *int) (T, bool) {
+const championsGen = 99
+
+// pickCurrentVariant selects the latest mainline variant (gameVersionCode == "" && generation < 99,
+// highest generation), falling back to the highest generation entry overall if no mainline row exists.
+func pickCurrentVariant[T any](entries []T, genOf func(T) int, verOf func(T) string) (T, bool) {
 	var zero T
 	if len(entries) == 0 {
 		return zero, false
 	}
 	chosen := entries[0]
-	for _, e := range entries {
-		if genEndOf(e) == nil {
+	chosenMainline := verOf(chosen) == "" && genOf(chosen) < championsGen
+	for _, e := range entries[1:] {
+		isMainline := verOf(e) == "" && genOf(e) < championsGen
+		if isMainline && !chosenMainline {
 			chosen = e
-			break
+			chosenMainline = true
+		} else if isMainline == chosenMainline && (genOf(e) > genOf(chosen) || (genOf(e) == genOf(chosen) && verOf(e) < verOf(chosen))) {
+			chosen = e
 		}
 	}
 	return chosen, true
@@ -162,18 +171,30 @@ func assemblePokemonFormEntry(
 	reqItemMap map[int]itemBasicRow,
 ) PokemonFormEntry {
 	var latestStat *StatBlock
-	if chosen, ok := pickCurrentVariant(statEntries, func(e formStatEntry) *int { return e.genEnd }); ok {
+	if chosen, ok := pickCurrentVariant(
+		statEntries,
+		func(e formStatEntry) int { return e.generation },
+		func(e formStatEntry) string { return e.gameVersionCode },
+	); ok {
 		sb := chosen.stats
 		latestStat = &sb
 	}
 
 	var primary, secondary string
-	if chosen, ok := pickCurrentVariant(typeEntries, func(e *formTypeEntry) *int { return e.genEnd }); ok {
+	if chosen, ok := pickCurrentVariant(
+		typeEntries,
+		func(e *formTypeEntry) int { return e.generation },
+		func(e *formTypeEntry) string { return e.gameVersionCode },
+	); ok {
 		primary, secondary = splitPrimarySecondary(chosen.types)
 	}
 
 	abilities := make([]FormAbilityItem, 0)
-	if chosen, ok := pickCurrentVariant(abEntries, func(e *formAbilityEntry) *int { return e.genEnd }); ok {
+	if chosen, ok := pickCurrentVariant(
+		abEntries,
+		func(e *formAbilityEntry) int { return e.generation },
+		func(e *formAbilityEntry) string { return e.gameVersionCode },
+	); ok {
 		abilities = chosen.abilities
 	}
 
@@ -222,8 +243,8 @@ func assemblePokemonFormEntry(
 		sv := make([]FormStatVariant, 0, len(statEntries))
 		for _, se := range statEntries {
 			sv = append(sv, FormStatVariant{
-				GenerationStart: se.genStart,
-				GenerationEnd:   se.genEnd,
+				Generation:      se.generation,
+				GameVersionCode: se.gameVersionCode,
 				BaseStats:       se.stats,
 			})
 		}
@@ -234,8 +255,8 @@ func assemblePokemonFormEntry(
 		for _, te := range typeEntries {
 			p, sc := splitPrimarySecondary(te.types)
 			tv = append(tv, FormTypeVariant{
-				GenerationStart: te.genStart,
-				GenerationEnd:   te.genEnd,
+				Generation:      te.generation,
+				GameVersionCode: te.gameVersionCode,
 				PrimaryType:     p,
 				SecondaryType:   sc,
 			})
@@ -246,8 +267,8 @@ func assemblePokemonFormEntry(
 		av := make([]FormAbilityVariant, 0, len(abEntries))
 		for _, ae := range abEntries {
 			av = append(av, FormAbilityVariant{
-				GenerationStart: ae.genStart,
-				GenerationEnd:   ae.genEnd,
+				Generation:      ae.generation,
+				GameVersionCode: ae.gameVersionCode,
 				Abilities:       ae.abilities,
 			})
 		}

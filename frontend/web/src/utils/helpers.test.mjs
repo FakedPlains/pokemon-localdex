@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   buildPokemonFormOptions,
+  buildPokemonGenerationOptions,
   resolvePokemonDisplayVariant,
   normalizeTypeName,
   splitTypeNames,
@@ -113,23 +114,32 @@ test("resolves generation-specific form data for display", () => {
         baseStats: { hp: 10, atk: 20, def: 30, spa: 40, spd: 50, spe: 60 },
         images: { official: { url: "/normal.png" } },
         statVariants: [
-          { generationStart: 1, generationEnd: 1, baseStats: { hp: 11, atk: 21, def: 31, spa: 41, spd: 51, spe: 61 } },
-          { generationStart: 2, baseStats: { hp: 12, atk: 22, def: 32, spa: 42, spd: 52, spe: 62 } },
+          { generation: 0, baseStats: { hp: 11, atk: 21, def: 31, spa: 41, spd: 51, spe: 61 } },
+          { generation: 2, baseStats: { hp: 12, atk: 22, def: 32, spa: 42, spd: 52, spe: 62 } },
         ],
         typeVariants: [
-          { generationStart: 1, generationEnd: 1, primaryType: "一般" },
-          { generationStart: 2, primaryType: "火", secondaryType: "飞行" },
+          { generation: 0, primaryType: "一般" },
+          { generation: 2, primaryType: "火", secondaryType: "飞行" },
         ],
         abilityVariants: [
-          { generationStart: 2, abilities: [{ nameZh: "新特性", isHidden: false, abilityId: 99 }] },
+          { generation: 0, abilities: [{ nameZh: "早期特性", isHidden: false }] },
+          { generation: 2, abilities: [{ nameZh: "新特性", isHidden: false, abilityId: 99 }] },
+          { generation: 99, gameVersionCode: "CHAMP", abilities: [{ nameZh: "冠军专属特性", isHidden: false, abilityId: 315 }] },
         ],
       },
     ],
   };
 
+  const genOptions = buildPokemonGenerationOptions(detail);
+  assert.deepEqual(genOptions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 99]);
+
   const formOptions = buildPokemonFormOptions(detail, 2);
   assert.equal(formOptions[0].primaryType, "火");
   assert.equal(formOptions[0].baseStats.spe, 62);
+
+  const displayGen1 = resolvePokemonDisplayVariant(detail, 1, 10, 1);
+  assert.equal(displayGen1.primaryType, "一般");
+  assert.equal(displayGen1.abilityText, "早期特性");
 
   const display = resolvePokemonDisplayVariant(detail, 2, 10, 1);
   assert.equal(display.generation, 2);
@@ -137,6 +147,13 @@ test("resolves generation-specific form data for display", () => {
   assert.equal(display.secondaryType, "飞行");
   assert.equal(display.abilityText, "新特性");
   assert.equal(display.abilitiesDetailed[0].abilityId, 99);
+
+  // Champions (99) uses Champions override for ability while falling back to latest mainline stats/types.
+  const displayChamp = resolvePokemonDisplayVariant(detail, 99, 10, 9);
+  assert.equal(displayChamp.generation, 99);
+  assert.equal(displayChamp.primaryType, "火");
+  assert.equal(displayChamp.abilityText, "冠军专属特性");
+  assert.equal(displayChamp.abilitiesDetailed[0].abilityId, 315);
 });
 
 test("rewrites 52Poke image URLs through backend image proxy", () => {

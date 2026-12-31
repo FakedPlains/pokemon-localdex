@@ -202,6 +202,7 @@ export function natureIdToName(natureId: number | string): string {
 // 世代 (Generations)
 // ══════════════════════════════════════════════════════════════════════════════
 
+export const LATEST_MAINLINE_GENERATION = 9;
 export const GENERATION_OPTIONS: number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 export const GENERATION_OPTION_OBJECTS: Array<{ id: number; label: string }> = GENERATION_OPTIONS.map((id) => ({ id, label: String(id) }));
 

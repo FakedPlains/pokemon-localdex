@@ -270,7 +270,7 @@
 
 **FormAbilityItem**：`nameZh`、`isHidden`、`abilityId?`、`description?`。
 
-**FormStatVariant / FormTypeVariant / FormAbilityVariant**：`generationStart?`、`generationEnd?`（空表示持续到最新），以及对应的 `baseStats` / `primaryType`+`secondaryType` / `abilities`。
+**FormStatVariant / FormTypeVariant / FormAbilityVariant**：`generation`（生效起始世代：`0`=默认基准、`1..N`=主系列第 N 世代起、`99`=Champions）、`gameVersionCode?`（空串省略，非空如 `CHAMP`/`ZA` 表示版本专属覆盖），以及对应的 `baseStats` / `primaryType`+`secondaryType` / `abilities`。
 
 **RequiredItemInfo**：`id`（字符串）、`nameZh`、`imageUrl?`。
 

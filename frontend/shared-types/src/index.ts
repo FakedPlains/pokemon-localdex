@@ -35,21 +35,21 @@ export type ImageAsset = {
 // ══════════════════════════════════════════════════════════════════════════════
 
 export type FormStatVariant = {
-  generationStart?: number;
-  generationEnd?: number;
+  generation: number;
+  gameVersionCode?: string;
   baseStats: StatBlock;
 };
 
 export type FormTypeVariant = {
-  generationStart?: number;
-  generationEnd?: number;
+  generation: number;
+  gameVersionCode?: string;
   primaryType?: string;
   secondaryType?: string;
 };
 
 export type FormAbilityVariant = {
-  generationStart?: number;
-  generationEnd?: number;
+  generation: number;
+  gameVersionCode?: string;
   abilities: Array<{ nameZh: string; isHidden: boolean; abilityId?: number; description?: string }>;
 };
 

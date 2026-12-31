@@ -40,21 +40,21 @@ type FormAbilityItem struct {
 }
 
 type FormStatVariant struct {
-	GenerationStart *int      `json:"generationStart,omitempty"`
-	GenerationEnd   *int      `json:"generationEnd,omitempty"`
+	Generation      int       `json:"generation"`
+	GameVersionCode string    `json:"gameVersionCode,omitempty"`
 	BaseStats       StatBlock `json:"baseStats"`
 }
 
 type FormTypeVariant struct {
-	GenerationStart *int   `json:"generationStart,omitempty"`
-	GenerationEnd   *int   `json:"generationEnd,omitempty"`
+	Generation      int    `json:"generation"`
+	GameVersionCode string `json:"gameVersionCode,omitempty"`
 	PrimaryType     string `json:"primaryType"`
 	SecondaryType   string `json:"secondaryType,omitempty"`
 }
 
 type FormAbilityVariant struct {
-	GenerationStart *int              `json:"generationStart,omitempty"`
-	GenerationEnd   *int              `json:"generationEnd,omitempty"`
+	Generation      int               `json:"generation"`
+	GameVersionCode string            `json:"gameVersionCode,omitempty"`
 	Abilities       []FormAbilityItem `json:"abilities"`
 }
 

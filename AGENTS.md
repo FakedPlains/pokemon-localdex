@@ -71,7 +71,7 @@
 
 ### 3. 数据模型与查询红线
 - **形态优先**：宝可梦属性、种族值、特性、图片挂在 `pokemon_forms` 及其子表；默认形态 `form_type = "default"`（运行时不做字符串模式匹配）；Web 展示层必须通过 `resolvePokemonDisplayVariant()` 解析展示数据。
-- **世代范围查询**：使用 `generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)`。
+- **世代/版本快照查询**：形态子表（`pokemon_form_{stats,types,abilities}`）与 `*_generation_records`、`pokemon_moves` 统一使用 `(generation, game_version_code)` 非空组合键（`0`=默认/初始基准、`1..N`=自第 N 世代起生效、`99`=Champions 专属口径、`game_version_code=''` 为主系列跨版本通用）；查主系列最新取 `game_version_code='' AND generation < 99` 中最大 `generation`，避免被历史行或 Champions/特定版本覆盖行污染。战斗/场地多规则明细表暂保留 `generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)`。
 - **ID 优先**：持久引用与 API 请求优先使用数据库数字 ID（形态 `formId` -> `pokemonId` 默认形态 -> 中文名 fallback；实体 `id` -> 中文名 fallback）。招式表请求必须用 `formId` 参数。
 - **单表 SQL、批量查询优先与内存组装规范**：`backend/internal/store` 按模型边界拆分纯单表 GORM 模型与原子查询（含分批 `IN (...)` 与 `positionByID` 优化），避免复杂 `JOIN` / `EXISTS` 子查询；**数据库查询层面凡能合并的查询一律优先合并为批量查询**（如按 ID/键集合分批 `IN (...)` 一次取回），严禁循环单查（N+1）或将可合并的同表查询拆成多次 DB 往返；跨表关联组装、排序、过滤与 DTO 映射统一在 `backend/internal/service` 完成。
 - **Schema 修改 5 步同步**：`backend/schema/schema.postgres.sql`（及增量 `migrations/`）→ `backend/internal/store/` 与 `backend/internal/service/` 对应领域文件 → `frontend/shared-types/src/` → `backend/internal/crawler/upsert_*.go` → 文档与多端调用。

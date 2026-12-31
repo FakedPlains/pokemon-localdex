@@ -160,16 +160,6 @@ func mapGenerationRecords(rows []store.GenerationRecordRow) []GenerationRecord {
 	return out
 }
 
-func sameIntPtr(a, b *int) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return *a == *b
-}
-
 func containsCaseFold(s, substr string) bool {
 	if substr == "" {
 		return true

@@ -167,12 +167,11 @@ func UpsertAbilityDetail(db *sql.DB, p AbilityPayload) (int64, error) {
 			INSERT INTO ability_generation_records
 			  (ability_id, generation, game_version_code, description, notes, version_exclusive)
 			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(ability_id, generation) DO UPDATE SET
-			  game_version_code = excluded.game_version_code,
+			ON CONFLICT(ability_id, generation, game_version_code) DO UPDATE SET
 			  description = excluded.description,
 			  notes = excluded.notes,
 			  version_exclusive = excluded.version_exclusive
-		`, abilityID, rec.Generation, nullableStr(rec.GameVersionCode), rec.Description, nullableStr(rec.Notes), verEx)
+		`, abilityID, rec.Generation, rec.GameVersionCode, rec.Description, nullableStr(rec.Notes), verEx)
 		if err != nil {
 			return 0, err
 		}
@@ -237,12 +236,11 @@ func UpsertItemDetail(db *sql.DB, p ItemPayload) (int64, error) {
 			INSERT INTO item_generation_records
 			  (item_id, generation, game_version_code, description, notes, version_exclusive)
 			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT(item_id, generation) DO UPDATE SET
-			  game_version_code = excluded.game_version_code,
+			ON CONFLICT(item_id, generation, game_version_code) DO UPDATE SET
 			  description = excluded.description,
 			  notes = excluded.notes,
 			  version_exclusive = excluded.version_exclusive
-		`, itemID, rec.Generation, nullableStr(rec.GameVersionCode), rec.Description, nullableStr(rec.Notes), verEx)
+		`, itemID, rec.Generation, rec.GameVersionCode, rec.Description, nullableStr(rec.Notes), verEx)
 		if err != nil {
 			return 0, err
 		}
@@ -302,25 +300,15 @@ func UpsertFieldEffectDetail(db *sql.DB, p FieldEffectPayload) (int64, error) {
 		if rec.VersionExclusive {
 			verEx = 1
 		}
-		var existingRecID int64
-		err := tx.QueryRow(`
-			SELECT id FROM field_effect_generation_records
-			WHERE field_effect_id = ? AND generation = ? AND COALESCE(game_version_code, '') = COALESCE(?, '')
-			LIMIT 1
-		`, feID, rec.Generation, nullableStr(rec.GameVersionCode)).Scan(&existingRecID)
-		if err == nil {
-			_, err = tx.Exec(`
-				UPDATE field_effect_generation_records
-				SET description = ?, notes = ?, version_exclusive = ?
-				WHERE id = ?
-			`, rec.Description, nullableStr(rec.Notes), verEx, existingRecID)
-		} else {
-			_, err = tx.Exec(`
-				INSERT INTO field_effect_generation_records
-				  (field_effect_id, generation, game_version_code, description, notes, version_exclusive)
-				VALUES (?, ?, ?, ?, ?, ?)
-			`, feID, rec.Generation, nullableStr(rec.GameVersionCode), rec.Description, nullableStr(rec.Notes), verEx)
-		}
+		_, err := tx.Exec(`
+			INSERT INTO field_effect_generation_records
+			  (field_effect_id, generation, game_version_code, description, notes, version_exclusive)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(field_effect_id, generation, game_version_code) DO UPDATE SET
+			  description = excluded.description,
+			  notes = excluded.notes,
+			  version_exclusive = excluded.version_exclusive
+		`, feID, rec.Generation, rec.GameVersionCode, rec.Description, nullableStr(rec.Notes), verEx)
 		if err != nil {
 			return 0, err
 		}

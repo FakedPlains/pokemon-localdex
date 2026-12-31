@@ -36,10 +36,10 @@ type StatBlock struct {
 	Spe int
 }
 
-// StatVariant holds base stats scoped to a generation range.
+// StatVariant holds base stats scoped to an effective generation and optional game version override.
 type StatVariant struct {
-	GenerationStart *int
-	GenerationEnd   *int
+	Generation      int
+	GameVersionCode string
 	HP              int
 	Atk             int
 	Def             int
@@ -488,16 +488,10 @@ func NormalizePokemonDetailPage(page *RawPage, seed PokemonSeed) PokemonPayload 
 	// 4. Multi-form HTML toggle extraction (types, per-form abilities, per-form & per-gen stats)
 	extraForms, baseStatVariants := extractFormsFromHTML(doc, seed.NameZh)
 
-	// 5. Base stats (prefer baseStatVariants latest, else extract from page text)
+	// 5. Base stats (prefer baseStatVariants latest mainline generation, else extract from page text)
 	var baseStats *StatBlock
 	if len(baseStatVariants) > 0 {
-		latest := baseStatVariants[0]
-		for _, v := range baseStatVariants {
-			if v.GenerationStart != nil {
-				latest = v
-				break
-			}
-		}
+		latest := pickLatestStatVariant(baseStatVariants)
 		baseStats = &StatBlock{
 			HP: latest.HP, Atk: latest.Atk, Def: latest.Def,
 			SpA: latest.SpA, SpD: latest.SpD, Spe: latest.Spe,
@@ -710,13 +704,13 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 	// 1. Form headers from th._toggler_show-formN
 	formMap := extractToggleFormHeaders(doc)
 
-	// 2. Stat labels & generation markers from span.toggle-pbase (excluding toggle-lbase)
+	// 2. Stat labels & effective generation markers from span.toggle-pbase (excluding toggle-lbase)
 	statFormNames := make(map[int]string)
-	type genBounds struct {
-		start *int
-		end   *int
+	type statGenKey struct {
+		generation      int
+		gameVersionCode string
 	}
-	statGenInfo := make(map[int]genBounds)
+	statGenInfo := make(map[int]statGenKey)
 	doc.Find("span.toggle-pbase").Each(func(_ int, span *goquery.Selection) {
 		clsAttr, _ := span.Attr("class")
 		classes := strings.Fields(clsAttr)
@@ -743,14 +737,11 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 			genTag := m[1]
 			if g := ParseGenerationFromText(genTag); g != nil {
 				gv := *g
-				if strings.Contains(genTag, "起") {
-					statGenInfo[idx] = genBounds{start: &gv}
-				} else if strings.Contains(genTag, "之前") || strings.Contains(genTag, "以前") {
-					end := gv - 1
-					statGenInfo[idx] = genBounds{end: &end}
+				if strings.Contains(genTag, "之前") || strings.Contains(genTag, "以前") {
+					// Pre-change baseline (e.g. "第六世代之前") maps to generation = 0.
+					statGenInfo[idx] = statGenKey{generation: 0}
 				} else {
-					end := gv
-					statGenInfo[idx] = genBounds{start: &gv, end: &end}
+					statGenInfo[idx] = statGenKey{generation: gv}
 				}
 			}
 			name = strings.TrimSpace(reStatGenMarker.ReplaceAllString(rawText, ""))
@@ -801,10 +792,10 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 		}
 		isDefault := statName == baseNameZh || (defaultAlias != "" && statName == defaultAlias)
 		if isDefault {
-			gb := statGenInfo[statIdx]
+			gk := statGenInfo[statIdx]
 			baseStatVariants = append(baseStatVariants, StatVariant{
-				GenerationStart: gb.start,
-				GenerationEnd:   gb.end,
+				Generation:      gk.generation,
+				GameVersionCode: gk.gameVersionCode,
 				HP:              sb.HP, Atk: sb.Atk, Def: sb.Def,
 				SpA: sb.SpA, SpD: sb.SpD, Spe: sb.Spe,
 			})
@@ -822,10 +813,10 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 		}
 		statName := statFormNames[statIdx]
 		if statName == "" || statName == baseNameZh {
-			gb := statGenInfo[statIdx]
+			gk := statGenInfo[statIdx]
 			baseStatVariants = append(baseStatVariants, StatVariant{
-				GenerationStart: gb.start,
-				GenerationEnd:   gb.end,
+				Generation:      gk.generation,
+				GameVersionCode: gk.gameVersionCode,
 				HP:              sb.HP, Atk: sb.Atk, Def: sb.Def,
 				SpA: sb.SpA, SpD: sb.SpD, Spe: sb.Spe,
 			})
@@ -877,16 +868,16 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 				continue
 			}
 			sb := statBlocks[m.statIdx]
-			gb := statGenInfo[m.statIdx]
+			gk := statGenInfo[m.statIdx]
 			statVariants = append(statVariants, StatVariant{
-				GenerationStart: gb.start,
-				GenerationEnd:   gb.end,
+				Generation:      gk.generation,
+				GameVersionCode: gk.gameVersionCode,
 				HP:              sb.HP, Atk: sb.Atk, Def: sb.Def,
 				SpA: sb.SpA, SpD: sb.SpD, Spe: sb.Spe,
 			})
 		}
 
-		// Deduplicate stat variants with identical (generation_start, generation_end)
+		// Deduplicate stat variants with identical (generation, game_version_code)
 		if len(statVariants) > 1 {
 			statVariants = dedupeStatVariants(statVariants)
 		}
@@ -905,13 +896,7 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 		}
 		if len(statVariants) > 1 {
 			fp.StatVariants = statVariants
-			latest := statVariants[0]
-			for _, v := range statVariants {
-				if v.GenerationStart != nil {
-					latest = v
-					break
-				}
-			}
+			latest := pickLatestStatVariant(statVariants)
 			fp.BaseStats = &StatBlock{
 				HP: latest.HP, Atk: latest.Atk, Def: latest.Def,
 				SpA: latest.SpA, SpD: latest.SpD, Spe: latest.Spe,
@@ -922,7 +907,7 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 				HP: v.HP, Atk: v.Atk, Def: v.Def,
 				SpA: v.SpA, SpD: v.SpD, Spe: v.Spe,
 			}
-			if v.GenerationStart != nil || v.GenerationEnd != nil {
+			if v.Generation > 0 || v.GameVersionCode != "" {
 				fp.StatVariants = statVariants
 			}
 		}
@@ -1037,18 +1022,26 @@ func scoreFormStatTabMatch(formName, statName string) int {
 	return 0
 }
 
+func pickLatestStatVariant(variants []StatVariant) StatVariant {
+	latest := variants[0]
+	latestMainline := latest.GameVersionCode == "" && latest.Generation < 99
+	for _, v := range variants[1:] {
+		isMainline := v.GameVersionCode == "" && v.Generation < 99
+		if isMainline && !latestMainline {
+			latest = v
+			latestMainline = true
+		} else if isMainline == latestMainline && v.Generation > latest.Generation {
+			latest = v
+		}
+	}
+	return latest
+}
+
 func dedupeStatVariants(variants []StatVariant) []StatVariant {
 	seen := make(map[string]bool)
 	var out []StatVariant
 	for _, v := range variants {
-		s, e := -1, -1
-		if v.GenerationStart != nil {
-			s = *v.GenerationStart
-		}
-		if v.GenerationEnd != nil {
-			e = *v.GenerationEnd
-		}
-		key := fmt.Sprintf("%d|%d", s, e)
+		key := fmt.Sprintf("%d|%s", v.Generation, v.GameVersionCode)
 		if seen[key] {
 			continue
 		}

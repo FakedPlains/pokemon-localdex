@@ -56,6 +56,40 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
+func TestFilterLatestFormRows(t *testing.T) {
+	rows := []PokemonFormTypeModel{
+		// Form 1: Gen 0 baseline Normal -> Gen 6 Fairy + Gen 99 Champions override Steel
+		{FormID: 1, Generation: 0, GameVersionCode: "", Slot: 1, TypeName: "一般"},
+		{FormID: 1, Generation: 6, GameVersionCode: "", Slot: 1, TypeName: "妖精"},
+		{FormID: 1, Generation: 99, GameVersionCode: "CHAMP", Slot: 1, TypeName: "钢"},
+		// Form 2: Dual type at Gen 0 baseline only
+		{FormID: 2, Generation: 0, GameVersionCode: "", Slot: 1, TypeName: "火"},
+		{FormID: 2, Generation: 0, GameVersionCode: "", Slot: 2, TypeName: "飞行"},
+		// Form 3: Only has Champions override (fallback case)
+		{FormID: 3, Generation: 99, GameVersionCode: "CHAMP", Slot: 1, TypeName: "龙"},
+	}
+
+	got := filterLatestFormRows(
+		rows,
+		func(r PokemonFormTypeModel) int { return r.FormID },
+		func(r PokemonFormTypeModel) int { return r.Generation },
+		func(r PokemonFormTypeModel) string { return r.GameVersionCode },
+	)
+
+	if len(got) != 4 {
+		t.Fatalf("expected 4 rows (1 for form1, 2 for form2, 1 for form3), got %d: %+v", len(got), got)
+	}
+	if got[0].FormID != 1 || got[0].TypeName != "妖精" || got[0].Generation != 6 {
+		t.Errorf("form 1 should select latest mainline Gen 6 Fairy (ignoring Gen 99 CHAMP): got %+v", got[0])
+	}
+	if got[1].FormID != 2 || got[1].TypeName != "火" || got[2].FormID != 2 || got[2].TypeName != "飞行" {
+		t.Errorf("form 2 should preserve both baseline slots: got %+v, %+v", got[1], got[2])
+	}
+	if got[3].FormID != 3 || got[3].TypeName != "龙" {
+		t.Errorf("form 3 should fall back to Champions row when no mainline row exists: got %+v", got[3])
+	}
+}
+
 func TestStoreSingleTableQueries(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

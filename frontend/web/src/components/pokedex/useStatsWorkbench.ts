@@ -308,14 +308,29 @@ export function useStatsWorkbench({
 
   const variantButtons = useMemo(() => {
     if (!hasStatVariants) return [];
+    const mainlineGens = statVariants
+      .filter((v) => !v.gameVersionCode && v.generation < 99)
+      .map((v) => v.generation)
+      .sort((a, b) => a - b);
+
     return statVariants.map((v, i) => {
-      const gs = v.generationStart;
-      const ge = v.generationEnd;
       let label: string;
-      if (gs && ge) label = gs === ge ? `第 ${gs} 世代` : `第 ${gs}–${ge} 世代`;
-      else if (gs) label = ge === undefined ? `第 ${gs} 世代起` : `第 ${gs}–${ge} 世代`;
-      else if (ge) label = `第 ${ge} 世代及之前`;
-      else label = `变体 ${i + 1}`;
+      if (v.generation === 99 || v.gameVersionCode === "CHAMP") {
+        label = "Champions";
+      } else if (v.gameVersionCode) {
+        label = v.gameVersionCode;
+      } else {
+        const nextGen = mainlineGens.find((g) => g > v.generation);
+        if (nextGen === undefined) {
+          label = v.generation > 0 ? `第 ${v.generation} 世代起` : "默认";
+        } else if (v.generation <= 0) {
+          label = `第 ${nextGen - 1} 世代及之前`;
+        } else if (v.generation === nextGen - 1) {
+          label = `第 ${v.generation} 世代`;
+        } else {
+          label = `第 ${v.generation}–${nextGen - 1} 世代`;
+        }
+      }
       return { ...v, label, index: i };
     });
   }, [statVariants, hasStatVariants]);
@@ -323,21 +338,37 @@ export function useStatsWorkbench({
   const activeVariantIndex = useMemo(() => {
     if (!hasStatVariants) return -1;
     const gen = display.generation;
-    if (gen === undefined) return statVariants.length - 1;
+    const latestMainlineIdx = (() => {
+      let idx = -1;
+      let maxGen = -1;
+      for (let i = 0; i < statVariants.length; i++) {
+        const v = statVariants[i];
+        if (!v.gameVersionCode && v.generation < 99 && v.generation >= maxGen) {
+          maxGen = v.generation;
+          idx = i;
+        }
+      }
+      return idx >= 0 ? idx : statVariants.length - 1;
+    })();
+    if (gen === undefined) return latestMainlineIdx;
+    if (gen === 99) {
+      const champIdx = statVariants.findIndex((v) => v.generation === 99);
+      return champIdx >= 0 ? champIdx : latestMainlineIdx;
+    }
+    let bestIdx = -1;
+    let bestGen = -1;
     for (let i = 0; i < statVariants.length; i++) {
       const v = statVariants[i];
-      const gs = v.generationStart;
-      const ge = v.generationEnd;
-      if (gs && ge && gen >= gs && gen <= ge) return i;
-      if (gs && !ge && gen >= gs) return i;
-      if (!gs && ge && gen <= ge) return i;
-      if (!gs && !ge) return i;
+      if (!v.gameVersionCode && v.generation < 99 && v.generation <= gen && v.generation >= bestGen) {
+        bestGen = v.generation;
+        bestIdx = i;
+      }
     }
-    return statVariants.length - 1;
+    return bestIdx >= 0 ? bestIdx : latestMainlineIdx;
   }, [statVariants, hasStatVariants, display.generation]);
 
-  const handleVariantClick = useCallback((variant: { generationStart?: number; generationEnd?: number }) => {
-    const targetGen = variant.generationStart || variant.generationEnd || 9;
+  const handleVariantClick = useCallback((variant: { generation: number }) => {
+    const targetGen = variant.generation > 0 ? variant.generation : 1;
     onDetailGenerationChange(String(targetGen));
   }, [onDetailGenerationChange]);
 

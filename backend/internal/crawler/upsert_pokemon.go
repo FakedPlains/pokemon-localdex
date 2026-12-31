@@ -297,21 +297,21 @@ func upsertPokemonFormsTx(tx *sql.Tx, pokemonID int64, p PokemonPayload) error {
 			}
 		}
 
-		// Upsert child stats in-place for this form_id without wiping existing historical rows
+		// Upsert child stats in-place for this form_id without wiping existing historical/version rows
 		if len(form.StatVariants) > 0 {
 			for _, v := range form.StatVariants {
-				if err := upsertFormStatRowTx(tx, formID, v.GenerationStart, v.GenerationEnd, v.HP, v.Atk, v.Def, v.SpA, v.SpD, v.Spe); err != nil {
+				if err := upsertFormStatRowTx(tx, formID, v.Generation, v.GameVersionCode, v.HP, v.Atk, v.Def, v.SpA, v.SpD, v.Spe); err != nil {
 					return err
 				}
 			}
 		} else if form.BaseStats != nil {
 			s := form.BaseStats
-			if err := upsertFormStatRowTx(tx, formID, nil, nil, s.HP, s.Atk, s.Def, s.SpA, s.SpD, s.Spe); err != nil {
+			if err := upsertFormStatRowTx(tx, formID, 0, "", s.HP, s.Atk, s.Def, s.SpA, s.SpD, s.Spe); err != nil {
 				return err
 			}
 		}
 
-		// Types (upsert current slots in-place; preserve historical generation_start IS NOT NULL variants)
+		// Types (upsert baseline generation=0, game_version_code='' slots in-place; preserve explicit generation/version variants)
 		if NormalizeTypeName(form.PrimaryType) != "" || NormalizeTypeName(form.SecondaryType) != "" {
 			slotCount := 0
 			for slotIdx, rawType := range []string{form.PrimaryType, form.SecondaryType} {
@@ -321,31 +321,18 @@ func upsertPokemonFormsTx(tx *sql.Tx, pokemonID int64, p PokemonPayload) error {
 				}
 				slot := slotIdx + 1
 				slotCount = slot
-				var existingTypeID int64
-				err := tx.QueryRow(`
-					SELECT id FROM pokemon_form_types
-					WHERE form_id = ? AND slot = ? AND generation_start IS NULL
-					LIMIT 1
-				`, formID, slot).Scan(&existingTypeID)
-				if err == nil {
-					_, err = tx.Exec(`
-						UPDATE pokemon_form_types
-						SET type_name = ?, generation_end = NULL
-						WHERE id = ?
-					`, normType, existingTypeID)
-				} else {
-					_, err = tx.Exec(`
-						INSERT INTO pokemon_form_types
-						  (form_id, type_name, slot, generation_start, generation_end)
-						VALUES (?, ?, ?, NULL, NULL)
-					`, formID, normType, slot)
-				}
-				if err != nil {
+				if _, err := tx.Exec(`
+					INSERT INTO pokemon_form_types
+					  (form_id, type_name, slot, generation, game_version_code)
+					VALUES (?, ?, ?, 0, '')
+					ON CONFLICT(form_id, generation, game_version_code, slot) DO UPDATE SET
+					  type_name = excluded.type_name
+				`, formID, normType, slot); err != nil {
 					return err
 				}
 			}
 			if slotCount == 1 {
-				if _, err := tx.Exec("DELETE FROM pokemon_form_types WHERE form_id = ? AND generation_start IS NULL AND slot > 1", formID); err != nil {
+				if _, err := tx.Exec("DELETE FROM pokemon_form_types WHERE form_id = ? AND generation = 0 AND game_version_code = '' AND slot > 1", formID); err != nil {
 					return err
 				}
 			}
@@ -382,103 +369,98 @@ func upsertPokemonFormsTx(tx *sql.Tx, pokemonID int64, p PokemonPayload) error {
 	return nil
 }
 
-func upsertFormStatRowTx(tx *sql.Tx, formID int64, genStart, genEnd *int, hp, atk, def, spa, spd, spe int) error {
-	var existingID int64
-	var err error
-	if genStart == nil {
-		err = tx.QueryRow(`
-			SELECT id FROM pokemon_form_stats
-			WHERE form_id = ? AND generation_start IS NULL
-			LIMIT 1
-		`, formID).Scan(&existingID)
-	} else {
-		err = tx.QueryRow(`
-			SELECT id FROM pokemon_form_stats
-			WHERE form_id = ? AND generation_start = ?
-			LIMIT 1
-		`, formID, *genStart).Scan(&existingID)
-	}
-	if err == nil {
-		_, err = tx.Exec(`
-			UPDATE pokemon_form_stats
-			SET generation_end = ?, hp = ?, atk = ?, def = ?, spa = ?, spd = ?, spe = ?
-			WHERE id = ?
-		`, genEnd, hp, atk, def, spa, spd, spe, existingID)
-		return err
-	}
-	_, err = tx.Exec(`
+func upsertFormStatRowTx(tx *sql.Tx, formID int64, generation int, gameVersionCode string, hp, atk, def, spa, spd, spe int) error {
+	_, err := tx.Exec(`
 		INSERT INTO pokemon_form_stats
-		  (form_id, generation_start, generation_end, hp, atk, def, spa, spd, spe)
+		  (form_id, generation, game_version_code, hp, atk, def, spa, spd, spe)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, formID, genStart, genEnd, hp, atk, def, spa, spd, spe)
+		ON CONFLICT(form_id, generation, game_version_code) DO UPDATE SET
+		  hp = excluded.hp,
+		  atk = excluded.atk,
+		  def = excluded.def,
+		  spa = excluded.spa,
+		  spd = excluded.spd,
+		  spe = excluded.spe
+	`, formID, generation, gameVersionCode, hp, atk, def, spa, spd, spe)
 	return err
 }
 
 func replaceFormAbilitiesTx(tx *sql.Tx, formID int64, abilities []string, hiddenAbility string, changes []AbilityChange) ([]string, error) {
-	if _, err := tx.Exec("DELETE FROM pokemon_form_abilities WHERE form_id = ?", formID); err != nil {
+	// Replace only mainline (game_version_code = '' AND generation < 99) rows so explicit
+	// version/Champions override rows remain untouched during standard Wiki crawls.
+	if _, err := tx.Exec("DELETE FROM pokemon_form_abilities WHERE form_id = ? AND game_version_code = '' AND generation < 99", formID); err != nil {
 		return nil, err
 	}
 
-	// Determine if current abilities have a generation_start due to historical ability changes
-	var currentGenStart *int
+	// Determine effective generation for current mainline abilities when historical ability changes exist.
+	currentGen := 0
 	for _, ch := range changes {
-		if ch.BeforeGeneration > 0 {
-			g := ch.BeforeGeneration
-			if currentGenStart == nil || g > *currentGenStart {
-				currentGenStart = &g
-			}
+		if ch.BeforeGeneration > currentGen {
+			currentGen = ch.BeforeGeneration
 		}
 	}
 
 	var unknown []string
-	slot := 1
-	for _, abName := range abilities {
-		abID := lookupAbilityID(tx, abName)
-		if abID == nil {
-			unknown = append(unknown, abName)
+	insertGroup := func(gen int, normalAbs []string, hidden string) error {
+		slot := 1
+		for _, abName := range normalAbs {
+			abID := lookupAbilityID(tx, abName)
+			if abID == nil {
+				unknown = append(unknown, abName)
+			}
+			if _, err := tx.Exec(`
+				INSERT INTO pokemon_form_abilities
+				  (form_id, ability_id, ability_name_zh, slot, is_hidden, generation, game_version_code)
+				VALUES (?, ?, ?, ?, 0, ?, '')
+				ON CONFLICT(form_id, generation, game_version_code, slot) DO UPDATE SET
+				  ability_id = excluded.ability_id,
+				  ability_name_zh = excluded.ability_name_zh,
+				  is_hidden = excluded.is_hidden
+			`, formID, abID, abName, slot, gen); err != nil {
+				return err
+			}
+			slot++
 		}
-		if _, err := tx.Exec(`
-			INSERT INTO pokemon_form_abilities
-			  (form_id, ability_id, ability_name_zh, slot, is_hidden, generation_start, generation_end)
-			VALUES (?, ?, ?, ?, 0, ?, NULL)
-		`, formID, abID, abName, slot, currentGenStart); err != nil {
-			return nil, err
+		if hidden != "" {
+			abID := lookupAbilityID(tx, hidden)
+			if abID == nil {
+				unknown = append(unknown, hidden)
+			}
+			if _, err := tx.Exec(`
+				INSERT INTO pokemon_form_abilities
+				  (form_id, ability_id, ability_name_zh, slot, is_hidden, generation, game_version_code)
+				VALUES (?, ?, ?, ?, 1, ?, '')
+				ON CONFLICT(form_id, generation, game_version_code, slot) DO UPDATE SET
+				  ability_id = excluded.ability_id,
+				  ability_name_zh = excluded.ability_name_zh,
+				  is_hidden = excluded.is_hidden
+			`, formID, abID, hidden, slot, gen); err != nil {
+				return err
+			}
 		}
-		slot++
+		return nil
 	}
-	if hiddenAbility != "" {
-		abID := lookupAbilityID(tx, hiddenAbility)
-		if abID == nil {
-			unknown = append(unknown, hiddenAbility)
-		}
-		if _, err := tx.Exec(`
-			INSERT INTO pokemon_form_abilities
-			  (form_id, ability_id, ability_name_zh, slot, is_hidden, generation_start, generation_end)
-			VALUES (?, ?, ?, ?, 1, NULL, NULL)
-		`, formID, abID, hiddenAbility, slot); err != nil {
-			return nil, err
-		}
-		slot++
+
+	if err := insertGroup(currentGen, abilities, hiddenAbility); err != nil {
+		return nil, err
 	}
-	// Historical pre-change abilities (generation_end = before_generation - 1)
-	for _, ch := range changes {
-		if ch.BeforeGeneration <= 1 || ch.Ability == "" {
-			continue
+
+	// Historical pre-change abilities are stored as generation = 0 baseline so generation < currentGen resolves to them.
+	if currentGen > 0 {
+		var historical []string
+		for _, ch := range changes {
+			if ch.BeforeGeneration <= 1 || ch.Ability == "" {
+				continue
+			}
+			historical = append(historical, ch.Ability)
 		}
-		endGen := ch.BeforeGeneration - 1
-		abID := lookupAbilityID(tx, ch.Ability)
-		if abID == nil {
-			unknown = append(unknown, ch.Ability)
+		if len(historical) > 0 {
+			if err := insertGroup(0, uniqueStrings(historical), hiddenAbility); err != nil {
+				return nil, err
+			}
 		}
-		if _, err := tx.Exec(`
-			INSERT INTO pokemon_form_abilities
-			  (form_id, ability_id, ability_name_zh, slot, is_hidden, generation_start, generation_end)
-			VALUES (?, ?, ?, ?, 0, NULL, ?)
-		`, formID, abID, ch.Ability, slot, endGen); err != nil {
-			return nil, err
-		}
-		slot++
 	}
+
 	return unknown, nil
 }
 
