@@ -13,6 +13,7 @@ import (
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -144,6 +145,15 @@ type GenerationRecordRow struct {
 	VersionExclusive int     `gorm:"column:version_exclusive"`
 }
 
+// GenerationRecordUpsert carries a single generation/version change record for batch upsert.
+type GenerationRecordUpsert struct {
+	Generation       int
+	GameVersionCode  string
+	Description      string
+	Notes            *string
+	VersionExclusive int
+}
+
 func (s *Store) listGenerationRecords(ctx context.Context, table, fkCol string, entityID int) ([]GenerationRecordRow, error) {
 	var rows []GenerationRecordRow
 	err := s.gdb.WithContext(ctx).
@@ -153,6 +163,62 @@ func (s *Store) listGenerationRecords(ctx context.Context, table, fkCol string, 
 		Order("generation ASC").
 		Find(&rows).Error
 	return rows, err
+}
+
+// upsertGenerationRecords batch-upserts rows into any *_generation_records table keyed by
+// (fkCol, generation, game_version_code), deduplicating within the batch (last-wins) so
+// PostgreSQL ON CONFLICT DO UPDATE never hits duplicate-row conflicts.
+func (s *Store) upsertGenerationRecords(ctx context.Context, table, fkCol string, entityID int, rows []GenerationRecordUpsert) error {
+	if entityID <= 0 || len(rows) == 0 {
+		return nil
+	}
+	type genKey struct {
+		gen int
+		gv  string
+	}
+	dedupIdx := make(map[genKey]int, len(rows))
+	deduped := make([]GenerationRecordUpsert, 0, len(rows))
+	for _, r := range rows {
+		k := genKey{gen: r.Generation, gv: r.GameVersionCode}
+		if idx, exists := dedupIdx[k]; exists {
+			deduped[idx] = r
+		} else {
+			dedupIdx[k] = len(deduped)
+			deduped = append(deduped, r)
+		}
+	}
+
+	maps := make([]map[string]any, 0, len(deduped))
+	for _, r := range deduped {
+		maps = append(maps, map[string]any{
+			fkCol:               entityID,
+			"generation":        r.Generation,
+			"game_version_code": r.GameVersionCode,
+			"description":       r.Description,
+			"notes":             r.Notes,
+			"version_exclusive": r.VersionExclusive,
+		})
+	}
+	for _, batch := range chunkSlice(maps, inChunkSize) {
+		if err := s.gdb.WithContext(ctx).
+			Table(table).
+			Clauses(clause.OnConflict{
+				Columns: []clause.Column{
+					{Name: fkCol},
+					{Name: "generation"},
+					{Name: "game_version_code"},
+				},
+				DoUpdates: clause.Assignments(map[string]any{
+					"description":       gorm.Expr("EXCLUDED.description"),
+					"notes":             gorm.Expr("EXCLUDED.notes"),
+					"version_exclusive": gorm.Expr("EXCLUDED.version_exclusive"),
+				}),
+			}).
+			Create(&batch).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // findByIDOrName looks up a row by numeric primary key `id` when `idOrName` parses as a positive integer

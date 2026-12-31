@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ── GORM Table Model: pokemon_moves ──
@@ -168,4 +169,31 @@ func (s *Store) ListPokemonMovesByMoveID(ctx context.Context, moveID int) ([]Pok
 		Where("move_id = ?", moveID).
 		Find(&rows).Error
 	return rows, err
+}
+
+// ── Single-Table Writes ──
+
+// ReplacePokemonMovesForGeneration replaces all learnset rows for (pokemonID, generation).
+// Callers must pass non-empty rows inside WithTx so partial/failed scrapes never wipe existing data.
+func (s *Store) ReplacePokemonMovesForGeneration(ctx context.Context, pokemonID, generation int, rows []PokemonMoveModel) (int, error) {
+	if pokemonID <= 0 || generation <= 0 || len(rows) == 0 {
+		return 0, nil
+	}
+	db := s.gdb.WithContext(ctx)
+	if err := db.Where("pokemon_id = ? AND generation = ?", pokemonID, generation).Delete(&PokemonMoveModel{}).Error; err != nil {
+		return 0, err
+	}
+	prepared := make([]PokemonMoveModel, len(rows))
+	for i, r := range rows {
+		r.ID = 0
+		r.PokemonID = pokemonID
+		r.Generation = generation
+		prepared[i] = r
+	}
+	for _, batch := range chunkSlice(prepared, inChunkSize) {
+		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch).Error; err != nil {
+			return 0, err
+		}
+	}
+	return len(prepared), nil
 }

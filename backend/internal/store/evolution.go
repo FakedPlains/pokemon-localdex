@@ -57,3 +57,61 @@ func (s *Store) ListEvolutionStepsByChainID(ctx context.Context, chainID int) ([
 		Find(&rows).Error
 	return rows, err
 }
+
+// ── Single-Table Writes ──
+
+// ReplaceEvolutionChain replaces all evolution_chains edges belonging to chainID.
+func (s *Store) ReplaceEvolutionChain(ctx context.Context, chainID int, rows []EvolutionChainModel) (int, error) {
+	if chainID <= 0 {
+		return 0, nil
+	}
+	db := s.gdb.WithContext(ctx)
+	if err := db.Where("chain_id = ?", chainID).Delete(&EvolutionChainModel{}).Error; err != nil {
+		return 0, err
+	}
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	prepared := make([]EvolutionChainModel, len(rows))
+	for i, r := range rows {
+		r.ID = 0
+		r.ChainID = chainID
+		prepared[i] = r
+	}
+	for _, batch := range chunkSlice(prepared, inChunkSize) {
+		if err := db.Create(&batch).Error; err != nil {
+			return 0, err
+		}
+	}
+	return len(prepared), nil
+}
+
+// UpsertFormChangeChainRow upserts one synthetic form-change edge (mega/gigantamax/primal/fusion/ultra-burst).
+func (s *Store) UpsertFormChangeChainRow(ctx context.Context, row *EvolutionChainModel) error {
+	db := s.gdb.WithContext(ctx)
+	var existing EvolutionChainModel
+	q := db.Select("id").
+		Where("chain_id = ? AND from_pokemon_id = ? AND to_pokemon_id = ? AND to_form_id = ? AND evolution_method = ?",
+			row.ChainID, row.FromPokemonID, row.ToPokemonID, row.ToFormID, row.EvolutionMethod)
+	if row.FromFormID == nil {
+		q = q.Where("from_form_id IS NULL")
+	} else {
+		q = q.Where("from_form_id = ?", *row.FromFormID)
+	}
+	err := q.Take(&existing).Error
+	if err == nil && existing.ID > 0 {
+		return db.Model(&EvolutionChainModel{}).
+			Where("id = ?", existing.ID).
+			Updates(map[string]any{
+				"sort_order":          row.SortOrder,
+				"evolution_condition": row.EvolutionCondition,
+				"evolution_item":      row.EvolutionItem,
+			}).Error
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	cp := *row
+	cp.ID = 0
+	return db.Create(&cp).Error
+}

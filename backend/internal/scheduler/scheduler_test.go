@@ -485,3 +485,82 @@ func TestManualTriggerRecoversFromPanicAndUnlocksJob(t *testing.T) {
 		t.Fatalf("unexpected status after recovery run: %+v (lastRun=%+v)", st, st.LastRun)
 	}
 }
+
+func TestManualOnlyJobAndRunJobSyncOrchestration(t *testing.T) {
+	type stepParams struct {
+		Tag string `json:"tag"`
+	}
+
+	s, err := New(Config{Timezone: "Asia/Shanghai"}, stubPinger{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	blockCh := make(chan struct{})
+	startedCh := make(chan struct{})
+	if err := Register(s, JobConfig[stepParams]{
+		Name:     "ability-sync",
+		Schedule: "", // manual / pipeline-only job
+		Defaults: func() stepParams { return stepParams{Tag: "default"} },
+		Fn: func(ctx context.Context, p stepParams) (any, error) {
+			if p.Tag == "block" {
+				close(startedCh)
+				select {
+				case <-blockCh:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			if p.Tag == "fail" {
+				return map[string]any{"partial": 1}, errors.New("upstream error")
+			}
+			return map[string]any{"tag": p.Tag, "trigger": TriggerFromContext(ctx)}, nil
+		},
+	}); err != nil {
+		t.Fatalf("Register manual-only job: %v", err)
+	}
+
+	s.Start()
+	defer s.Stop()
+
+	// Manual-only job appears in /status with empty Schedule and nil NextRun.
+	statuses := s.Statuses()
+	if len(statuses) != 1 || statuses[0].Schedule != "" || statuses[0].NextRun != nil {
+		t.Fatalf("unexpected manual-only job status: %+v", statuses)
+	}
+
+	// Synchronous orchestration call returns completed RunRecord and updates /status.
+	rec, ran, err := s.RunJobSync(context.Background(), "ability-sync", "pipeline", `{"tag":"champ"}`)
+	if err != nil || !ran || rec == nil || !rec.Success {
+		t.Fatalf("RunJobSync ok = (%+v, %v, %v)", rec, ran, err)
+	}
+	resMap, ok := rec.Result.(map[string]any)
+	if !ok || resMap["tag"] != "champ" || resMap["trigger"] != "pipeline" {
+		t.Fatalf("unexpected RunJobSync result: %+v", rec.Result)
+	}
+
+	// Error run still returns non-nil RunRecord with Success=false and original error.
+	errRec, ran, err := s.RunJobSync(context.Background(), "ability-sync", "pipeline", `{"tag":"fail"}`)
+	if err == nil || !ran || errRec == nil || errRec.Success {
+		t.Fatalf("expected error + non-nil failed RunRecord, got (%+v, %v, %v)", errRec, ran, err)
+	}
+
+	// Single-flight contention returns (nil, false, nil) while job is running; caller ctx cancel unblocks it.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan error, 1)
+	go func() {
+		_, _, runErr := s.RunJobSync(cancelCtx, "ability-sync", "pipeline", `{"tag":"block"}`)
+		doneCh <- runErr
+	}()
+	<-startedCh
+
+	dupRec, dupRan, dupErr := s.RunJobSync(context.Background(), "ability-sync", "pipeline", `{"tag":"other"}`)
+	if dupErr != nil || dupRan || dupRec != nil {
+		t.Fatalf("expected single-flight skip (nil, false, nil), got (%+v, %v, %v)", dupRec, dupRan, dupErr)
+	}
+
+	cancel()
+	if gotErr := <-doneCh; !errors.Is(gotErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled from cancelled RunJobSync, got %v", gotErr)
+	}
+}

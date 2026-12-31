@@ -5,7 +5,11 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+// UnnumberedAbilityIDBase is the reserved primary-key floor for abilities without an official index.
+const UnnumberedAbilityIDBase = 10001
 
 // ── GORM Table Model: abilities ──
 
@@ -139,4 +143,90 @@ func (s *Store) FindAbilityIDByNameZh(ctx context.Context, nameZh string) (int, 
 		return 0, err
 	}
 	return row.ID, nil
+}
+
+// BatchFindAbilityIDsByNameZh resolves a set of Simplified Chinese ability names to IDs in batches.
+func (s *Store) BatchFindAbilityIDsByNameZh(ctx context.Context, names []string) (map[string]int, error) {
+	out := make(map[string]int, len(names))
+	seen := make(map[string]struct{}, len(names))
+	unique := make([]string, 0, len(names))
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		if _, ok := seen[n]; !ok {
+			seen[n] = struct{}{}
+			unique = append(unique, n)
+		}
+	}
+	for _, chunk := range chunkSlice(unique, inChunkSize) {
+		var rows []AbilityModel
+		if err := s.gdb.WithContext(ctx).
+			Select("id", "name_zh").
+			Where("name_zh IN ?", chunk).
+			Order("id ASC").
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			if _, exists := out[r.NameZh]; !exists {
+				out[r.NameZh] = r.ID
+			}
+		}
+	}
+	return out, nil
+}
+
+// ── Single-Table Writes ──
+
+// UpsertAbility writes one ability row using its canonical ID (row.ID > 0) or allocating
+// a stable unnumbered ID >= UnnumberedAbilityIDBase when row.ID <= 0.
+func (s *Store) UpsertAbility(ctx context.Context, row *AbilityModel) (int, error) {
+	cp := *row
+	db := s.gdb.WithContext(ctx)
+	if cp.ID <= 0 {
+		existingID, err := s.FindAbilityIDByNameZh(ctx, cp.NameZh)
+		if err != nil {
+			return 0, err
+		}
+		if existingID > 0 {
+			cp.ID = existingID
+		} else {
+			var maxID *int
+			if err := db.Model(&AbilityModel{}).
+				Select("MAX(id)").
+				Where("id >= ?", UnnumberedAbilityIDBase).
+				Scan(&maxID).Error; err != nil {
+				return 0, err
+			}
+			cp.ID = UnnumberedAbilityIDBase
+			if maxID != nil && *maxID >= cp.ID {
+				cp.ID = *maxID + 1
+			}
+		}
+	}
+
+	err := db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "id"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"name_zh":               gorm.Expr("EXCLUDED.name_zh"),
+			"name_ja":               gorm.Expr("COALESCE(EXCLUDED.name_ja, abilities.name_ja)"),
+			"name_en":               gorm.Expr("COALESCE(EXCLUDED.name_en, abilities.name_en)"),
+			"description":           gorm.Expr("COALESCE(EXCLUDED.description, abilities.description)"),
+			"effect_detail":         gorm.Expr("COALESCE(EXCLUDED.effect_detail, abilities.effect_detail)"),
+			"introduced_generation": gorm.Expr("COALESCE(EXCLUDED.introduced_generation, abilities.introduced_generation)"),
+			"source_url":            gorm.Expr("COALESCE(EXCLUDED.source_url, abilities.source_url)"),
+			"source_title":          gorm.Expr("COALESCE(EXCLUDED.source_title, abilities.source_title)"),
+			"source_fetched_at":     gorm.Expr("COALESCE(EXCLUDED.source_fetched_at, abilities.source_fetched_at)"),
+		}),
+	}).Create(&cp).Error
+	if err != nil {
+		return 0, err
+	}
+	row.ID = cp.ID
+	return cp.ID, nil
+}
+
+func (s *Store) UpsertAbilityGenerationRecords(ctx context.Context, abilityID int, rows []GenerationRecordUpsert) error {
+	return s.upsertGenerationRecords(ctx, "ability_generation_records", "ability_id", abilityID, rows)
 }

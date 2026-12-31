@@ -42,7 +42,8 @@
 | `chunkInts` | 把 ID 切片按块切开，默认块大小 500，供 `IN (...)` |
 | `uniqueInts` | ID 去重并保持首次出现顺序 |
 | `escapeLike` / `likeContains` | 转义 SQL `LIKE` 通配符（`\`、`%`、`_`），配合 `ESCAPE '\'` 使用 |
-| `listGenerationRecords` | 按外键读 `*_generation_records`，招式、特性、道具、场地效果共用 |
+| `listGenerationRecords` / `upsertGenerationRecords` | 按外键读/批量 upsert `*_generation_records`（自动按 `(generation, game_version_code)` 去重后 500 行分批写入），招式、特性、道具、场地效果共用 |
+| `EnsureMovesByNameZh` / `BatchFindAbilityIDsByNameZh` | `move.go` / `ability.go`：批量按中文名解析 ID（`EnsureMovesByNameZh` 兼配全角并自动补齐 `>= 900001` 占位招式），消除同步链路 N+1 |
 
 ---
 
@@ -81,6 +82,7 @@
 | `ValidateUsageFormats` | `usage_sync.go` | 同上，但未知片段返回错误。Worker 参数校验用这个 |
 | `ParseUsageSeasons` | `usage_sync.go` | 把逗号分隔的 `season` 与 `seasons` 数组合并成赛季代码列表；`seasons` 非空时优先 |
 | `ValidateChampionsSyncScopes` | `champions_sync.go` | 校验 `seasons`/`regulations`/`items`/`all`；空字符串视为全部 |
+| `AbilitySyncService` / `ItemSyncService` / `MoveSyncService` / `FieldEffectSyncService` / `PokemonSyncService` / `FormItemSyncService` / `EvolutionSyncService` / `LearnsetSyncService` | `sync_*.go` | 8 个单一职责原子增量同步服务（各自消费窄 `*Source` 与 `*SyncRepo` 接口，零 `internal/crawler` 依赖），供 Worker 独立任务与流水线按依赖拓扑编排调用 |
 
 ---
 
@@ -146,7 +148,8 @@ Parser 之间共用文本、URL 和形态名规则。新解析逻辑先调用这
 | --- | --- | --- |
 | `scheduler.DecodeParams` | `internal/scheduler/params.go` | 把 JSON 对象盖到已填好默认值的结构体上；未知字段、非对象、尾随内容都报错。`jobs.json` 与 `POST /trigger` 共用 |
 | `scheduler.TriggerFromContext` | `internal/scheduler/scheduler.go` | 读当前执行的触发源：`cron`、`startup`、`manual` |
-| `scheduler.Register` | `internal/scheduler/scheduler.go` | 注册一个带类型参数的周期任务 |
+| `scheduler.Register` | `internal/scheduler/scheduler.go` | 注册一个带类型参数的任务（`Schedule == ""` 时注册为仅手动/编排触发任务） |
+| `scheduler.RunJobSync` | `internal/scheduler/scheduler.go` | 同步执行已注册任务并返回 `RunRecord`，复用目标任务单飞锁并联动取消上下文，供编排流水线按序调用原子任务 |
 | `worker.RegisterModule` | `internal/worker/module.go` | 在 `init` 里登记任务插件 |
 | `worker.ResolveJobParams` | `internal/worker/module.go` | 合并默认值、JSON、环境变量和 CLI flag |
 | `worker.LoadJobsConfig` | `internal/worker/module.go` | 读取并合并 `jobs.json` 与 `WORKER_JOBS_JSON` |

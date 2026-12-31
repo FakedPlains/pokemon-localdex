@@ -167,8 +167,10 @@ func New(cfg Config, pinger Pinger) (*Scheduler, error) {
 	}, nil
 }
 
-// Register adds a periodic job to the scheduler.
-// Job names must be non-empty and unique; schedules use standard 5-field cron syntax.
+// Register adds a job to the scheduler.
+// Job names must be non-empty and unique. Schedule uses standard 5-field cron syntax,
+// or empty string for manual/pipeline-only jobs (not scheduled on cron, still reachable
+// via POST /trigger/{job}, /status, and RunJobSync).
 // Raw JSON trigger params are strictly decoded onto Defaults() and validated before execution.
 func Register[P any](s *Scheduler, cfg JobConfig[P]) error {
 	name := strings.TrimSpace(cfg.Name)
@@ -182,9 +184,6 @@ func Register[P any](s *Scheduler, cfg JobConfig[P]) error {
 		return fmt.Errorf("job %q handler function is required", name)
 	}
 	schedule := strings.TrimSpace(cfg.Schedule)
-	if schedule == "" {
-		return fmt.Errorf("job %q cron schedule is required", name)
-	}
 
 	decodeAndValidate := func(raw string) (P, error) {
 		var p P
@@ -228,13 +227,15 @@ func Register[P any](s *Scheduler, cfg JobConfig[P]) error {
 	}
 
 	rj := &registeredJob{spec: spec}
-	entryID, err := s.cron.AddFunc(schedule, func() {
-		_, _ = s.RunJob(name, "cron")
-	})
-	if err != nil {
-		return fmt.Errorf("job %q invalid cron schedule %q: %w", name, schedule, err)
+	if schedule != "" {
+		entryID, err := s.cron.AddFunc(schedule, func() {
+			_, _ = s.RunJob(name, "cron")
+		})
+		if err != nil {
+			return fmt.Errorf("job %q invalid cron schedule %q: %w", name, schedule, err)
+		}
+		rj.entryID = entryID
 	}
-	rj.entryID = entryID
 	s.jobs[name] = rj
 	s.jobOrder = append(s.jobOrder, name)
 	return nil
@@ -267,8 +268,34 @@ func (s *Scheduler) RunJobWithParams(name, trigger, rawParams string) (bool, err
 	if err != nil || !ok {
 		return false, err
 	}
-	s.executeAcquired(rj, ctx, trigger, rawParams)
+	_, _ = s.executeAcquired(rj, ctx, trigger, rawParams)
 	return true, nil
+}
+
+// RunJobSync validates rawParams, acquires the target job's single-flight lock, runs it
+// synchronously under a context bound to both caller ctx and scheduler shutdown, and returns
+// the completed RunRecord. Intended for pipeline orchestrators invoking registered atomic jobs.
+// Returns (nil, false, nil) if the target job is already running.
+func (s *Scheduler) RunJobSync(ctx context.Context, name, trigger, rawParams string) (*RunRecord, bool, error) {
+	if err := s.validateJobParams(name, rawParams); err != nil {
+		return nil, false, err
+	}
+	rj, schedCtx, ok, err := s.acquireJob(name)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	effCtx := schedCtx
+	if ctx != nil {
+		var cancel context.CancelFunc
+		effCtx, cancel = context.WithCancel(ctx)
+		stopLink := context.AfterFunc(schedCtx, cancel)
+		defer func() {
+			stopLink()
+			cancel()
+		}()
+	}
+	rec, runErr := s.executeAcquired(rj, effCtx, trigger, rawParams)
+	return rec, true, runErr
 }
 
 // triggerJobAsync validates rawParams, atomically acquires single-flight ownership,
@@ -281,7 +308,9 @@ func (s *Scheduler) triggerJobAsync(name, trigger, rawParams string) (bool, erro
 	if err != nil || !ok {
 		return false, err
 	}
-	go s.executeAcquired(rj, ctx, trigger, rawParams)
+	go func() {
+		_, _ = s.executeAcquired(rj, ctx, trigger, rawParams)
+	}()
 	return true, nil
 }
 
@@ -330,7 +359,7 @@ func (s *Scheduler) acquireJob(name string) (*registeredJob, context.Context, bo
 	return rj, ctx, true, nil
 }
 
-func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trigger, rawParams string) {
+func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trigger, rawParams string) (*RunRecord, error) {
 	defer s.wg.Done()
 
 	started := time.Now().In(s.loc)
@@ -390,10 +419,11 @@ func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trig
 	rj.lastRun = rec
 	recorded = true
 	rj.mu.Unlock()
+	return rec, err
 }
 
 func (s *Scheduler) nextRunTime(entryID cron.EntryID) *time.Time {
-	if s.cron == nil {
+	if s.cron == nil || entryID == 0 {
 		return nil
 	}
 	entry := s.cron.Entry(entryID)

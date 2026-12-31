@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ── GORM Table Model: items ──
@@ -141,4 +142,42 @@ func (s *Store) FindItemIDByNameZh(ctx context.Context, nameZh string) (int, err
 		return 0, err
 	}
 	return row.ID, nil
+}
+
+// ── Single-Table Writes ──
+
+// UpsertItem writes one item row keyed by its unique Simplified Chinese name (`name_zh`),
+// preserving non-null metadata fields when incoming values are nil.
+func (s *Store) UpsertItem(ctx context.Context, row *ItemModel) (int, error) {
+	cp := *row
+	cp.ID = 0
+	err := s.gdb.WithContext(ctx).
+		Clauses(
+			clause.OnConflict{
+				Columns: []clause.Column{{Name: "name_zh"}},
+				DoUpdates: clause.Assignments(map[string]any{
+					"name_ja":               gorm.Expr("COALESCE(EXCLUDED.name_ja, items.name_ja)"),
+					"name_en":               gorm.Expr("COALESCE(EXCLUDED.name_en, items.name_en)"),
+					"category":              gorm.Expr("COALESCE(EXCLUDED.category, items.category)"),
+					"effect_summary":        gorm.Expr("COALESCE(EXCLUDED.effect_summary, items.effect_summary)"),
+					"effect_detail":         gorm.Expr("COALESCE(EXCLUDED.effect_detail, items.effect_detail)"),
+					"introduced_generation": gorm.Expr("COALESCE(EXCLUDED.introduced_generation, items.introduced_generation)"),
+					"image_url":             gorm.Expr("COALESCE(EXCLUDED.image_url, items.image_url)"),
+					"source_url":            gorm.Expr("COALESCE(EXCLUDED.source_url, items.source_url)"),
+					"source_title":          gorm.Expr("COALESCE(EXCLUDED.source_title, items.source_title)"),
+					"source_fetched_at":     gorm.Expr("COALESCE(EXCLUDED.source_fetched_at, items.source_fetched_at)"),
+				}),
+			},
+			clause.Returning{Columns: []clause.Column{{Name: "id"}}},
+		).
+		Create(&cp).Error
+	if err != nil {
+		return 0, err
+	}
+	row.ID = cp.ID
+	return cp.ID, nil
+}
+
+func (s *Store) UpsertItemGenerationRecords(ctx context.Context, itemID int, rows []GenerationRecordUpsert) error {
+	return s.upsertGenerationRecords(ctx, "item_generation_records", "item_id", itemID, rows)
 }
