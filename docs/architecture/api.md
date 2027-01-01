@@ -477,6 +477,8 @@
 
 `:id` 为数字 ID 或中文名。`data` 为 **MoveEntry** = MoveSummary + `effectDetail?` + `generations: GenerationRecord[]` + `source?`。
 
+其中 `GenerationRecord`（招式/特性/道具/场地效果共用）包含：`generation`、`gameVersionCode?`、`gameVersionName?`、`description?`（多行纯文本摘要）、`notes?`、`versionExclusive?`、`structured?`（仅在变更包含表格或折叠历史时返回的 `{ blocks: GenerationContentBlock[] }`，支持 `text` / `list` / `kv` / `table` / `collapsible` 五种语义块）。
+
 未找到：`404` `Move not found`。
 
 ### 4.3 `GET /moves/:id/position`

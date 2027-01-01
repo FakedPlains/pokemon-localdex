@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -76,12 +77,13 @@ type ImageAsset struct {
 }
 
 type GenerationRecord struct {
-	Generation       int    `json:"generation"`
-	GameVersionCode  string `json:"gameVersionCode,omitempty"`
-	GameVersionName  string `json:"gameVersionName,omitempty"`
-	Description      string `json:"description,omitempty"`
-	Notes            string `json:"notes,omitempty"`
-	VersionExclusive bool   `json:"versionExclusive,omitempty"`
+	Generation       int             `json:"generation"`
+	GameVersionCode  string          `json:"gameVersionCode,omitempty"`
+	GameVersionName  string          `json:"gameVersionName,omitempty"`
+	Description      string          `json:"description,omitempty"`
+	Notes            string          `json:"notes,omitempty"`
+	VersionExclusive bool            `json:"versionExclusive,omitempty"`
+	Structured       json.RawMessage `json:"structured,omitempty"`
 }
 
 type Paginated[T any] struct {
@@ -132,6 +134,10 @@ func buildSourceMetaPtr(url, title, fetchedAt *string) *SourceMeta {
 func mapGenerationRecords(rows []store.GenerationRecordRow) []GenerationRecord {
 	out := make([]GenerationRecord, 0, len(rows))
 	for _, gr := range rows {
+		var structured json.RawMessage
+		if raw := strings.TrimSpace(derefStr(gr.StructuredData)); raw != "" && json.Valid([]byte(raw)) {
+			structured = json.RawMessage(raw)
+		}
 		out = append(out, GenerationRecord{
 			Generation:       gr.Generation,
 			GameVersionCode:  derefStr(gr.GameVersionCode),
@@ -139,6 +145,7 @@ func mapGenerationRecords(rows []store.GenerationRecordRow) []GenerationRecord {
 			Description:      derefStr(gr.Description),
 			Notes:            derefStr(gr.Notes),
 			VersionExclusive: gr.VersionExclusive != 0,
+			Structured:       structured,
 		})
 	}
 	return out

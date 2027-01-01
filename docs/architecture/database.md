@@ -44,7 +44,7 @@
 
 | 表名 | 关联实体 | 关键字段与唯一约束 |
 | --- | --- | --- |
-| `move_generation_records` | `moves.id` | `generation`, `game_version_code` (`NOT NULL DEFAULT ''`), `description`, `notes`, `version_exclusive`；`UNIQUE (move_id, generation, game_version_code)` |
+| `move_generation_records` | `moves.id` | `generation`, `game_version_code` (`NOT NULL DEFAULT ''`), `description`, `notes`, `version_exclusive`, `structured_data`（可空 `JSONB`，存表格/属性卡/折叠历史块）；`UNIQUE (move_id, generation, game_version_code)` |
 | `ability_generation_records` | `abilities.id` | 同上；`UNIQUE (ability_id, generation, game_version_code)` |
 | `item_generation_records` | `items.id` | 同上；`UNIQUE (item_id, generation, game_version_code)` |
 | `field_effect_generation_records` | `field_effects.id` | 同上；`UNIQUE (field_effect_id, generation, game_version_code)` |

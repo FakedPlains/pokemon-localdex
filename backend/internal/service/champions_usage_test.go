@@ -87,3 +87,26 @@ func TestBuildUsageRankHistory(t *testing.T) {
 		t.Fatalf("expected nil for empty input, got (%v, %v, %v)", h0, p0, d0)
 	}
 }
+
+func TestMapGenerationRecordsStructuredJSON(t *testing.T) {
+	validJSON := `{"blocks":[{"type":"kv","pairs":[{"label":"威力","value":"75"}]}]}`
+	invalidJSON := `{broken`
+	rows := []store.GenerationRecordRow{
+		{Generation: 2, GameVersionCode: strPtr(""), Description: strPtr("增加效果")},
+		{Generation: 99, GameVersionCode: strPtr("CHAMP"), Description: strPtr("威力:75"), VersionExclusive: 1, StructuredData: &validJSON},
+		{Generation: 8, GameVersionCode: strPtr("LA"), Description: strPtr("fallback"), VersionExclusive: 1, StructuredData: &invalidJSON},
+	}
+	got := mapGenerationRecords(rows)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 records, got %d", len(got))
+	}
+	if len(got[0].Structured) != 0 {
+		t.Fatalf("plain record should omit structured payload, got %s", got[0].Structured)
+	}
+	if string(got[1].Structured) != validJSON || !got[1].VersionExclusive || got[1].GameVersionName != "Pokémon Champions" {
+		t.Fatalf("unexpected Champions mapped record: %+v", got[1])
+	}
+	if len(got[2].Structured) != 0 {
+		t.Fatalf("invalid JSONB must safely fall back to nil Structured, got %s", got[2].Structured)
+	}
+}

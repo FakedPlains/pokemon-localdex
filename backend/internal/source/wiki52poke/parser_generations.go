@@ -16,6 +16,7 @@ type GenerationRecord struct {
 	Description      string
 	Notes            string
 	VersionExclusive bool
+	Structured       *GenerationStructuredData
 }
 
 var (
@@ -157,25 +158,32 @@ func ExtractGenerationChanges(html, heading string, headingLevel int) []Generati
 	curGen := 0
 	curGV := ""
 	curExclusive := false
-	var buf []string
+	var blocks []GenerationContentBlock
 
 	flush := func() {
-		if curGen > 0 && len(buf) > 0 {
-			summary := ToSimplified(truncateRunes(CleanWikiSummary(strings.Join(buf, " ")), 500))
+		if curGen > 0 && len(blocks) > 0 {
+			summary := renderGenerationBlocksText(blocks)
 			if summary != "" {
 				key := strconv.Itoa(curGen) + "|" + curGV + "|" + summary
 				if !seen[key] {
 					seen[key] = true
+					var structured *GenerationStructuredData
+					if hasRichGenerationBlocks(blocks) {
+						cp := make([]GenerationContentBlock, len(blocks))
+						copy(cp, blocks)
+						structured = &GenerationStructuredData{Blocks: cp}
+					}
 					records = append(records, GenerationRecord{
 						Generation:       curGen,
 						GameVersionCode:  curGV,
 						Description:      summary,
 						VersionExclusive: curExclusive,
+						Structured:       structured,
 					})
 				}
 			}
 		}
-		buf = nil
+		blocks = nil
 	}
 
 	for sib := target.Next(); sib.Length() > 0; sib = sib.Next() {
@@ -196,40 +204,7 @@ func ExtractGenerationChanges(html, heading string, headingLevel int) []Generati
 		if curGen == 0 {
 			continue
 		}
-		switch nodeName {
-		case "ul", "ol":
-			sib.ChildrenFiltered("li").Each(func(_ int, li *goquery.Selection) {
-				if t := CleanInlineText(li.Text()); t != "" {
-					buf = append(buf, t)
-				}
-			})
-		case "dl":
-			sib.ChildrenFiltered("dt, dd").Each(func(_ int, ch *goquery.Selection) {
-				if t := CleanInlineText(ch.Text()); t != "" {
-					buf = append(buf, t)
-				}
-			})
-		case "table":
-			var rowsTxt []string
-			sib.Find("tr").Each(func(_ int, tr *goquery.Selection) {
-				var cells []string
-				tr.Find("th, td").Each(func(_ int, td *goquery.Selection) {
-					if c := CleanInlineText(td.Text()); c != "" {
-						cells = append(cells, c)
-					}
-				})
-				if len(cells) > 0 {
-					rowsTxt = append(rowsTxt, strings.Join(cells, " "))
-				}
-			})
-			if len(rowsTxt) > 0 {
-				buf = append(buf, strings.Join(rowsTxt, " "))
-			}
-		case "p", "div":
-			if t := CleanInlineText(sib.Text()); t != "" {
-				buf = append(buf, t)
-			}
-		}
+		blocks = append(blocks, parseGenerationNode(sib)...)
 	}
 	flush()
 

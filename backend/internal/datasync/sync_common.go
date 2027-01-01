@@ -1,6 +1,7 @@
 package datasync
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -94,12 +95,20 @@ func toStoreGenerationRecords(in []wiki52poke.GenerationRecord) []store.Generati
 		if r.VersionExclusive {
 			verEx = 1
 		}
+		var structuredJSON *string
+		if r.Structured != nil && len(r.Structured.Blocks) > 0 {
+			if raw, err := json.Marshal(r.Structured); err == nil {
+				s := string(raw)
+				structuredJSON = &s
+			}
+		}
 		out = append(out, store.GenerationRecordUpsert{
 			Generation:       r.Generation,
 			GameVersionCode:  utils.NormalizeGameVersionCode(r.GameVersionCode),
 			Description:      strings.TrimSpace(r.Description),
 			Notes:            nullableStringPtr(r.Notes),
 			VersionExclusive: verEx,
+			StructuredData:   structuredJSON,
 		})
 	}
 	return out

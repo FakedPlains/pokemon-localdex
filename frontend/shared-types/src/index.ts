@@ -189,6 +189,33 @@ export type ChampionsSeasonSummary = {
 // 招式
 // ══════════════════════════════════════════════════════════════════════════════
 
+export type GenerationKVPair = {
+  label: string;
+  value: string;
+  full?: boolean;
+};
+
+export type GenerationTableCell = {
+  text: string;
+  isHeader?: boolean;
+  colSpan?: number;
+  rowSpan?: number;
+};
+
+export type GenerationContentBlock = {
+  type: "text" | "list" | "kv" | "table" | "collapsible";
+  title?: string;
+  text?: string;
+  items?: string[];
+  pairs?: GenerationKVPair[];
+  rows?: GenerationTableCell[][];
+  children?: GenerationContentBlock[];
+};
+
+export type GenerationStructuredData = {
+  blocks: GenerationContentBlock[];
+};
+
 export type MoveGenerationRecord = {
   generation: number;
   gameVersionCode?: string;
@@ -201,6 +228,7 @@ export type MoveGenerationRecord = {
   pp?: number;
   description: string;
   notes?: string;
+  structured?: GenerationStructuredData;
 };
 
 export type MoveEntry = {
@@ -232,6 +260,7 @@ export type AbilityGenerationRecord = {
   versionExclusive?: boolean;
   description: string;
   notes?: string;
+  structured?: GenerationStructuredData;
 };
 
 export type AbilityEntry = {
@@ -258,6 +287,7 @@ export type ItemGenerationRecord = {
   versionExclusive?: boolean;
   description: string;
   notes?: string;
+  structured?: GenerationStructuredData;
 };
 
 export type ItemEntry = {
@@ -477,9 +507,11 @@ export type FieldEffectModifier = {
 export type FieldEffectGenerationRecord = {
   generation: number;
   gameVersionCode?: string;
+  gameVersionName?: string;
   versionExclusive?: boolean;
   description?: string;
   notes?: string;
+  structured?: GenerationStructuredData;
 };
 
 /** 场地效果来源记录（含关联实体名称） */

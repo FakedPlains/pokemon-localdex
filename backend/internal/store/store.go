@@ -143,6 +143,7 @@ type GenerationRecordRow struct {
 	Description      *string `gorm:"column:description"`
 	Notes            *string `gorm:"column:notes"`
 	VersionExclusive int     `gorm:"column:version_exclusive"`
+	StructuredData   *string `gorm:"column:structured_data"`
 }
 
 // GenerationRecordUpsert carries a single generation/version change record for batch upsert.
@@ -152,13 +153,14 @@ type GenerationRecordUpsert struct {
 	Description      string
 	Notes            *string
 	VersionExclusive int
+	StructuredData   *string
 }
 
 func (s *Store) listGenerationRecords(ctx context.Context, table, fkCol string, entityID int) ([]GenerationRecordRow, error) {
 	var rows []GenerationRecordRow
 	err := s.gdb.WithContext(ctx).
 		Table(table).
-		Select("id", "generation", "game_version_code", "description", "notes", "version_exclusive").
+		Select("id", "generation", "game_version_code", "description", "notes", "version_exclusive", "structured_data").
 		Where(fkCol+" = ?", entityID).
 		Order("generation ASC").
 		Find(&rows).Error
@@ -190,6 +192,10 @@ func (s *Store) upsertGenerationRecords(ctx context.Context, table, fkCol string
 
 	maps := make([]map[string]any, 0, len(deduped))
 	for _, r := range deduped {
+		var structuredVal any
+		if r.StructuredData != nil && strings.TrimSpace(*r.StructuredData) != "" {
+			structuredVal = gorm.Expr("CAST(? AS jsonb)", *r.StructuredData)
+		}
 		maps = append(maps, map[string]any{
 			fkCol:               entityID,
 			"generation":        r.Generation,
@@ -197,6 +203,7 @@ func (s *Store) upsertGenerationRecords(ctx context.Context, table, fkCol string
 			"description":       r.Description,
 			"notes":             r.Notes,
 			"version_exclusive": r.VersionExclusive,
+			"structured_data":   structuredVal,
 		})
 	}
 	for _, batch := range chunkSlice(maps, inChunkSize) {
@@ -212,6 +219,7 @@ func (s *Store) upsertGenerationRecords(ctx context.Context, table, fkCol string
 					"description":       gorm.Expr("EXCLUDED.description"),
 					"notes":             gorm.Expr("EXCLUDED.notes"),
 					"version_exclusive": gorm.Expr("EXCLUDED.version_exclusive"),
+					"structured_data":   gorm.Expr("EXCLUDED.structured_data"),
 				}),
 			}).
 			Create(&batch).Error; err != nil {

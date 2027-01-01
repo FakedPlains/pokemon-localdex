@@ -245,6 +245,100 @@ func TestLearnsetAndCatalogParsers(t *testing.T) {
 	}
 }
 
+func TestExtractGenerationChangesStructuredTablesNoDuplication(t *testing.T) {
+	// Real 52Poké Wiki DOM pattern from 岩崩（招式）: plain Gen 2 bullet, nested Legends: Arceus
+	// table with colspan/rowspan, and nested Champions KV table with mw-collapsible adjustment history.
+	html := `
+	<h2><span class="mw-headline" id="招式变更">招式变更</span></h2>
+	<h3><span class="mw-headline" id="第二世代">第二世代</span></h3>
+	<ul><li>增加效果：<b>岩崩有30%的几率使尚未行动的目标陷入畏缩状态。</b></li></ul>
+	<h3><span class="mw-headline" id="仅在《传说_阿尔宙斯》中">仅在《传说 阿尔宙斯》中</span></h3>
+	<table class="b-岩石 bgl-LA roundy"><tbody>
+		<tr><td><b>传说 阿尔宙斯</b></td></tr>
+		<tr><td>
+			<table class="a-c"><tbody>
+				<tr><th>ＰＰ</th><td> 10</td><td>迅疾</td><td>刚猛</td></tr>
+				<tr><th>威力</th><td> 75</td><td> 60</td><td> 90</td></tr>
+				<tr><th>命中</th><td colspan="2"> 90</td><td> 100</td></tr>
+				<tr><th rowspan="3">效果</th><td colspan="3"><small>—</small></td></tr>
+				<tr><td>迅疾</td><td colspan="2"><small>—</small></td></tr>
+				<tr><td>刚猛</td><td colspan="2"><small>—</small></td></tr>
+			</tbody></table>
+		</td></tr>
+	</tbody></table>
+	<h3><span class="mw-headline" id="仅在《Champions》中">仅在《Champions》中</span></h3>
+	<table class="b-岩石 roundy"><tbody>
+		<tr><td><b>Champions</b><small>（赛制M-D起，版本1.3.0）</small></td></tr>
+		<tr><td>
+			<table class="a-c"><tbody>
+				<tr><th>属性</th><td>岩石</td><th>分类</th><td>物理</td></tr>
+				<tr><th>威力</th><td>75</td><th>命中</th><td>95</td></tr>
+				<tr><th>PP</th><td>12</td><th>优先度</th><td>0</td></tr>
+				<tr><th>效果</th><td colspan="3">攻击目标造成伤害。有20%的几率使目标陷入畏缩状态。</td></tr>
+				<tr><td colspan="4"><div class="mw-collapsible mw-collapsed"><b>Champions调整历史</b><span class="mw-collapsible-toggle">[折叠]</span><div class="mw-collapsible-content">
+					<p><b>赛制M-D起</b>（版本1.3.0），对照赛制M-C</p>
+					<ul><li>命中：<b>90</b> → <b>95</b></li><li>畏缩概率：<b>30%</b> → <b>20%</b></li></ul>
+				</div></div></td></tr>
+			</tbody></table>
+		</td></tr>
+	</tbody></table>
+	<h2>下一章节</h2>`
+
+	recs := ExtractGenerationChanges(html, "招式变更", 2)
+	if len(recs) != 3 {
+		t.Fatalf("expected 3 generation records, got %d: %+v", len(recs), recs)
+	}
+
+	// 1. Plain list: no structured payload needed
+	if recs[0].Generation != 2 || recs[0].Structured != nil {
+		t.Fatalf("Gen 2 record should stay plain text without structured payload: %+v", recs[0])
+	}
+	if !strings.Contains(recs[0].Description, "岩崩有30%的几率") {
+		t.Fatalf("unexpected Gen 2 description: %q", recs[0].Description)
+	}
+
+	// 2. Legends: Arceus nested table: structured table + no 3x duplication
+	la := recs[1]
+	if la.Generation != 8 || la.GameVersionCode != "LA" || !la.VersionExclusive {
+		t.Fatalf("unexpected LA metadata: %+v", la)
+	}
+	if strings.Count(la.Description, "威力") != 1 || !strings.Contains(la.Description, "威力:75(迅疾 60 / 刚猛 90)") {
+		t.Fatalf("LA description should be deduplicated and readable, got:\n%s", la.Description)
+	}
+	if la.Structured == nil || len(la.Structured.Blocks) != 1 || la.Structured.Blocks[0].Type != "table" {
+		t.Fatalf("expected 1 structured table block for LA, got: %+v", la.Structured)
+	}
+	tbl := la.Structured.Blocks[0]
+	if tbl.Title != "传说 阿尔宙斯" || len(tbl.Rows) != 6 {
+		t.Fatalf("unexpected LA table title/rows: title=%q rows=%d", tbl.Title, len(tbl.Rows))
+	}
+	if tbl.Rows[2][1].ColSpan != 2 || tbl.Rows[3][0].RowSpan != 3 {
+		t.Fatalf("expected colspan=2 on 命中 and rowspan=3 on 效果, got rows[2]=%+v rows[3]=%+v", tbl.Rows[2], tbl.Rows[3])
+	}
+
+	// 3. Champions nested KV table + collapsible history: no duplication & clean blocks
+	ch := recs[2]
+	if ch.Generation != 99 || ch.GameVersionCode != "CHAMP" || !ch.VersionExclusive {
+		t.Fatalf("unexpected Champions metadata: %+v", ch)
+	}
+	if strings.Count(ch.Description, "属性:岩石") != 1 || strings.Count(ch.Description, "Champions调整历史") != 1 {
+		t.Fatalf("Champions description duplicated or missing sections:\n%s", ch.Description)
+	}
+	if strings.Contains(ch.Description, "[折叠]") {
+		t.Fatalf("Champions description leaked collapsible toggle text:\n%s", ch.Description)
+	}
+	if ch.Structured == nil || len(ch.Structured.Blocks) != 2 {
+		t.Fatalf("expected 2 structured blocks (kv + collapsible) for Champions, got: %+v", ch.Structured)
+	}
+	kv, coll := ch.Structured.Blocks[0], ch.Structured.Blocks[1]
+	if kv.Type != "kv" || len(kv.Pairs) != 7 || !kv.Pairs[6].Full || kv.Pairs[6].Label != "效果" {
+		t.Fatalf("unexpected Champions KV block: %+v", kv)
+	}
+	if coll.Type != "collapsible" || coll.Title != "Champions调整历史" || len(coll.Children) != 2 {
+		t.Fatalf("unexpected Champions collapsible block: %+v", coll)
+	}
+}
+
 func TestSourceLayerHasNoDatabaseImports(t *testing.T) {
 	// Architectural guard: internal/source/* must remain pure fetch/parse adapters
 	// with zero direct database/SQL/store/service/datasync/battle dependencies.
