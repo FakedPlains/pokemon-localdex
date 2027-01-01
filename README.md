@@ -356,7 +356,7 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-worker ./cmd/worker
 | | `GET /api/pokemon/:id` · `/:id/summary` · `/:id/evolution` | 宝可梦完整详情、轻量摘要与进化链 |
 | | `GET /api/pokemon/:id/learnset/meta` · `/:id/learnset` | 招式学习表元信息与按 `formId`/世代/版本分页明细 |
 | | `GET /api/pokemon/:id/usage` · `/:id/usage/history` | Champions 赛季形态级对战使用率、配置统计与每日排名历史 |
-| **Champions** | `GET /api/champions/seasons` · `/champions/seasons/:id/rules` | 赛季列表与对应赛制合规宝可梦/道具可用池 |
+| **Champions** | `GET /api/champions/seasons` · `/champions/seasons/:id/rules` · `/champions/seasons/:id/speed-meta` | 赛季列表、合规可用池及赛季热门速度分布画像 |
 | **百科词条** | `GET /api/moves` · `/moves/:id` · `/moves/:id/pokemon` · `/:id/position` | 招式列表、详情、反查与列表定位 |
 | | `GET /api/abilities` · `/abilities/:id` · `/abilities/:id/pokemon` · `/:id/position` | 特性列表、详情、反查与列表定位 |
 | | `GET /api/items` · `/items/:id` · `/items/:id/position` | 道具列表、详情与列表定位 |

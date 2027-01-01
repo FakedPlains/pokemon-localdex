@@ -1,0 +1,924 @@
+/* ═══════════════════════════════════════════════════════════════
+   Speed Tier Linkage Panel — 宝可梦详情页环境速度线联动（结论导向重构版）
+   统一玻璃拟态卡片 + 动态主题色 (--dex-theme) + 全量按钮/输入框隔离
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Speed row final stat quick trigger inside InlineStatCalculator ── */
+.isc-final-speed-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  justify-self: end;
+  padding: 2px 5px;
+  margin-right: -4px;
+  border-radius: 7px;
+  border: 1px solid rgba(var(--dex-theme-rgb), 0.22);
+  background: rgba(var(--dex-theme-rgb), 0.08);
+  color: var(--dex-theme-strong);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms, border-color 150ms, color 150ms, box-shadow 150ms;
+}
+
+.isc-final-speed-btn:hover {
+  background: rgba(var(--dex-theme-rgb), 0.16);
+  border-color: rgba(var(--dex-theme-rgb), 0.42);
+}
+
+.isc-final-speed-btn.is-active {
+  background: linear-gradient(135deg, var(--dex-theme), var(--dex-theme-strong));
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(var(--dex-theme-rgb), 0.26);
+}
+
+.isc-speed-link-icon {
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.9;
+}
+
+/* ── Panel Container ── */
+.dex-speed-tier {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(0, 0, 0, 0.07);
+  display: grid;
+  gap: 11px;
+}
+
+/* ── 1. Compact Header ── */
+.dex-st-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.dex-st-title-wrap {
+  min-width: 0;
+}
+
+.dex-st-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dex-st-title-line strong {
+  font-size: var(--dex-fs-base, 13px);
+  color: var(--ink);
+}
+
+.dex-st-pool-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dex-theme-strong);
+  background: var(--dex-theme-soft);
+}
+
+.dex-st-live-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dex-theme-strong);
+  background: rgba(var(--dex-theme-rgb), 0.12);
+}
+
+.dex-st-live-compact b {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.dex-st-active-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-light);
+  background: rgba(0, 0, 0, 0.055);
+}
+
+.dex-st-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── Segmented Controls ── */
+.dex-st-pool-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.045);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  gap: 2px;
+}
+
+.dex-st-seg-btn {
+  padding: 3px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: background 140ms, color 140ms, box-shadow 140ms;
+}
+
+.dex-st-seg-btn:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.dex-st-seg-btn.is-active {
+  background: #fff;
+  color: var(--dex-theme-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.09);
+}
+
+/* ── 2. Single-row Modifier Strip ── */
+.dex-st-mod-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.dex-st-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background 140ms, border-color 140ms, color 140ms;
+}
+
+.dex-st-chip:hover {
+  border-color: var(--dex-theme-border);
+  background: rgba(var(--dex-theme-rgb), 0.06);
+}
+
+.dex-st-chip.is-active {
+  background: var(--dex-theme);
+  border-color: var(--dex-theme);
+  color: #fff;
+}
+
+.dex-st-chip.is-warn.is-active {
+  background: #d97706;
+  border-color: #d97706;
+  color: #fff;
+}
+
+.dex-st-chip.is-tr.is-active {
+  background: #6d28d9;
+  border-color: #6d28d9;
+  color: #fff;
+}
+
+.dex-st-chip.is-opp.is-active {
+  background: #334155;
+  border-color: #334155;
+  color: #fff;
+}
+
+.dex-st-sync-dot {
+  font-style: normal;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  color: inherit;
+}
+
+.dex-st-chip:not(.is-active) .dex-st-sync-dot {
+  background: var(--dex-theme-soft);
+  color: var(--dex-theme-strong);
+}
+
+.dex-st-stage-ctrl {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: rgba(255, 255, 255, 0.92);
+  overflow: hidden;
+}
+
+.dex-st-stage-btn {
+  padding: 2px 8px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.dex-st-stage-btn:hover:not(:disabled) {
+  background: rgba(var(--dex-theme-rgb), 0.1);
+  color: var(--dex-theme-strong);
+}
+
+.dex-st-stage-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.dex-st-stage-val {
+  min-width: 32px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.dex-st-stage-val.is-up {
+  color: #0d9488;
+}
+
+.dex-st-stage-val.is-down {
+  color: #dc2626;
+}
+
+.dex-st-reset-btn {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px dashed rgba(0, 0, 0, 0.18);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dex-st-reset-btn:hover {
+  color: var(--ink);
+  border-color: rgba(0, 0, 0, 0.32);
+  background: rgba(0, 0, 0, 0.03);
+}
+
+/* ── 3. Four Focused Perspective Tabs ── */
+.dex-st-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.dex-st-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(0, 0, 0, 0.07);
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms, background 150ms, box-shadow 150ms;
+}
+
+.dex-st-tab:hover {
+  border-color: var(--dex-theme-border);
+  background: rgba(255, 255, 255, 0.98);
+}
+
+.dex-st-tab.is-active {
+  border-color: var(--dex-theme);
+  background: rgba(var(--dex-theme-rgb), 0.08);
+  box-shadow: 0 0 0 1px rgba(var(--dex-theme-rgb), 0.18);
+}
+
+.dex-st-tab-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.dex-st-tab-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dex-st-tab-pct {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--dex-theme-strong);
+}
+
+.dex-st-tab-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.dex-st-tab-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--dex-theme), var(--dex-theme-bright));
+  transition: width 180ms ease-out;
+}
+
+.dex-st-tab-sub {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dex-st-tab-sub b {
+  color: var(--ink);
+}
+
+/* ── Sub-bar ── */
+.dex-st-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.dex-st-subbar-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.dex-st-subbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dex-st-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--ink-light);
+  cursor: pointer;
+  user-select: none;
+}
+
+.dex-st-check input[type="checkbox"] {
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--dex-theme);
+  cursor: pointer;
+}
+
+.dex-st-search {
+  width: 136px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.dex-st-search:focus {
+  outline: none;
+  border-color: var(--dex-theme);
+}
+
+/* ── Section Blocks ── */
+.dex-st-section {
+  display: grid;
+  gap: 6px;
+}
+
+.dex-st-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dex-st-sec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dex-st-sec-count {
+  font-style: normal;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--ink-light);
+}
+
+.dex-st-sec-count.is-good {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+
+.dex-st-sec-note {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.dex-st-expand-link {
+  padding: 2px 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dex-theme-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dex-st-expand-link:hover {
+  background: var(--dex-theme-soft);
+}
+
+/* ── Section A: Next Targets ── */
+.dex-st-all-clear {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.22);
+  color: #065f46;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dex-st-next-list {
+  display: grid;
+  gap: 4px;
+}
+
+.dex-st-next-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.dex-st-next-row.is-tie {
+  border-color: rgba(217, 119, 6, 0.3);
+  background: rgba(254, 243, 199, 0.32);
+}
+
+.dex-st-next-row.is-self {
+  border-color: var(--dex-theme-border);
+}
+
+.dex-st-opp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dex-st-opp-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dex-st-opp-name:hover {
+  color: var(--dex-theme-strong);
+  text-decoration: underline;
+}
+
+.dex-st-opp-name small {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dex-st-build-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-light);
+  background: rgba(15, 23, 42, 0.06);
+  white-space: nowrap;
+}
+
+.dex-st-build-pill.is-scarf {
+  color: #9a3412;
+  background: rgba(234, 88, 12, 0.12);
+}
+
+.dex-st-build-pill em {
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.dex-st-next-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.dex-st-opp-speed {
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.dex-st-delta {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #be123c;
+  white-space: nowrap;
+}
+
+.dex-st-delta.is-tie {
+  color: #b45309;
+}
+
+.dex-st-tune-btn {
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--dex-theme-border);
+  background: rgba(var(--dex-theme-rgb), 0.1);
+  color: var(--dex-theme-strong);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms, color 140ms, border-color 140ms;
+}
+
+.dex-st-tune-btn:hover {
+  background: var(--dex-theme);
+  border-color: var(--dex-theme);
+  color: #fff;
+}
+
+.dex-st-unreach {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ── Self Watershed Divider ── */
+.dex-st-watershed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(var(--dex-theme-rgb), 0.16), rgba(var(--dex-theme-rgb), 0.05));
+  border: 1px dashed var(--dex-theme);
+  font-size: 12px;
+  color: var(--dex-theme-strong);
+}
+
+.dex-st-watershed.is-tr {
+  background: linear-gradient(90deg, rgba(109, 40, 217, 0.16), rgba(109, 40, 217, 0.05));
+  border-color: #6d28d9;
+  color: #5b21b6;
+}
+
+.dex-st-self-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.dex-st-ws-text {
+  flex: 1 1 auto;
+}
+
+.dex-st-ws-text b {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.dex-st-ws-summary {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Section B: Beaten Opponents Compact Badge Grid ── */
+.dex-st-beaten-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dex-st-beaten-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(16, 185, 129, 0.2);
+  color: var(--ink);
+  text-decoration: none;
+  min-width: 0;
+  transition: border-color 140ms, background 140ms, transform 140ms;
+}
+
+.dex-st-beaten-card:hover {
+  border-color: var(--dex-theme);
+  background: #fff;
+  transform: translateY(-1px);
+}
+
+.dex-st-beaten-card.is-exact {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.dex-st-beaten-card.is-self {
+  border-color: var(--dex-theme-border);
+}
+
+.dex-st-beaten-icon {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.dex-st-beaten-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dex-st-beaten-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dex-st-beaten-name small {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dex-st-beaten-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dex-st-beaten-meta em {
+  font-style: normal;
+  opacity: 0.78;
+}
+
+.is-scarf-text {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.dex-st-beaten-speed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.dex-st-beaten-speed strong {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #047857;
+}
+
+.dex-st-beaten-speed small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.dex-st-beaten-speed small.is-exact-text {
+  color: #047857;
+  font-weight: 700;
+}
+
+.dex-st-empty {
+  padding: 14px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.025);
+}
+
+/* ── 7. Collapsible Multi-Scenario Matrix ── */
+.dex-st-scenario-wrap {
+  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  background: rgba(255, 255, 255, 0.56);
+  overflow: hidden;
+}
+
+.dex-st-scenario-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dex-st-scenario-toggle b {
+  color: var(--dex-theme-strong);
+}
+
+.dex-st-scenario-toggle:hover {
+  color: var(--ink);
+  background: rgba(0, 0, 0, 0.025);
+}
+
+.dex-st-scenario-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 2px 8px 8px;
+}
+
+.dex-st-scenario-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms, background 140ms;
+}
+
+.dex-st-scenario-card:hover {
+  border-color: var(--dex-theme-border);
+  background: rgba(var(--dex-theme-rgb), 0.06);
+}
+
+.dex-st-sc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dex-st-sc-head em {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--dex-theme);
+}
+
+.dex-st-sc-speed {
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.dex-st-sc-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Responsive ── */
+@media (max-width: 960px) {
+  .dex-st-beaten-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .dex-st-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dex-st-beaten-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dex-st-scenario-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dex-st-next-row {
+    flex-wrap: wrap;
+  }
+
+  .dex-st-next-right {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .dex-st-search {
+    width: 100%;
+  }
+}

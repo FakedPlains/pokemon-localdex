@@ -592,6 +592,40 @@ export type PokemonUsageRankHistoryData = {
   seasons?: PokemonUsageRankSeasonSegment[];
 };
 
+export type ChampionsSpeedMetaSpread = {
+  spe: number;
+  usage: number;
+};
+
+export type ChampionsSpeedMetaAbility = {
+  nameZh: string;
+  usage: number;
+};
+
+export type ChampionsSpeedMetaEntry = {
+  pokemonId: number;
+  formId: number;
+  dexNumber: number;
+  nameZh: string;
+  formName?: string;
+  usageRank: number;
+  baseSpe: number;
+  imageUrl?: string;
+  topNature?: string;
+  topNatureSpeDir: "up" | "neutral" | "down";
+  plusNaturePct: number;
+  neutralNaturePct: number;
+  minusNaturePct: number;
+  topSpreads: ChampionsSpeedMetaSpread[];
+  scarfPct?: number;
+  boosterPct?: number;
+  ironBallPct?: number;
+  speedAbilities?: ChampionsSpeedMetaAbility[];
+  resolvedItemName?: string;
+  itemUsagePct?: number;
+  isSecondaryForm?: boolean;
+};
+
 export type PokemonUsageData = {
   rank: number;
   previousRank?: number;

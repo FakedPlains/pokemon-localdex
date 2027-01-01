@@ -19,7 +19,12 @@ import PokedexTableList from "../components/pokedex/PokedexTableList";
 import PokedexToolbar, { type PokedexSortBy, type PokedexSortOrder } from "../components/pokedex/PokedexToolbar";
 import MobileDetailShell from "../components/layout/MobileDetailShell";
 import { useIsNarrow } from "../hooks/useIsNarrow";
-import { usePokemonUsage } from "../hooks/usePokemonUsage";
+import {
+  getCachedPokemonUsage,
+  prefetchPokemonUsage,
+  usePokemonUsage,
+} from "../hooks/usePokemonUsage";
+import { findFormByTopItem } from "../components/pokedex/formUtils";
 import { pickDefaultChampionsSeason } from "../utils/usagePreset.ts";
 
 type ViewMode = "card" | "list";
@@ -46,6 +51,68 @@ interface PokedexPageProps {
 }
 
 const PAGE_SIZE = 36;
+const PARALLEL_USAGE_WAIT_MS = 2000;
+const SWITCH_SKELETON_GRACE_MS = 280;
+
+function resolveSourceForm(detailObj: PokemonDetail, explicitFormId?: number) {
+  const forms = detailObj.forms || [];
+  if (explicitFormId != null) {
+    const matched = forms.find((f) => f.id === explicitFormId);
+    if (matched) return matched;
+  }
+  return forms.find((f) => f.isDefault) ?? forms[0] ?? null;
+}
+
+function needsItemFormResolution(detailObj: PokemonDetail, explicitFormId?: number): boolean {
+  const forms = detailObj.forms || [];
+  const hasItemBoundForm = forms.some((f) => !f.isDefault && Boolean(f.requiredItem));
+  if (!hasItemBoundForm) return false;
+  const sourceForm = resolveSourceForm(detailObj, explicitFormId);
+  // Allow both default forms AND non-default base forms (e.g. Eternal Flower Floette,
+  // Tatsugiri Droopy/Stretchy) as long as the form itself is not already item-bound.
+  return Boolean(sourceForm && !sourceForm.requiredItem);
+}
+
+function resolveInitialFormWithUsage(
+  detailObj: PokemonDetail,
+  explicitFormId: number | undefined,
+  usageData: { items?: Array<{ id?: number | null; nameZh?: string | null }> } | null | undefined,
+): number | undefined {
+  if (!needsItemFormResolution(detailObj, explicitFormId)) {
+    return explicitFormId;
+  }
+  const sourceForm = resolveSourceForm(detailObj, explicitFormId);
+  const matched = findFormByTopItem(detailObj.forms, usageData?.items?.[0], sourceForm);
+  return matched ? matched.id : explicitFormId;
+}
+
+function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallback);
+      }
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      },
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(fallback);
+        }
+      },
+    );
+  });
+}
 
 /* ─── Main Page ─── */
 export default function PokedexPage({
@@ -60,6 +127,7 @@ export default function PokedexPage({
   const [requestedFormId, setRequestedFormId] = useState<number | null>(null);
   const [detail, setDetail] = useState<PokemonDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [skeletonImmediate, setSkeletonImmediate] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailRetryTick, setDetailRetryTick] = useState(0);
   const [detailGeneration, setDetailGeneration] = useState("");
@@ -94,6 +162,13 @@ export default function PokedexPage({
   const [lastList, setLastList] = useState<(PokemonCardSummary | PokemonTableSummary)[]>([]);
 
   const [activeFormId, setActiveFormId] = useState<number | null>(null);
+  const [resolvedDetailForm, setResolvedDetailForm] = useState<{
+    pokemonId: number;
+    formId?: number;
+    sourceFormId?: number;
+  } | null>(null);
+  const battleFormatRef = useRef(battleFormat);
+  battleFormatRef.current = battleFormat;
   const isNarrow = useIsNarrow();
 
   const { data: championsSeasonsData, loading: seasonsLoading } =
@@ -377,62 +452,164 @@ export default function PokedexPage({
     }
   }, [list, loading]);
 
-  // Fetch detail when a card is selected
+  // Fetch detail when a card is selected; in season mode prefetch usage in parallel so
+  // item-driven forms (Mega/Primal/Masks/etc.) resolve atomically before first paint (zero flash).
   useEffect(() => {
     if (!selectedSlug) {
       setDetail(null);
+      setResolvedDetailForm(null);
+      setActiveFormId(null);
+      setSkeletonImmediate(false);
       setDetailLoading(false);
       setDetailError(null);
       return;
     }
     // slug 格式可能是 "123-f456"（形态级卡片）或 "123"（普通卡片），提取 pokemonId
-    const pokemonId = selectedSlug.includes("-f") ? selectedSlug.split("-f")[0] : selectedSlug;
+    const pokemonIdStr = selectedSlug.includes("-f") ? selectedSlug.split("-f")[0] : selectedSlug;
+    const selectedPokemonId = Number(pokemonIdStr);
+    const explicitFormId = selectedSlug.includes("-f")
+      ? Number(selectedSlug.split("-f")[1])
+      : (requestedFormId ?? undefined);
+    const currentFormat = battleFormatRef.current;
+
     const params = new URLSearchParams();
     if (championsSeasonId) params.set("seasonId", championsSeasonId);
     const qs = params.toString();
-    const summaryPath = `/pokemon/${pokemonId}/summary${qs ? `?${qs}` : ""}`;
+    const summaryPath = `/pokemon/${pokemonIdStr}/summary${qs ? `?${qs}` : ""}`;
 
-    // Revisit hit: swap detail synchronously without clearing or flashing a loading placeholder.
+    const commitDetail = (nextDetail: PokemonDetail, targetFormId: number | undefined, sourceFormId?: number) => {
+      setDetail(nextDetail);
+      setResolvedDetailForm({ pokemonId: nextDetail.id, formId: targetFormId, sourceFormId });
+      setActiveFormId(targetFormId ?? null);
+      setDetailGeneration("");
+      setSkeletonImmediate(false);
+      setDetailLoading(false);
+      setDetailError(null);
+    };
+
+    // Revisit hit: resolve synchronously when no async usage lookup is needed.
     if (detailRetryTick === 0) {
       const cached = getCachedApiData<PokemonDetail>(summaryPath);
       if (cached) {
-        setDetail(cached);
-        setDetailGeneration("");
-        setDetailLoading(false);
+        const needCheck = Boolean(championsSeasonId) && needsItemFormResolution(cached, explicitFormId);
+        if (!needCheck) {
+          commitDetail(cached, explicitFormId, explicitFormId);
+          return;
+        }
+        const sourceForm = resolveSourceForm(cached, explicitFormId);
+        const usageFormKey = explicitFormId ?? sourceForm?.id ?? null;
+        const cachedUsage =
+          getCachedPokemonUsage(cached.id, usageFormKey, championsSeasonId, currentFormat) ??
+          getCachedPokemonUsage(cached.id, null, championsSeasonId, currentFormat);
+        if (cachedUsage !== undefined) {
+          const finalFormId = resolveInitialFormWithUsage(cached, explicitFormId, cachedUsage);
+          commitDetail(cached, finalFormId, sourceForm?.id);
+          return;
+        }
+        // Cached summary has item-bound forms and usage is cold: keep current view for a brief
+        // grace period so fast responses (<140ms) swap directly without flashing a skeleton,
+        // and fall back to an immediate skeleton only if loading actually takes longer.
+        let cancelled = false;
+        const controller = new AbortController();
         setDetailError(null);
-        return;
+        setDetailLoading(true);
+        const skeletonTimer = window.setTimeout(() => {
+          if (!cancelled) {
+            setSkeletonImmediate(true);
+            setDetail(null);
+            setResolvedDetailForm(null);
+            setActiveFormId(null);
+          }
+        }, SWITCH_SKELETON_GRACE_MS);
+        raceWithTimeout(
+          prefetchPokemonUsage(cached.id, usageFormKey, championsSeasonId, currentFormat, controller.signal).catch(() => null),
+          PARALLEL_USAGE_WAIT_MS,
+          null,
+        )
+          .then((usageRes) => {
+            window.clearTimeout(skeletonTimer);
+            if (!cancelled) {
+              const finalFormId = resolveInitialFormWithUsage(cached, explicitFormId, usageRes);
+              commitDetail(cached, finalFormId, sourceForm?.id);
+            }
+          });
+        return () => {
+          cancelled = true;
+          window.clearTimeout(skeletonTimer);
+          controller.abort();
+        };
       }
     }
 
     let cancelled = false;
     const controller = new AbortController();
-    // Keep previous detail mounted while fetching the next pokemon to prevent panel height collapse.
+    // Hold the previous detail during a 140ms grace window so fast fetches swap cleanly
+    // in one step; if loading exceeds 140ms, clear stale data and show the skeleton immediately.
     setDetailError(null);
     setDetailLoading(true);
+    const skeletonTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setSkeletonImmediate(true);
+        setDetail(null);
+        setResolvedDetailForm(null);
+        setActiveFormId(null);
+      }
+    }, SWITCH_SKELETON_GRACE_MS);
+
+    // Fire usage prefetch in parallel with summary so total wait is max(summary, usage) instead of sum.
+    const parallelUsagePromise =
+      championsSeasonId && Number.isFinite(selectedPokemonId) && selectedPokemonId > 0
+        ? prefetchPokemonUsage(
+            selectedPokemonId,
+            explicitFormId ?? null,
+            championsSeasonId,
+            currentFormat,
+            controller.signal,
+          ).catch(() => null)
+        : Promise.resolve(null);
+
     unifiedApi<PokemonDetail>(summaryPath, {
       signal: controller.signal,
       bypassCache: detailRetryTick > 0,
     })
-      .then((r) => {
-        if (!cancelled) {
-          setDetail(r.data);
-          setDetailGeneration("");
+      .then(async (r) => {
+        if (cancelled) return;
+        const nextDetail = r.data;
+        if (!nextDetail) {
+          window.clearTimeout(skeletonTimer);
+          setDetail(null);
+          setResolvedDetailForm(null);
+          setSkeletonImmediate(false);
           setDetailLoading(false);
           setDetailError(null);
+          return;
         }
+        let finalFormId = explicitFormId;
+        const sourceForm = resolveSourceForm(nextDetail, explicitFormId);
+        if (championsSeasonId && needsItemFormResolution(nextDetail, explicitFormId)) {
+          const usageRes = await raceWithTimeout(parallelUsagePromise, PARALLEL_USAGE_WAIT_MS, null);
+          if (cancelled) return;
+          finalFormId = resolveInitialFormWithUsage(nextDetail, explicitFormId, usageRes);
+        }
+        window.clearTimeout(skeletonTimer);
+        commitDetail(nextDetail, finalFormId, sourceForm?.id);
       })
       .catch((err: unknown) => {
+        window.clearTimeout(skeletonTimer);
         if (!cancelled && !isAbortError(err)) {
           setDetail(null);
+          setResolvedDetailForm(null);
+          setSkeletonImmediate(false);
           setDetailLoading(false);
           setDetailError(err instanceof Error ? err.message : "加载详情失败");
         }
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(skeletonTimer);
       controller.abort();
     };
-  }, [selectedSlug, championsSeasonId, detailRetryTick]);
+  }, [selectedSlug, requestedFormId, championsSeasonId, detailRetryTick]);
 
   const handleRetryDetail = useCallback(() => {
     setDetailRetryTick((n) => n + 1);
@@ -521,18 +698,22 @@ export default function PokedexPage({
     setSortOrder("desc");
   }, [effectiveSortBy, sortOrder, championsSeasonId]);
 
-  const resolvedInitialFormId = selectedSlug?.includes("-f")
-    ? Number(selectedSlug.split("-f")[1])
-    : (requestedFormId ?? undefined);
-
-  useEffect(() => {
-    setActiveFormId(resolvedInitialFormId ?? null);
-  }, [selectedSlug, resolvedInitialFormId]);
+  const resolvedInitialFormId =
+    detail && resolvedDetailForm && resolvedDetailForm.pokemonId === detail.id
+      ? resolvedDetailForm.formId
+      : selectedSlug?.includes("-f")
+        ? Number(selectedSlug.split("-f")[1])
+        : (requestedFormId ?? undefined);
 
   const defaultFormId = useMemo(() => {
     const forms = detail?.forms || [];
     return forms.find((f) => f.isDefault)?.id ?? forms[0]?.id ?? null;
   }, [detail]);
+
+  const usageFallbackFormId =
+    (detail && resolvedDetailForm && resolvedDetailForm.pokemonId === detail.id
+      ? resolvedDetailForm.sourceFormId
+      : undefined) ?? defaultFormId;
 
   const currentFormId = activeFormId ?? resolvedInitialFormId ?? defaultFormId ?? undefined;
   const {
@@ -546,7 +727,7 @@ export default function PokedexPage({
     currentFormId ?? null,
     championsSeasonId,
     battleFormat,
-    defaultFormId,
+    usageFallbackFormId,
   );
 
   const handleFormIdChange = useCallback((formId: number | null) => {
@@ -657,6 +838,7 @@ export default function PokedexPage({
             detailRef={detailRef}
             detail={detail}
             detailLoading={detailLoading}
+            skeletonImmediate={skeletonImmediate}
             detailError={detailError}
             onRetryDetail={handleRetryDetail}
             initialFormId={resolvedInitialFormId}
@@ -670,6 +852,7 @@ export default function PokedexPage({
             usageError={usageError}
             usageSettledKey={usageSettledKey}
             usageIsFallback={usageIsFallback}
+            usageFallbackFormId={usageFallbackFormId}
             onFormIdChange={handleFormIdChange}
             onSelectPokemon={handleSelectPokemon}
             hideClose
@@ -720,6 +903,7 @@ export default function PokedexPage({
           detailRef={detailRef}
           detail={detail}
           detailLoading={detailLoading}
+          skeletonImmediate={skeletonImmediate}
           detailError={detailError}
           onRetryDetail={handleRetryDetail}
           initialFormId={resolvedInitialFormId}
@@ -733,6 +917,7 @@ export default function PokedexPage({
           usageError={usageError}
           usageSettledKey={usageSettledKey}
           usageIsFallback={usageIsFallback}
+          usageFallbackFormId={usageFallbackFormId}
           onFormIdChange={handleFormIdChange}
           onSelectPokemon={handleSelectPokemon}
         />

@@ -287,7 +287,7 @@ func (s *Store) ListFormsByPokemonIDs(ctx context.Context, pokemonIDs []int) ([]
 	for _, chunk := range chunkInts(ids, inChunkSize) {
 		var rows []PokemonFormModel
 		if err := s.gdb.WithContext(ctx).
-			Select("id", "pokemon_id", "form_type", "name_zh", "display_name_zh", "name_en", "is_default").
+			Select("id", "pokemon_id", "form_type", "form_category", "name_zh", "display_name_zh", "name_en", "is_default", "required_item_id").
 			Where("pokemon_id IN ?", chunk).
 			Find(&rows).Error; err != nil {
 			return nil, err

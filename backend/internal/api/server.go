@@ -164,6 +164,7 @@ func (s *Server) registerRoutes() {
 		// Champions
 		g.GET("/champions/seasons", s.handleListChampionsSeasons)
 		g.GET("/champions/seasons/:id/rules", s.handleGetChampionsSeasonRules)
+		g.GET("/champions/seasons/:id/speed-meta", s.handleGetChampionsSpeedMeta)
 
 		// Items
 		items := g.Group("/items")

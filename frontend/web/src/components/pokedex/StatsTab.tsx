@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PokemonUsageData, PokemonUsageItem } from "@pokemon-localdex/store-types";
+import { calcChampionsStat, calcClassicStat } from "../../utils/statCalcModel";
 import InlineStatCalculator from "./InlineStatCalculator";
 import TeamPickerModal from "./TeamPickerModal.jsx";
 import MetaDamagePreview from "./MetaDamagePreview";
+import SpeedTierPanel, { type SpeedTuneApplyPayload } from "./SpeedTierPanel";
 import UsagePresetsSection from "./UsagePresetsSection";
 import { useStatsWorkbench, type BattleLoadout, type StatApplyPreset } from "./useStatsWorkbench";
 import type { PokemonDetail, DisplayVariant } from "./types";
 
 export { TypeCoverageSummary } from "./TypeCoverageSummary";
 export type { BattleLoadout, BattleLoadoutMove, StatApplyPreset } from "./useStatsWorkbench";
+export type { SpeedTuneApplyPayload } from "./SpeedTierPanel";
 
 interface StatsTabProps {
   detail: PokemonDetail;
@@ -20,6 +23,7 @@ interface StatsTabProps {
   applyPreset: StatApplyPreset | null;
   onApplyNature: (natureName: string) => void;
   onApplySpread: (spread: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number }) => void;
+  onApplySpeedTarget: (payload: SpeedTuneApplyPayload) => void;
   onSelectItem: (item: PokemonUsageItem) => void;
   onRemoveMove: (moveNameZh: string) => void;
   onFillMainstream: () => void;
@@ -38,6 +42,7 @@ export default function StatsTab({
   applyPreset,
   onApplyNature,
   onApplySpread,
+  onApplySpeedTarget,
   onSelectItem,
   onRemoveMove,
   onFillMainstream,
@@ -45,6 +50,7 @@ export default function StatsTab({
   onSelectPokemon,
 }: StatsTabProps) {
   const [controlsNode, setControlsNode] = useState<HTMLDivElement | null>(null);
+  const [speedPanelOpen, setSpeedPanelOpen] = useState(false);
   const {
     stats,
     calcValues,
@@ -75,8 +81,51 @@ export default function StatsTab({
   });
 
   const hasSeason = Boolean(championsSeasonId);
-  const activeNatureName = calcValues?.statMode === "champions" ? calcValues?.champNature : calcValues?.nature;
+  const activeNatureName = calcValues?.statMode === "champions"
+    ? (calcValues?.champNature || "认真")
+    : (calcValues?.nature || "认真");
   const hasAnyLoadout = Boolean(loadout.itemName || loadout.abilityName || loadout.moves.length > 0);
+  const activeLevel = calcValues?.level || 50;
+  const activeSpeIv = calcValues?.ivs?.spe ?? 31;
+  const activeSpeInvest = statMode === "champions"
+    ? (calcValues?.sps?.spe ?? 0)
+    : (calcValues?.evs?.spe ?? 0);
+
+  const rawSpeed = useMemo(() => {
+    const baseSpe = stats.spe || 0;
+    if (baseSpe <= 0) return 0;
+    if (statMode === "champions") {
+      return calcChampionsStat(baseSpe, activeSpeInvest, activeNatureName, "spe");
+    }
+    return calcClassicStat(baseSpe, activeSpeIv, activeSpeInvest, activeLevel, activeNatureName, "spe");
+  }, [stats.spe, statMode, activeSpeInvest, activeNatureName, activeSpeIv, activeLevel]);
+
+  const formAbilities = useMemo(
+    () => (display.abilitiesDetailed || []).map((a) => a.nameZh).filter(Boolean),
+    [display.abilitiesDetailed],
+  );
+
+  const displayNameZh = (!display.form?.isDefault && display.form?.nameZh)
+    ? display.form.nameZh
+    : detail.nameZh;
+
+  // Keep speed comparison panel mutually exclusive with damage preview so the workbench stays compact.
+  useEffect(() => {
+    if (preview.mode) setSpeedPanelOpen(false);
+  }, [preview.mode]);
+
+  const toggleSpeedPanel = useCallback(() => {
+    setSpeedPanelOpen((open) => {
+      const next = !open;
+      if (next) preview.reset();
+      return next;
+    });
+  }, [preview]);
+
+  const handleRunPreview = useCallback((mode: "atk" | "def") => {
+    setSpeedPanelOpen(false);
+    runPreview(mode);
+  }, [runPreview]);
 
   return (
     <div className="tab-stats dex-stats-workbench">
@@ -110,6 +159,8 @@ export default function StatsTab({
           onChange={setCalcValues}
           controlsPortal={controlsNode}
           applyPreset={applyPreset}
+          speedPanelOpen={speedPanelOpen}
+          onToggleSpeedPanel={toggleSpeedPanel}
         />
       </div>
 
@@ -200,13 +251,22 @@ export default function StatsTab({
           {addFeedback === "team" && <span className="sc-action-feedback">✓ 已添加到队伍</span>}
         </div>
 
-        <div className="dex-damage-seg" role="group" aria-label="主流对局速算">
+        <div className="dex-damage-seg" role="group" aria-label="速度线与主流对局速算">
+          <button
+            type="button"
+            className={`dex-damage-seg-btn${speedPanelOpen ? " is-active" : ""}`}
+            title="实时查看当前速度在环境中的超车位置与多维修正"
+            aria-pressed={speedPanelOpen}
+            onClick={toggleSpeedPanel}
+          >
+            速度对比
+          </button>
           <button
             type="button"
             className={`dex-damage-seg-btn${preview.mode === "atk" ? " is-active" : ""}`}
             disabled={!hasSeason}
             title={hasSeason ? "按当前配装对赛季 TOP10 计算进攻斩杀线" : "选择赛季后可速算主流对局"}
-            onClick={() => runPreview("atk")}
+            onClick={() => handleRunPreview("atk")}
           >
             进攻速算
           </button>
@@ -215,12 +275,36 @@ export default function StatsTab({
             className={`dex-damage-seg-btn${preview.mode === "def" ? " is-active" : ""}`}
             disabled={!hasSeason}
             title={hasSeason ? "按当前配装承受赛季 TOP10 的主流进攻" : "选择赛季后可速算主流对局"}
-            onClick={() => runPreview("def")}
+            onClick={() => handleRunPreview("def")}
           >
             防守速算
           </button>
         </div>
       </div>
+
+      {speedPanelOpen && (
+        <SpeedTierPanel
+          resetKey={resetKey}
+          pokemonId={detail.id}
+          formId={display.form?.id ?? null}
+          pokemonName={displayNameZh}
+          baseStats={stats}
+          formAbilities={formAbilities}
+          statMode={statMode}
+          level={activeLevel}
+          currentNature={activeNatureName}
+          currentIv={activeSpeIv}
+          currentValue={activeSpeInvest}
+          rawSpeed={rawSpeed}
+          loadoutItemName={loadout.itemName}
+          loadoutAbilityName={loadout.abilityName}
+          championsSeasonId={championsSeasonId}
+          battleFormat={battleFormat}
+          onApplySpeedTarget={onApplySpeedTarget}
+          onSelectPokemon={onSelectPokemon}
+          onClose={() => setSpeedPanelOpen(false)}
+        />
+      )}
 
       {preview.mode && (
         <MetaDamagePreview

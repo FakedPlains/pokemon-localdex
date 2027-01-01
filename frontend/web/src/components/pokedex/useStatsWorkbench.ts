@@ -41,6 +41,12 @@ export interface BattleLoadout {
 export interface StatApplyPreset {
   nature?: string;
   sps?: Record<string, number>;
+  /** Partial SP/EV/IV patches (e.g. one-click speed tuning) that preserve other stats */
+  spsPatch?: Partial<Record<string, number>>;
+  evsPatch?: Partial<Record<string, number>>;
+  ivsPatch?: Partial<Record<string, number>>;
+  /** When true, stay on current statMode instead of switching to Champions */
+  preserveMode?: boolean;
   nonce?: number;
 }
 
@@ -81,7 +87,7 @@ export function useStatsWorkbench({
   }, [resetKey, resetPreview]);
 
   useEffect(() => {
-    if (applyPreset) setStatMode("champions");
+    if (applyPreset && !applyPreset.preserveMode) setStatMode("champions");
   }, [applyPreset]);
 
   useEffect(() => {

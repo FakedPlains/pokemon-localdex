@@ -268,7 +268,7 @@ function TreeNode({ node, detail, isRoot, currentFormId, onSelectForm }) {
 /* ─── Evolution Tab ─── */
 export default function EvolutionTab({ detail, evolutionChain, loading, currentFormId, onSelectForm }) {
   if (loading) {
-    return <EvolutionSkeleton />;
+    return <EvolutionSkeleton delayMs={180} />;
   }
 
   if (!evolutionChain || evolutionChain.length === 0) {

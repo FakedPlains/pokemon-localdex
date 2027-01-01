@@ -31,6 +31,11 @@ interface CalcValues {
 interface ApplyPreset {
   nature?: string;
   sps?: Record<string, number>;
+  spsPatch?: Partial<Record<string, number>>;
+  evsPatch?: Partial<Record<string, number>>;
+  ivsPatch?: Partial<Record<string, number>>;
+  preserveMode?: boolean;
+  nonce?: number;
 }
 
 interface InlineStatCalculatorProps {
@@ -39,8 +44,12 @@ interface InlineStatCalculatorProps {
   mode: "classic" | "champions";
   onChange?: (values: CalcValues) => void;
   controlsPortal?: HTMLElement | null;
-  /** 从对战 Tab 联动注入的性格/EV 预设，消费后由父组件清空 */
+  /** 从对战 Tab 或速度联动注入的预设，消费后由父组件清空 */
   applyPreset?: ApplyPreset | null;
+  /** 速度线联动面板是否展开 */
+  speedPanelOpen?: boolean;
+  /** 点击速度行快捷联动按钮 */
+  onToggleSpeedPanel?: () => void;
 }
 
 /* ── Constants ── */
@@ -60,7 +69,16 @@ const NATURE_SELECT_OPTIONS = NATURES.map((nature) => {
    左侧: 能力名 + 种族值 + 进度条
    右侧: IV(经典) + EV/SP + 性格 + 实际值
    ══════════════════════════════════════════════════════════════════ */
-export default function InlineStatCalculator({ baseStats, diff, mode, onChange, controlsPortal, applyPreset }: InlineStatCalculatorProps) {
+export default function InlineStatCalculator({
+  baseStats,
+  diff,
+  mode,
+  onChange,
+  controlsPortal,
+  applyPreset,
+  speedPanelOpen = false,
+  onToggleSpeedPanel,
+}: InlineStatCalculatorProps) {
   /* Classic state */
   const [level, setLevel] = useState(50);
   const [nature, setNature] = useState("认真");
@@ -95,16 +113,76 @@ export default function InlineStatCalculator({ baseStats, diff, mode, onChange, 
     }
   }, [mode, applyPreset]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ── Apply preset from usage linkage（直接填充 SP 值，不做转换） ── */
+  /* ── Apply preset from usage linkage or one-click speed tuning ── */
   useEffect(() => {
     if (!applyPreset) return;
     if (applyPreset.nature) {
-      setChampNature(applyPreset.nature);
+      if (applyPreset.preserveMode && mode === "classic") {
+        setNature(applyPreset.nature);
+      } else {
+        setChampNature(applyPreset.nature);
+      }
     }
     if (applyPreset.sps && Object.keys(applyPreset.sps).length > 0) {
       setSps(applyPreset.sps);
     }
-  }, [applyPreset]);
+    if (applyPreset.spsPatch) {
+      setSps((prev) => {
+        const next = { ...prev };
+        for (const [k, rawVal] of Object.entries(applyPreset.spsPatch || {})) {
+          if (rawVal === undefined) continue;
+          next[k] = clamp(rawVal, 0, SP_MAX);
+        }
+        // Rebalance excess budget from non-patched stats (smallest-first for minor leftovers, then largest)
+        // so one-click speed tuning always reaches the requested target accurately.
+        let excess = STAT_KEYS.reduce((sum, k) => sum + (next[k] || 0), 0) - SP_TOTAL_MAX;
+        if (excess > 0) {
+          const patchedKeys = new Set(Object.keys(applyPreset.spsPatch || {}));
+          const donors = STAT_KEYS.filter((k) => !patchedKeys.has(k) && (next[k] || 0) > 0)
+            .sort((a, b) => (next[a] || 0) - (next[b] || 0));
+          for (const d of donors) {
+            if (excess <= 0) break;
+            const cut = Math.min(next[d], excess);
+            next[d] -= cut;
+            excess -= cut;
+          }
+        }
+        return next;
+      });
+    }
+    if (applyPreset.evsPatch) {
+      setEvs((prev) => {
+        const next = { ...prev };
+        for (const [k, rawVal] of Object.entries(applyPreset.evsPatch || {})) {
+          if (rawVal === undefined) continue;
+          next[k] = clamp(rawVal, 0, EV_MAX);
+        }
+        let excess = STAT_KEYS.reduce((sum, k) => sum + (next[k] || 0), 0) - EV_TOTAL_MAX;
+        if (excess > 0) {
+          const patchedKeys = new Set(Object.keys(applyPreset.evsPatch || {}));
+          const donors = STAT_KEYS.filter((k) => !patchedKeys.has(k) && (next[k] || 0) > 0)
+            .sort((a, b) => (next[a] || 0) - (next[b] || 0));
+          for (const d of donors) {
+            if (excess <= 0) break;
+            const cut = Math.min(next[d], excess);
+            next[d] -= cut;
+            excess -= cut;
+          }
+        }
+        return next;
+      });
+    }
+    if (applyPreset.ivsPatch) {
+      setIvs((prev) => {
+        const next = { ...prev };
+        for (const [k, rawVal] of Object.entries(applyPreset.ivsPatch || {})) {
+          if (rawVal === undefined) continue;
+          next[k] = clamp(rawVal, 0, 31);
+        }
+        return next;
+      });
+    }
+  }, [applyPreset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── onChange callback ── */
   const onChangeRef = useRef(onChange);
@@ -382,7 +460,20 @@ export default function InlineStatCalculator({ baseStats, diff, mode, onChange, 
                 </span>
 
                 {/* Final */}
-                <span className="isc-final">{final}</span>
+                {key === "spe" && onToggleSpeedPanel ? (
+                  <button
+                    type="button"
+                    className={`isc-final isc-final-speed-btn${speedPanelOpen ? " is-active" : ""}`}
+                    onClick={onToggleSpeedPanel}
+                    title={speedPanelOpen ? "收起环境速度线对比" : "展开环境速度线对比（联动调速）"}
+                    aria-pressed={speedPanelOpen}
+                  >
+                    <span>{final}</span>
+                    <span className="isc-speed-link-icon" aria-hidden="true">⚡</span>
+                  </button>
+                ) : (
+                  <span className="isc-final">{final}</span>
+                )}
               </div>
             </div>
           );

@@ -104,6 +104,7 @@
 | | `GET /pokemon/:id/usage/history` | `PokemonUsageRankHistoryData` \| `null` |
 | Champions | `GET /champions/seasons` | `{ list: ChampionsSeasonSummary[] }` |
 | | `GET /champions/seasons/:id/rules` | `ChampionsSeasonRules` \| `null` |
+| | `GET /champions/seasons/:id/speed-meta` | `{ list: ChampionsSpeedMetaEntry[] }` |
 | 招式 | `GET /moves` | `{ list: MoveSummary[], offset?, limit?, hasMore? }` |
 | | `GET /moves/:id` | `MoveEntry` \| `null` |
 | | `GET /moves/:id/position` | `{ position }` \| `null` |
@@ -466,6 +467,35 @@
 | --- | --- |
 | `400` | `Invalid season ID` |
 | `404` | `Season not found` |
+
+### 3.12 `GET /champions/seasons/:id/speed-meta`
+
+批量聚合指定 Champions 赛季热门排位宝可梦（形态级）的真实速度分布画像，供详情页速度线联动对比使用（服务端 5 分钟 TTL 内存缓存 + `singleflight` + HTTP 300s 缓存）。
+
+`:id` 为正整数赛季主键。
+
+**Query**
+
+| 参数 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `format` | string | `double` | 仅支持 `double` 或 `single` |
+| `limit` | number | `50` | 返回条数，正整数，最大钳制为 `100` |
+
+**`data.list[]`：ChampionsSpeedMetaEntry**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `pokemonId` / `formId` / `dexNumber` | number | 物种与形态主键、图鉴号 |
+| `nameZh` / `formName?` / `imageUrl?` | string | 展示名与形态官图 |
+| `usageRank` / `baseSpe` | number | 赛季使用率排名、速度种族值 |
+| `topNature?` / `topNatureSpeDir` | string | #1 性格名及速度方向（`up` / `neutral` / `down`） |
+| `plusNaturePct` / `neutralNaturePct` / `minusNaturePct` | number | 加速 / 中性 / 减速性格总占比（%） |
+| `topSpreads` | `{ spe, usage }[]` | 按速度 SP 合并聚合后的前 3 常见速度投入与占比（%） |
+| `scarfPct?` / `boosterPct?` / `ironBallPct?` | number | 讲究围巾 / 驱劲能量 / 铁球系减速道具使用率（%，绑定 Mega/原始道具形态自动归零） |
+| `speedAbilities?` | `{ nameZh, usage }[]` | 常见提速/降速特性（叶绿素、悠游自如、古代活性等）及占比（%）；切至 Mega/原始形态时取目标形态真实特性 |
+| `resolvedItemName?` / `itemUsagePct?` / `isSecondaryForm?` | string / number / boolean | 当 #1 道具匹配 Mega/原始形态时主条目直接切换为对应形态；非 #1 道具匹配且使用率 `>= 30%` 时额外拆分出次高频形态条目（`isSecondaryForm: true`） |
+
+无该赛季使用率数据时返回 `code: 0, data: { list: [] }`；非法参数返回 `code: 40000`。
 
 ---
 

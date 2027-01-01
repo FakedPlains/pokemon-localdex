@@ -218,7 +218,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `useDelayedLoading` | `hooks/useDelayedLoading.ts` | 延迟暴露瞬时 loading/pending 标记（默认 `120ms`），避免快速缓存/接口响应触发闪屏 |
 | `useIsNarrow` / `useCanDockBox` | `hooks/useIsNarrow.ts` | 视口断点：`useIsNarrow`（≤ 900px 窄屏折叠）与 `useCanDockBox`（≥ 1180px 允许队伍页三栏停靠盒子） |
 | `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
-| `usePokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取单只宝可梦使用率（支持 `fallbackFormId` 回退默认形态、内存缓存与 `settledKey` 竞态校验）；未选赛季不请求 |
+| `usePokemonUsage` / `prefetchPokemonUsage` / `getCachedPokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取/预取并同步读取缓存的 Champions 使用率（支持 `fallbackFormId` 无缝回退默认形态、后台静默校验与 `settledKey` 竞态校验） |
+| `useSpeedTierPool` | `hooks/useSpeedTierPool.ts` | 按当前赛季调用 `/champions/seasons/:id/speed-meta` 加载真实热门速度画像（无赛季自动回退最新活跃赛季，或切换全图鉴前 100 兜底；复用 `unifiedApi` 缓存与取消保护） |
 | `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 通过收口接口 `POST /battle/damage/quick` 一次拉取并展示当前宝可梦对赛季主流对手的攻/守速算结果（含 `AbortController` 取消保护） |
 | `usePokemonTheme` | `hooks/usePokemonTheme.ts` | 宝可梦详情页动态主题（属性色首屏 + 立绘 Canvas 取色渐进增强与缓存） |
 | `useDialogA11y` | `hooks/useDialogA11y.ts` | 弹窗与遮罩抽屉共用可访问性 Hook：锁定 body 滚动、Tab 焦点陷阱、Esc 关闭与关闭后焦点恢复 |
@@ -233,6 +234,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `resolvePokemonDisplayVariant` | `utils/helpers.ts` | 按形态和世代选出属性、种族值、特性、图片与形态级分类/身高/体重。页面不要自己挑 variant |
 | `buildFormGenerationSwitcher` | `utils/helpers.ts` | 汇总当前形态在属性/特性/种族值上的跨世代断点与变化维度，供 Hero 卡片统一渲染世代切换条 |
 | `buildPokemonFormOptions` / `buildPokemonGenerationOptions` | `utils/helpers.ts` | 详情页形态、世代下拉选项 |
+| `getShortFormName` / `findFormByTopItem` | `components/pokedex/formUtils.ts` | 提取列表/详情形态短名；按赛季 #1 持有物匹配改变形态的绑定形态（Mega 石、原始宝珠、面具、朽剑/盾等） |
 | `formatGenerationLabel` / `formatIntroducedGeneration` | `utils/helpers.ts` | 世代数字 →「第×世代」；99 为 Champions |
 | `parseExpandParam` | `utils/helpers.ts` | 读当前路由 query string 中的 `expand` 参数（转调 `utils/router.ts`，兼容历史 `#/...`） |
 | `navigate` / `handleSpaLinkClick` / `subscribeRouteChange` / `getCurrentLocationState` / `migrateLegacyUrl` / `parsePokemonTargetFromLocation` / `replaceLocationPath` / `clearLocationSearch` / `buildPokemonPath` / `buildExpandPath` / `applyRouteSeoMeta` | `utils/router.ts` | 轻量 History 路由、站内 `<a>` 无刷新拦截、旧 `#/...` 兼容重定向、query 清理与路由级动态 TDK/Canonical/robots 管理 |
@@ -245,6 +247,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `calculateFinalStat` | `utils/statCalcModel.ts` | 按成员配置和种族值算一项最终能力 |
 | `calcClassicStat` / `calcChampionsStat` | `utils/statCalcModel.ts` | 经典 EV 公式与 Champions SP 公式 |
 | `calculateSpeedLine` | `utils/statCalcModel.ts` | 无投入、满速、极速三条速度 |
+| `applySpeedModifiers` / `buildBenchmarksForTab` / `evaluateFocusedTab` / `computeAllTabCounts` / `computeScenarioMatrix` / `solveMinSpeedInvestment` / `detectSpeedAbilities` / `detectSpeedItemMod` / `pickRecommendedSpeedNature` | `utils/speedTierModel.ts` | 正作速度多维修正（顺风/围巾/驱劲/铁球/特性/等级/麻痹/戏法空间）、基于真实热门配置的四视角对比（热门配置/极速线/满速线/0速线）、紧追目标与分水岭排序、多场景收益矩阵与最小 EV/SP 反推 |
 | `convertEvsToSps` / `convertSpsToEvs` / `evToSp` / `spToEv` | `utils/statCalcModel.ts` | EV 与 SP 互转 |
 | `getNatureMultiplier` | `utils/statCalcModel.ts` | 性格对某一维的 0.9 / 1 / 1.1 |
 | `typeIconSrc` / `categoryIconSrc` | `utils/iconPaths.js` | 属性、分类图标路径 |

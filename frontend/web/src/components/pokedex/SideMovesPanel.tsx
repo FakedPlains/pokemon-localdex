@@ -255,7 +255,7 @@ export default function SideMovesPanel({
       )}
 
       {isInitialMovesLoading ? (
-        <SideMovesSkeleton />
+        <SideMovesSkeleton delayMs={180} />
       ) : visibleMoves.length === 0 ? (
         <p className="muted dex-side-moves-empty">没有匹配的招式。</p>
       ) : (

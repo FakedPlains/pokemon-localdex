@@ -11,6 +11,7 @@ interface PokedexDetailPanelProps {
   detailRef: RefObject<HTMLDivElement | null>;
   detail: PokemonDetail | null;
   detailLoading?: boolean;
+  skeletonImmediate?: boolean;
   detailError?: string | null;
   onRetryDetail?: () => void;
   initialFormId?: number;
@@ -25,6 +26,7 @@ interface PokedexDetailPanelProps {
   usageError?: string | null;
   usageSettledKey?: string;
   usageIsFallback?: boolean;
+  usageFallbackFormId?: number | null;
   onFormIdChange?: (formId: number | null) => void;
   onSelectPokemon?: (pokemonId: number, formId?: number) => void;
 }
@@ -34,6 +36,7 @@ export default function PokedexDetailPanel({
   detailRef,
   detail,
   detailLoading = false,
+  skeletonImmediate = false,
   detailError = null,
   onRetryDetail,
   initialFormId,
@@ -48,11 +51,12 @@ export default function PokedexDetailPanel({
   usageError = null,
   usageSettledKey = "",
   usageIsFallback = false,
+  usageFallbackFormId = null,
   onFormIdChange,
   onSelectPokemon,
 }: PokedexDetailPanelProps) {
   const isSwitchingDetail = Boolean(detail && detailLoading);
-  const showSwitchingPill = useDelayedLoading(isSwitchingDetail, 140);
+  const showSwitchingPill = useDelayedLoading(isSwitchingDetail, 280);
 
   return (
     <AnimatePresence mode="wait">
@@ -75,7 +79,7 @@ export default function PokedexDetailPanel({
           )}
 
           {detail ? (
-            <div className={`shared-refresh-wrap${isSwitchingDetail ? " is-refreshing" : ""}`}>
+            <div className={`shared-refresh-wrap${showSwitchingPill ? " is-refreshing" : ""}`}>
               {showSwitchingPill && (
                 <div className="shared-refresh-pill" role="status" aria-live="polite">
                   <span className="pulse-dot" />
@@ -95,6 +99,7 @@ export default function PokedexDetailPanel({
                   usageError={usageError}
                   usageSettledKey={usageSettledKey}
                   usageIsFallback={usageIsFallback}
+                  usageFallbackFormId={usageFallbackFormId}
                   onFormIdChange={onFormIdChange}
                   onSelectPokemon={onSelectPokemon}
                 />
@@ -111,7 +116,7 @@ export default function PokedexDetailPanel({
               )}
             </div>
           ) : detailLoading ? (
-            <PokedexDetailSkeleton hasSeason={Boolean(championsSeasonId)} />
+            <PokedexDetailSkeleton hasSeason={Boolean(championsSeasonId)} delayMs={skeletonImmediate ? 0 : 180} />
           ) : (
             <div className="detail-error-state">
               <p className="detail-error-text">暂无宝可梦详情数据</p>
