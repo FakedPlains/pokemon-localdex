@@ -1,12 +1,15 @@
 # Cloudflare Pages 自定义响应头
 # 参考: https://developers.cloudflare.com/pages/configuration/headers/
 #
-# 注意：/assets/* 的 1 年强缓存由 Cloudflare Zone Cache Rule（cache-assets）按状态码控制
-# （仅 200 缓存 1 年，400-526 强制无缓存），此处不再对 /assets/* 无条件附带 immutable，
-# 避免部署切换窗口期间缺失静态资源的 404 响应被边缘或浏览器错误缓存。
+# 注意：/assets/* 的缓存由 Cloudflare Zone Cache Rule（cache-assets，边缘仅 200 缓存 1 年、400-526 强制 0）
+# 配合 Response Header Transform Rules 按响应状态码控制（200 设 immutable 1 年、>=400 设 no-store），
+# 此处不再对 /assets/* 无条件附带 immutable，避免部署切换窗口期间缺失静态资源的 404 响应被边缘或浏览器错误缓存。
 
 # HTML 入口、预渲染页面与 404 页 — 走 ETag 协商缓存（未更新返回 304，避免引用旧 chunk 或旧配置）
 /
+  Cache-Control: no-cache, must-revalidate
+
+/*.html
   Cache-Control: no-cache, must-revalidate
 
 /index.html
@@ -16,6 +19,9 @@
   Cache-Control: no-cache, must-revalidate
 
 /pokemon
+  Cache-Control: no-cache, must-revalidate
+
+/pokemon/*
   Cache-Control: no-cache, must-revalidate
 
 /pokedex
