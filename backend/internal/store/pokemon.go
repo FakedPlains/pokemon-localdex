@@ -27,16 +27,20 @@ type PokemonModel struct {
 func (PokemonModel) TableName() string { return "pokemon" }
 
 type PokemonFormModel struct {
-	ID             int     `gorm:"column:id;primaryKey"`
-	PokemonID      int     `gorm:"column:pokemon_id"`
-	FormType       string  `gorm:"column:form_type"`
-	FormCategory   string  `gorm:"column:form_category"`
-	NameZh         string  `gorm:"column:name_zh"`
-	DisplayNameZh  *string `gorm:"column:display_name_zh"`
-	NameEn         *string `gorm:"column:name_en"`
-	IsDefault      int     `gorm:"column:is_default"`
-	SortOrder      int     `gorm:"column:sort_order"`
-	RequiredItemID *int    `gorm:"column:required_item_id"`
+	ID                   int      `gorm:"column:id;primaryKey"`
+	PokemonID            int      `gorm:"column:pokemon_id"`
+	FormType             string   `gorm:"column:form_type"`
+	FormCategory         string   `gorm:"column:form_category"`
+	NameZh               string   `gorm:"column:name_zh"`
+	DisplayNameZh        *string  `gorm:"column:display_name_zh"`
+	NameEn               *string  `gorm:"column:name_en"`
+	IsDefault            int      `gorm:"column:is_default"`
+	SortOrder            int      `gorm:"column:sort_order"`
+	RequiredItemID       *int     `gorm:"column:required_item_id"`
+	Category             *string  `gorm:"column:category"`
+	HeightM              *float64 `gorm:"column:height_m"`
+	WeightKg             *float64 `gorm:"column:weight_kg"`
+	IntroducedGeneration *int     `gorm:"column:introduced_generation"`
 }
 
 func (PokemonFormModel) TableName() string { return "pokemon_forms" }

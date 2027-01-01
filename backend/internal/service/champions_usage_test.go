@@ -110,3 +110,35 @@ func TestMapGenerationRecordsStructuredJSON(t *testing.T) {
 		t.Fatalf("invalid JSONB must safely fall back to nil Structured, got %s", got[2].Structured)
 	}
 }
+
+func TestBuildBaseDetailAndFormMetadata(t *testing.T) {
+	f64 := func(v float64) *float64 { return &v }
+	forms := []PokemonFormEntry{
+		assemblePokemonFormEntry(
+			store.PokemonFormModel{
+				ID: 10, PokemonID: 103, FormType: "default", FormCategory: "default",
+				NameZh: "椰蛋树", IsDefault: 1, SortOrder: 0,
+				Category: strPtr("椰子宝可梦"), HeightM: f64(2.0), WeightKg: f64(120.0), IntroducedGeneration: intPtr(1),
+			},
+			nil, nil, nil, nil, nil,
+		),
+		assemblePokemonFormEntry(
+			store.PokemonFormModel{
+				ID: 11, PokemonID: 103, FormType: "alola", FormCategory: "regional-alola",
+				NameZh: "椰蛋树（阿罗拉的样子）", IsDefault: 0, SortOrder: 1,
+				Category: strPtr("椰子宝可梦"), HeightM: f64(10.9), WeightKg: f64(415.6), IntroducedGeneration: intPtr(7),
+			},
+			nil, nil, nil, nil, nil,
+		),
+	}
+	if forms[1].HeightM == nil || *forms[1].HeightM != 10.9 || forms[1].WeightKg == nil || *forms[1].WeightKg != 415.6 {
+		t.Fatalf("expected Alolan form height/weight preserved, got %+v", forms[1])
+	}
+	if forms[1].IntroducedGeneration == nil || *forms[1].IntroducedGeneration != 7 {
+		t.Fatalf("expected Alolan introducedGeneration=7, got %+v", forms[1].IntroducedGeneration)
+	}
+	detail := buildBaseDetail(&store.PokemonModel{ID: 103, NameZh: "椰蛋树"}, forms)
+	if detail.Category != "椰子宝可梦" || detail.HeightM == nil || *detail.HeightM != 2.0 || detail.WeightKg == nil || *detail.WeightKg != 120.0 {
+		t.Fatalf("expected top-level detail to fall back cleanly to default form meta, got %+v", detail)
+	}
+}

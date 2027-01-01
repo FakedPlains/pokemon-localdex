@@ -212,21 +212,25 @@ func assemblePokemonFormEntry(
 	}
 
 	entry := PokemonFormEntry{
-		ID:              f.ID,
-		FormKey:         f.FormType,
-		FormType:        f.FormType,
-		FormCategory:    formCat,
-		CanonicalNameZh: f.NameZh,
-		DisplayNameZh:   displayName,
-		NameZh:          displayName,
-		NameEn:          derefStr(f.NameEn),
-		IsDefault:       f.IsDefault != 0,
-		SortOrder:       f.SortOrder,
-		PrimaryType:     primary,
-		SecondaryType:   secondary,
-		Abilities:       abilities,
-		BaseStats:       latestStat,
-		Images:          imgs,
+		ID:                   f.ID,
+		FormKey:              f.FormType,
+		FormType:             f.FormType,
+		FormCategory:         formCat,
+		CanonicalNameZh:      f.NameZh,
+		DisplayNameZh:        displayName,
+		NameZh:               displayName,
+		NameEn:               derefStr(f.NameEn),
+		IsDefault:            f.IsDefault != 0,
+		SortOrder:            f.SortOrder,
+		Category:             derefStr(f.Category),
+		HeightM:              f.HeightM,
+		WeightKg:             f.WeightKg,
+		IntroducedGeneration: f.IntroducedGeneration,
+		PrimaryType:          primary,
+		SecondaryType:        secondary,
+		Abilities:            abilities,
+		BaseStats:            latestStat,
+		Images:               imgs,
 	}
 
 	if f.RequiredItemID != nil {
@@ -380,6 +384,20 @@ func buildBaseDetail(row *store.PokemonModel, forms []PokemonFormEntry) PokemonS
 	if forms == nil {
 		forms = make([]PokemonFormEntry, 0)
 	}
+	category := derefStr(row.Category)
+	heightM := row.HeightM
+	weightKg := row.WeightKg
+	if defForm != nil {
+		if defForm.Category != "" {
+			category = defForm.Category
+		}
+		if defForm.HeightM != nil {
+			heightM = defForm.HeightM
+		}
+		if defForm.WeightKg != nil {
+			weightKg = defForm.WeightKg
+		}
+	}
 	return PokemonSummaryDetail{
 		ID:            row.ID,
 		DexNumber:     row.ID,
@@ -393,9 +411,9 @@ func buildBaseDetail(row *store.PokemonModel, forms []PokemonFormEntry) PokemonS
 		BaseStats:     baseStats,
 		Image:         img,
 		ShinyImage:    shinyImg,
-		Category:      derefStr(row.Category),
-		HeightM:       row.HeightM,
-		WeightKg:      row.WeightKg,
+		Category:      category,
+		HeightM:       heightM,
+		WeightKg:      weightKg,
 		Forms:         forms,
 		Source:        buildSourceMetaPtr(row.SourceURL, row.SourceTitle, row.SourceFetchedAt),
 	}

@@ -67,6 +67,10 @@ export type PokemonFormEntry = {
   nameEn?: string;
   isDefault: boolean;
   sortOrder: number;
+  category?: string;
+  heightM?: number;
+  weightKg?: number;
+  introducedGeneration?: number;
   primaryType?: string;
   secondaryType?: string;
   abilities: Array<{ nameZh: string; isHidden: boolean; abilityId?: number; description?: string }>;

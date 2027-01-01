@@ -49,17 +49,30 @@ func (s *Store) UpsertPokemonForm(ctx context.Context, row *PokemonFormModel) (i
 		if row.NameEn != nil {
 			nameEnVal = *row.NameEn
 		}
+		updates := map[string]any{
+			"form_type":       row.FormType,
+			"form_category":   row.FormCategory,
+			"name_zh":         row.NameZh,
+			"display_name_zh": row.DisplayNameZh,
+			"name_en":         gorm.Expr("COALESCE(NULLIF(?, ''), name_en)", nameEnVal),
+			"is_default":      row.IsDefault,
+			"sort_order":      row.SortOrder,
+		}
+		if row.Category != nil {
+			updates["category"] = row.Category
+		}
+		if row.HeightM != nil {
+			updates["height_m"] = row.HeightM
+		}
+		if row.WeightKg != nil {
+			updates["weight_kg"] = row.WeightKg
+		}
+		if row.IntroducedGeneration != nil {
+			updates["introduced_generation"] = row.IntroducedGeneration
+		}
 		err := db.Model(&PokemonFormModel{}).
 			Where("id = ?", row.ID).
-			Updates(map[string]any{
-				"form_type":       row.FormType,
-				"form_category":   row.FormCategory,
-				"name_zh":         row.NameZh,
-				"display_name_zh": row.DisplayNameZh,
-				"name_en":         gorm.Expr("COALESCE(NULLIF(?, ''), name_en)", nameEnVal),
-				"is_default":      row.IsDefault,
-				"sort_order":      row.SortOrder,
-			}).Error
+			Updates(updates).Error
 		if err != nil {
 			return 0, err
 		}
@@ -72,12 +85,16 @@ func (s *Store) UpsertPokemonForm(ctx context.Context, row *PokemonFormModel) (i
 		clause.OnConflict{
 			Columns: []clause.Column{{Name: "pokemon_id"}, {Name: "form_type"}},
 			DoUpdates: clause.Assignments(map[string]any{
-				"form_category":   gorm.Expr("EXCLUDED.form_category"),
-				"name_zh":         gorm.Expr("EXCLUDED.name_zh"),
-				"display_name_zh": gorm.Expr("EXCLUDED.display_name_zh"),
-				"name_en":         gorm.Expr("COALESCE(NULLIF(EXCLUDED.name_en, ''), pokemon_forms.name_en)"),
-				"is_default":      gorm.Expr("EXCLUDED.is_default"),
-				"sort_order":      gorm.Expr("EXCLUDED.sort_order"),
+				"form_category":         gorm.Expr("EXCLUDED.form_category"),
+				"name_zh":               gorm.Expr("EXCLUDED.name_zh"),
+				"display_name_zh":       gorm.Expr("EXCLUDED.display_name_zh"),
+				"name_en":               gorm.Expr("COALESCE(NULLIF(EXCLUDED.name_en, ''), pokemon_forms.name_en)"),
+				"is_default":            gorm.Expr("EXCLUDED.is_default"),
+				"sort_order":            gorm.Expr("EXCLUDED.sort_order"),
+				"category":              gorm.Expr("COALESCE(EXCLUDED.category, pokemon_forms.category)"),
+				"height_m":              gorm.Expr("COALESCE(EXCLUDED.height_m, pokemon_forms.height_m)"),
+				"weight_kg":             gorm.Expr("COALESCE(EXCLUDED.weight_kg, pokemon_forms.weight_kg)"),
+				"introduced_generation": gorm.Expr("COALESCE(EXCLUDED.introduced_generation, pokemon_forms.introduced_generation)"),
 			}),
 		},
 		clause.Returning{Columns: []clause.Column{{Name: "id"}}},

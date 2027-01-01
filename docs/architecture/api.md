@@ -259,6 +259,10 @@
 | `nameEn` | string? | |
 | `isDefault` | boolean | |
 | `sortOrder` | number | |
+| `category` | string? | 形态分类 |
+| `heightM` | number? | 形态身高（米） |
+| `weightKg` | number? | 形态体重（千克；超极巨化未知体重省略） |
+| `introducedGeneration` | number? | 形态初登场世代 |
 | `primaryType` / `secondaryType` | string? | |
 | `abilities` | FormAbilityItem[] | 见下 |
 | `baseStats` | StatBlock? | |

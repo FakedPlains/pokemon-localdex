@@ -34,7 +34,7 @@
 
 | 表名 | 核心职责 | 关键字段与约束 |
 | --- | --- | --- |
-| `pokemon_forms` | 形态主表（每物种至少含 1 个 `default` 形态） | `id`, `pokemon_id` (FK), `form_type`（稳定标识，如 `default`/`mega-x`/`alola`/`gmax`）, `form_category`, `name_zh`（规范全名）, `display_name_zh`（详情展示名）, `name_en`（与 `@fakedplains/smogon-calc` 对齐）, `is_default`, `sort_order`, `required_item_id` (FK → `items.id`)；唯一约束 `(pokemon_id, form_type)` |
+| `pokemon_forms` | 形态主表（每物种至少含 1 个 `default` 形态） | `id`, `pokemon_id` (FK), `form_type`（稳定标识，如 `default`/`mega-x`/`alola`/`gmax`）, `form_category`, `name_zh`（规范全名）, `display_name_zh`（详情展示名）, `name_en`（与 `@fakedplains/smogon-calc` 对齐）, `is_default`, `sort_order`, `required_item_id` (FK → `items.id`), `category`, `height_m`, `weight_kg`, `introduced_generation`；唯一约束 `(pokemon_id, form_type)` |
 | `pokemon_form_stats` | 形态六维种族值（生效起点 + 版本覆盖模型） | `form_id` (FK), `generation` (`0`=基准, `1..N`=自第 N 世代起, `99`=Champions), `game_version_code` (非空默认 `''`), `hp/atk/def/spa/spd/spe`；唯一约束 `(form_id, generation, game_version_code)` |
 | `pokemon_form_types` | 形态属性（生效起点 + 版本覆盖模型） | `form_id` (FK), `type_name`, `slot` (`1`/`2`), `generation`, `game_version_code`；唯一约束 `(form_id, generation, game_version_code, slot)` |
 | `pokemon_form_abilities` | 形态特性（生效起点 + 版本覆盖模型） | `form_id` (FK), `ability_id` (FK 可空), `ability_name_zh`（冗余）, `slot`, `is_hidden`, `generation`, `game_version_code`；唯一约束 `(form_id, generation, game_version_code, slot)` |

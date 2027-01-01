@@ -90,6 +90,29 @@ test("does not inherit default secondary type when alternate form is single-type
   assert.equal(display.secondaryType, "");
 });
 
+test("resolves per-form height/weight/category and guards Gigantamax unknown weight", () => {
+  const detail = {
+    nameZh: "喷火龙",
+    category: "火焰宝可梦",
+    heightM: 1.7,
+    weightKg: 90.5,
+    forms: [
+      { id: 1, formKey: "default", formCategory: "default", nameZh: "喷火龙", isDefault: true, heightM: 1.7, weightKg: 90.5 },
+      { id: 2, formKey: "mega-x", formCategory: "mega", nameZh: "超级喷火龙X", isDefault: false, heightM: 1.7, weightKg: 110.5 },
+      { id: 3, formKey: "gmax", formCategory: "gigantamax", nameZh: "超极巨化喷火龙", isDefault: false, heightM: 28.0 },
+    ],
+  };
+
+  const megaDisplay = resolvePokemonDisplayVariant(detail, 9, 2, 9);
+  assert.equal(megaDisplay.heightM, 1.7);
+  assert.equal(megaDisplay.weightKg, 110.5);
+  assert.equal(megaDisplay.category, "火焰宝可梦");
+
+  const gmaxDisplay = resolvePokemonDisplayVariant(detail, 9, 3, 9);
+  assert.equal(gmaxDisplay.heightM, 28.0);
+  assert.equal(gmaxDisplay.weightKg, undefined);
+});
+
 test("converts classic EV investment to Champions SP", () => {
   assert.equal(evToSp(0), 0);
   assert.equal(evToSp(4), 1);

@@ -345,15 +345,19 @@ func (s *PokemonSyncService) persistPokemonDetailTx(
 				isDefInt = 1
 			}
 			formModel := store.PokemonFormModel{
-				ID:            matchedID,
-				PokemonID:     pokemonID,
-				FormType:      formType,
-				FormCategory:  form.FormCategory,
-				NameZh:        form.NameZh,
-				DisplayNameZh: nullableStringPtr(form.DisplayNameZh),
-				NameEn:        nullableStringPtr(form.NameEn),
-				IsDefault:     isDefInt,
-				SortOrder:     form.SortOrder,
+				ID:                   matchedID,
+				PokemonID:            pokemonID,
+				FormType:             formType,
+				FormCategory:         form.FormCategory,
+				NameZh:               form.NameZh,
+				DisplayNameZh:        nullableStringPtr(form.DisplayNameZh),
+				NameEn:               nullableStringPtr(form.NameEn),
+				IsDefault:            isDefInt,
+				SortOrder:            form.SortOrder,
+				Category:             nullableStringPtr(form.Category),
+				HeightM:              form.HeightM,
+				WeightKg:             form.WeightKg,
+				IntroducedGeneration: form.IntroducedGeneration,
 			}
 			formID, err := tx.UpsertPokemonForm(ctx, &formModel)
 			if err != nil {

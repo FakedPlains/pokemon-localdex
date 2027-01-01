@@ -338,9 +338,9 @@ export default function DrawerContent({
                 <TypeChip type={display.secondaryType} />
               </div>
               <div className="drawer-meta-strip">
-                <MetaPill label="分类" value={detail.category} />
-                <MetaPill label="身高" value={detail.heightM ? `${detail.heightM}m` : null} />
-                <MetaPill label="体重" value={detail.weightKg ? `${detail.weightKg}kg` : null} />
+                <MetaPill label="分类" value={display.category} />
+                <MetaPill label="身高" value={display.heightM ? `${display.heightM}m` : null} />
+                <MetaPill label="体重" value={display.weightKg ? `${display.weightKg}kg` : null} />
               </div>
             </div>
 

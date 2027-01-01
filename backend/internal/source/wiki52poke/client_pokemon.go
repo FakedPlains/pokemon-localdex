@@ -48,18 +48,22 @@ func (c *Client) FetchPokemonDetail(
 	rawForms := payload.Forms
 	if len(rawForms) == 0 {
 		rawForms = []FormPayload{{
-			NameZh:        payload.NameZh,
-			NameEn:        payload.NameEn,
-			FormType:      "default",
-			FormCategory:  "default",
-			IsDefault:     true,
-			SortOrder:     0,
-			PrimaryType:   payload.PrimaryType,
-			SecondaryType: payload.SecondaryType,
-			Abilities:     payload.Abilities,
-			HiddenAbility: payload.HiddenAbility,
-			BaseStats:     payload.BaseStats,
-			Images:        payload.Images,
+			NameZh:               payload.NameZh,
+			NameEn:               payload.NameEn,
+			FormType:             "default",
+			FormCategory:         "default",
+			IsDefault:            true,
+			SortOrder:            0,
+			Category:             payload.Category,
+			HeightM:              payload.HeightM,
+			WeightKg:             payload.WeightKg,
+			IntroducedGeneration: payload.IntroducedGeneration,
+			PrimaryType:          payload.PrimaryType,
+			SecondaryType:        payload.SecondaryType,
+			Abilities:            payload.Abilities,
+			HiddenAbility:        payload.HiddenAbility,
+			BaseStats:            payload.BaseStats,
+			Images:               payload.Images,
 		}}
 	}
 
@@ -100,21 +104,35 @@ func (c *Client) FetchPokemonDetail(
 			}}
 		}
 
+		introGen := f.IntroducedGeneration
+		if introGen == nil {
+			if f.IsDefault {
+				introGen = payload.IntroducedGeneration
+			} else {
+				introGen = inferFormIntroducedGeneration(payload.IntroducedGeneration, formCategory, formType, false)
+			}
+		}
+
 		normalizedForms = append(normalizedForms, FormPayload{
-			FormType:      formType,
-			FormCategory:  formCategory,
-			NameZh:        canonicalZh,
-			DisplayNameZh: displayZh,
-			NameEn:        formNameEn,
-			IsDefault:     f.IsDefault,
-			SortOrder:     f.SortOrder,
-			PrimaryType:   NormalizeTypeName(f.PrimaryType),
-			SecondaryType: NormalizeTypeName(f.SecondaryType),
-			Abilities:     f.Abilities,
-			HiddenAbility: f.HiddenAbility,
-			BaseStats:     f.BaseStats,
-			StatVariants:  statVariants,
-			Images:        f.Images,
+			FormType:              formType,
+			FormCategory:          formCategory,
+			NameZh:                canonicalZh,
+			DisplayNameZh:         displayZh,
+			NameEn:                formNameEn,
+			IsDefault:             f.IsDefault,
+			SortOrder:             f.SortOrder,
+			Category:              f.Category,
+			HeightM:               f.HeightM,
+			WeightKg:              f.WeightKg,
+			WeightExplicitUnknown: f.WeightExplicitUnknown,
+			IntroducedGeneration:  introGen,
+			PrimaryType:           NormalizeTypeName(f.PrimaryType),
+			SecondaryType:         NormalizeTypeName(f.SecondaryType),
+			Abilities:             f.Abilities,
+			HiddenAbility:         f.HiddenAbility,
+			BaseStats:             f.BaseStats,
+			StatVariants:          statVariants,
+			Images:                f.Images,
 		})
 	}
 	payload.Forms = normalizedForms

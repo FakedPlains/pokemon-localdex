@@ -285,6 +285,9 @@ export function buildPokemonFormOptions(
       nameZh: detail.nameZh || "普通形态",
       formType: "default",
       isDefault: true,
+      category: detail.category,
+      heightM: detail.heightM,
+      weightKg: detail.weightKg,
       primaryType: detail.primaryType,
       secondaryType: detail.secondaryType,
       abilities: (detail.abilities || []).map((a) => ({ nameZh: a, isHidden: false })),
@@ -374,6 +377,15 @@ export function resolvePokemonDisplayVariant(
   const images = selectedForm.images ||
     (detail.image ? { official: detail.image } : null);
 
+  // Resolve form-level metadata (category / height / weight) with species fallback.
+  // Gigantamax forms have canonical unknown weight ("???.?kg") and must not inherit base weight.
+  const category = selectedForm.category || detail.category;
+  const heightM = selectedForm.heightM ?? detail.heightM;
+  const isGmax = selectedForm.formCategory === "gigantamax" || selectedForm.formType === "gmax";
+  const weightKg = selectedForm.weightKg != null
+    ? selectedForm.weightKg
+    : (isGmax ? undefined : detail.weightKg);
+
   return {
     generation,
     form: selectedForm,
@@ -386,5 +398,8 @@ export function resolvePokemonDisplayVariant(
     abilityText,
     hiddenAbilityText,
     abilitiesDetailed,
+    category,
+    heightM,
+    weightKg,
   };
 }

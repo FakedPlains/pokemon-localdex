@@ -165,4 +165,7 @@ export interface DisplayVariant {
   abilityText: string;
   hiddenAbilityText: string;
   abilitiesDetailed: AbilityDetail[];
+  category?: string;
+  heightM?: number;
+  weightKg?: number;
 }

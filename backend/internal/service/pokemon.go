@@ -65,25 +65,29 @@ type RequiredItemInfo struct {
 }
 
 type PokemonFormEntry struct {
-	ID              int                   `json:"id"`
-	FormKey         string                `json:"formKey"`
-	FormType        string                `json:"formType"`
-	FormCategory    string                `json:"formCategory"`
-	CanonicalNameZh string                `json:"canonicalNameZh"`
-	DisplayNameZh   string                `json:"displayNameZh"`
-	NameZh          string                `json:"nameZh"`
-	NameEn          string                `json:"nameEn,omitempty"`
-	IsDefault       bool                  `json:"isDefault"`
-	SortOrder       int                   `json:"sortOrder"`
-	PrimaryType     string                `json:"primaryType,omitempty"`
-	SecondaryType   string                `json:"secondaryType,omitempty"`
-	Abilities       []FormAbilityItem     `json:"abilities"`
-	BaseStats       *StatBlock            `json:"baseStats,omitempty"`
-	Images          map[string]ImageAsset `json:"images"`
-	StatVariants    []FormStatVariant     `json:"statVariants,omitempty"`
-	TypeVariants    []FormTypeVariant     `json:"typeVariants,omitempty"`
-	AbilityVariants []FormAbilityVariant  `json:"abilityVariants,omitempty"`
-	RequiredItem    *RequiredItemInfo     `json:"requiredItem,omitempty"`
+	ID                   int                   `json:"id"`
+	FormKey              string                `json:"formKey"`
+	FormType             string                `json:"formType"`
+	FormCategory         string                `json:"formCategory"`
+	CanonicalNameZh      string                `json:"canonicalNameZh"`
+	DisplayNameZh        string                `json:"displayNameZh"`
+	NameZh               string                `json:"nameZh"`
+	NameEn               string                `json:"nameEn,omitempty"`
+	IsDefault            bool                  `json:"isDefault"`
+	SortOrder            int                   `json:"sortOrder"`
+	Category             string                `json:"category,omitempty"`
+	HeightM              *float64              `json:"heightM,omitempty"`
+	WeightKg             *float64              `json:"weightKg,omitempty"`
+	IntroducedGeneration *int                  `json:"introducedGeneration,omitempty"`
+	PrimaryType          string                `json:"primaryType,omitempty"`
+	SecondaryType        string                `json:"secondaryType,omitempty"`
+	Abilities            []FormAbilityItem     `json:"abilities"`
+	BaseStats            *StatBlock            `json:"baseStats,omitempty"`
+	Images               map[string]ImageAsset `json:"images"`
+	StatVariants         []FormStatVariant     `json:"statVariants,omitempty"`
+	TypeVariants         []FormTypeVariant     `json:"typeVariants,omitempty"`
+	AbilityVariants      []FormAbilityVariant  `json:"abilityVariants,omitempty"`
+	RequiredItem         *RequiredItemInfo     `json:"requiredItem,omitempty"`
 }
 
 type PokemonSummaryDetail struct {

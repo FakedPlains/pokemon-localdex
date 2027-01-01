@@ -51,20 +51,25 @@ type StatVariant struct {
 
 // FormPayload represents one form parsed from a Pokemon detail page.
 type FormPayload struct {
-	NameZh        string
-	DisplayNameZh string
-	NameEn        string
-	FormType      string
-	FormCategory  string
-	IsDefault     bool
-	SortOrder     int
-	PrimaryType   string
-	SecondaryType string
-	Abilities     []string
-	HiddenAbility string
-	BaseStats     *StatBlock
-	StatVariants  []StatVariant
-	Images        map[string]ImageAsset
+	NameZh                string
+	DisplayNameZh         string
+	NameEn                string
+	FormType              string
+	FormCategory          string
+	IsDefault             bool
+	SortOrder             int
+	Category              string
+	HeightM               *float64
+	WeightKg              *float64
+	WeightExplicitUnknown bool
+	IntroducedGeneration  *int
+	PrimaryType           string
+	SecondaryType         string
+	Abilities             []string
+	HiddenAbility         string
+	BaseStats             *StatBlock
+	StatVariants          []StatVariant
+	Images                map[string]ImageAsset
 }
 
 // PokemonPayload is the normalized record parsed from a Pokemon detail page.
@@ -244,6 +249,17 @@ func NormalizePokemonDetailPage(page *snapshot.RawPage, seed PokemonSeed) Pokemo
 			payload.Generations = append(payload.Generations, g)
 		}
 	}
+	if payload.IntroducedGeneration == nil && len(payload.Generations) > 0 {
+		minG := payload.Generations[0]
+		for _, g := range payload.Generations[1:] {
+			if g < minG {
+				minG = g
+			}
+		}
+		if minG > 0 {
+			payload.IntroducedGeneration = &minG
+		}
+	}
 	if doc == nil {
 		return payload
 	}
@@ -296,24 +312,46 @@ func NormalizePokemonDetailPage(page *snapshot.RawPage, seed PokemonSeed) Pokemo
 
 	// 6. Build forms list (default form + extra forms)
 	defaultForm := FormPayload{
-		NameZh:        seed.NameZh,
-		NameEn:        seed.NameEn,
-		FormType:      "default",
-		FormCategory:  "default",
-		IsDefault:     true,
-		SortOrder:     0,
-		PrimaryType:   payload.PrimaryType,
-		SecondaryType: payload.SecondaryType,
-		Abilities:     payload.Abilities,
-		HiddenAbility: payload.HiddenAbility,
-		BaseStats:     baseStats,
-		StatVariants:  baseStatVariants,
+		NameZh:               seed.NameZh,
+		NameEn:               seed.NameEn,
+		FormType:             "default",
+		FormCategory:         "default",
+		IsDefault:            true,
+		SortOrder:            0,
+		Category:             payload.Category,
+		HeightM:              payload.HeightM,
+		WeightKg:             payload.WeightKg,
+		IntroducedGeneration: payload.IntroducedGeneration,
+		PrimaryType:          payload.PrimaryType,
+		SecondaryType:        payload.SecondaryType,
+		Abilities:            payload.Abilities,
+		HiddenAbility:        payload.HiddenAbility,
+		BaseStats:            baseStats,
+		StatVariants:         baseStatVariants,
 	}
 
 	forms := make([]FormPayload, 0, 1+len(extraForms))
 	forms = append(forms, defaultForm)
 	for i, ef := range extraForms {
 		ef.SortOrder = i + 1
+		if ef.Category == "" {
+			ef.Category = payload.Category
+		}
+		if ef.HeightM == nil && payload.HeightM != nil {
+			h := *payload.HeightM
+			ef.HeightM = &h
+		}
+		// Never inherit default weight when the form explicitly lists unknown weight (e.g. Gigantamax "???.?kg").
+		if ef.WeightKg == nil && !ef.WeightExplicitUnknown && ef.FormCategory != "gigantamax" && payload.WeightKg != nil {
+			w := *payload.WeightKg
+			ef.WeightKg = &w
+		}
+		if ef.IntroducedGeneration == nil {
+			ef.IntroducedGeneration = inferFormIntroducedGeneration(payload.IntroducedGeneration, ef.FormCategory, ef.FormType, false)
+		} else if payload.IntroducedGeneration != nil && *ef.IntroducedGeneration < *payload.IntroducedGeneration {
+			g := *payload.IntroducedGeneration
+			ef.IntroducedGeneration = &g
+		}
 		if ef.PrimaryType == "" {
 			ef.PrimaryType = payload.PrimaryType
 			if ef.SecondaryType == "" {
@@ -404,55 +442,33 @@ func extractDefaultTypes(doc *goquery.Document) []string {
 }
 
 func extractInfoboxMeta(doc *goquery.Document, payload *PokemonPayload) {
-	// Extract category, height, weight from infobox cells (both th/td and a[title=...])
-	doc.Find("table.roundy tr, table.fulltable tr").Each(func(_ int, tr *goquery.Selection) {
-		th := ToSimplified(CleanInlineText(tr.Find("th").First().Text()))
-		td := tr.Find("td").First()
-		if th != "" && td.Length() > 0 {
-			tdText := ToSimplified(CleanInlineText(td.Text()))
-			switch {
-			case strings.Contains(th, "分类"):
-				if payload.Category == "" && tdText != "" {
-					payload.Category = tdText
-				}
-			case strings.Contains(th, "身高"):
-				if payload.HeightM == nil {
-					if m := reHeightM.FindStringSubmatch(tdText); len(m) == 2 {
-						payload.HeightM = ParseNullableFloat(m[1])
-					}
-				}
-			case strings.Contains(th, "体重"):
-				if payload.WeightKg == nil {
-					if m := reWeightKg.FindStringSubmatch(tdText); len(m) == 2 {
-						payload.WeightKg = ParseNullableFloat(m[1])
-					}
-				}
+	// Prefer the first toggle form container (default form) when present so alternate-form
+	// infobox rows elsewhere on the page cannot shadow the default form's height/weight/category.
+	formMap := extractToggleFormHeaders(doc)
+	if len(formMap) > 0 {
+		formMeta := extractToggleFormMeta(doc)
+		if first, ok := formMeta[minMapKey(formMap)]; ok {
+			if first.Category != "" {
+				payload.Category = first.Category
+			}
+			if first.HeightM != nil {
+				payload.HeightM = first.HeightM
+			}
+			if first.WeightKg != nil {
+				payload.WeightKg = first.WeightKg
 			}
 		}
-	})
+	}
 
-	// Also support 52Poké's <td><a title="分类"> / <a title="身高"> / <a title="体重"> layout
+	meta := extractMetaFromSelection(doc.Selection)
 	if payload.Category == "" {
-		doc.Find(`a[title="分类"]`).First().Closest("td").Find("table td").EachWithBreak(func(_ int, td *goquery.Selection) bool {
-			txt := ToSimplified(CleanInlineText(td.Text()))
-			if txt != "" && strings.Contains(txt, "宝可梦") {
-				payload.Category = txt
-				return false
-			}
-			return true
-		})
+		payload.Category = meta.Category
 	}
 	if payload.HeightM == nil {
-		txt := ToSimplified(CleanInlineText(doc.Find(`a[title="身高"]`).First().Closest("td").Text()))
-		if m := reHeightM.FindStringSubmatch(txt); len(m) == 2 {
-			payload.HeightM = ParseNullableFloat(m[1])
-		}
+		payload.HeightM = meta.HeightM
 	}
 	if payload.WeightKg == nil {
-		txt := ToSimplified(CleanInlineText(doc.Find(`a[title="体重"]`).First().Closest("td").Text()))
-		if m := reWeightKg.FindStringSubmatch(txt); len(m) == 2 {
-			payload.WeightKg = ParseNullableFloat(m[1])
-		}
+		payload.WeightKg = meta.WeightKg
 	}
 }
 

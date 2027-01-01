@@ -217,6 +217,68 @@ func TestNormalizePokemonDetailPageMegaDoesNotInheritBaseAbilities(t *testing.T)
 	}
 }
 
+func TestNormalizePokemonDetailPagePerFormMetadataAndGigantamaxWeight(t *testing.T) {
+	html := `
+	<div class="mw-parser-output">
+		<table class="roundy">
+			<tr>
+				<th class="_toggler_show-form1 bgl-火 bd-飞行">喷火龙</th>
+				<th class="_toggler_show-form2 bgl-火 bd-龙">超级喷火龙X</th>
+				<th class="_toggler_show-form3 bgl-火 bd-飞行">超极巨化喷火龙</th>
+			</tr>
+		</table>
+		<div class="_toggle form1">
+			<table class="fulltable">
+				<tr><td><a title="分类">分类</a><table><tr><td>火焰宝可梦</td></tr></table></td></tr>
+				<tr><td><a title="身高">身高</a><table><tr><td>1.7m</td></tr></table></td></tr>
+				<tr><td><a title="体重">体重</a><table><tr><td>90.5kg</td></tr></table></td></tr>
+			</table>
+		</div>
+		<div class="_toggle form2">
+			<table class="fulltable">
+				<tr><td><a title="分类">分类</a><table><tr><td>火焰宝可梦</td></tr></table></td></tr>
+				<tr><td><a title="身高">身高</a><table><tr><td>1.7m</td></tr></table></td></tr>
+				<tr><td><a title="体重">体重</a><table><tr><td>110.5kg</td></tr></table></td></tr>
+			</table>
+		</div>
+		<div class="_toggle form3">
+			<table class="fulltable">
+				<tr><td><a title="分类">分类</a><table><tr><td>火焰宝可梦</td></tr></table></td></tr>
+				<tr><td><a title="身高">身高</a><table><tr><td>28.0m+</td></tr></table></td></tr>
+				<tr><td><a title="体重">体重</a><table><tr><td>???.?kg</td></tr></table></td></tr>
+			</table>
+		</div>
+	</div>`
+	payload := NormalizePokemonDetailPage(&snapshot.RawPage{HTML: html}, PokemonSeed{
+		DexNumber: 6, NameZh: "喷火龙", NameEn: "Charizard", Generations: []int{1, 6, 8, 9},
+	})
+	if payload.HeightM == nil || *payload.HeightM != 1.7 || payload.WeightKg == nil || *payload.WeightKg != 90.5 {
+		t.Fatalf("unexpected default species meta: height=%v weight=%v", payload.HeightM, payload.WeightKg)
+	}
+	byName := make(map[string]FormPayload, len(payload.Forms))
+	for _, f := range payload.Forms {
+		byName[f.NameZh] = f
+	}
+	def := byName["喷火龙"]
+	if def.IntroducedGeneration == nil || *def.IntroducedGeneration != 1 || def.WeightKg == nil || *def.WeightKg != 90.5 {
+		t.Fatalf("unexpected default form meta: %+v", def)
+	}
+	megaX := byName["超级喷火龙X"]
+	if megaX.WeightKg == nil || *megaX.WeightKg != 110.5 || megaX.IntroducedGeneration == nil || *megaX.IntroducedGeneration != 6 {
+		t.Fatalf("unexpected Mega X form meta: %+v", megaX)
+	}
+	gmax := byName["超极巨化喷火龙"]
+	if gmax.HeightM == nil || *gmax.HeightM != 28.0 {
+		t.Fatalf("expected Gigantamax height 28.0m, got %v", gmax.HeightM)
+	}
+	if gmax.WeightKg != nil {
+		t.Fatalf("Gigantamax with ???.?kg must NOT inherit base weight, got %v", *gmax.WeightKg)
+	}
+	if gmax.IntroducedGeneration == nil || *gmax.IntroducedGeneration != 8 {
+		t.Fatalf("expected Gigantamax introducedGeneration=8, got %v", gmax.IntroducedGeneration)
+	}
+}
+
 func TestLearnsetAndCatalogParsers(t *testing.T) {
 	champToggleHTML := `
 	<div id="mw-content-text">
