@@ -61,16 +61,14 @@ func (s *Store) ListEvolutionStepsByChainID(ctx context.Context, chainID int) ([
 // ── Single-Table Writes ──
 
 // ReplaceEvolutionChain replaces all evolution_chains edges belonging to chainID.
+// Guards against empty rows before deleting so a transient/empty parse never wipes existing chains.
 func (s *Store) ReplaceEvolutionChain(ctx context.Context, chainID int, rows []EvolutionChainModel) (int, error) {
-	if chainID <= 0 {
+	if chainID <= 0 || len(rows) == 0 {
 		return 0, nil
 	}
 	db := s.gdb.WithContext(ctx)
 	if err := db.Where("chain_id = ?", chainID).Delete(&EvolutionChainModel{}).Error; err != nil {
 		return 0, err
-	}
-	if len(rows) == 0 {
-		return 0, nil
 	}
 	prepared := make([]EvolutionChainModel, len(rows))
 	for i, r := range rows {

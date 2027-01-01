@@ -73,3 +73,47 @@ func TestParseTimestampShanghaiAndDate(t *testing.T) {
 		t.Fatalf("NormalizeTimePtrShanghai(utc) = %v, want 2026-12-15T04:30:00+08:00", norm)
 	}
 }
+
+func TestGameVersionAndSharedHelpers(t *testing.T) {
+	cases := []struct {
+		in        string
+		canonical string
+		display   string
+	}{
+		{"SV", "SV", "朱·紫"},
+		{"sv", "SV", "朱·紫"},
+		{"ZA", "ZA", "传说 Z-A"},
+		{"Pt", "Pt", "白金"},
+		{"pt", "Pt", "白金"},
+		{"LGPE", "LPLE", "Let's Go! 皮卡丘·伊布"},
+		{"LPLE", "LPLE", "Let's Go! 皮卡丘·伊布"},
+		{"SV-DLC", "SVT", "朱·紫 零之秘宝"},
+		{"SVT", "SVT", "朱·紫 零之秘宝"},
+		{"CHAMP", "CHAMP", "Pokémon Champions"},
+		{"champ", "CHAMP", "Pokémon Champions"},
+		{"rbg", "RG", "红·绿"},
+		{"CUSTOM", "CUSTOM", "CUSTOM"},
+	}
+	for _, tc := range cases {
+		if got := NormalizeGameVersionCode(tc.in); got != tc.canonical {
+			t.Errorf("NormalizeGameVersionCode(%q) = %q, want %q", tc.in, got, tc.canonical)
+		}
+		if got := GameVersionDisplayName(tc.in); got != tc.display {
+			t.Errorf("GameVersionDisplayName(%q) = %q, want %q", tc.in, got, tc.display)
+		}
+	}
+
+	if got := ToFullwidthAlnum("10万伏特X"); got != "１０万伏特Ｘ" {
+		t.Errorf("ToFullwidthAlnum = %q", got)
+	}
+
+	if id := ResolveNatureID("Adamant"); id == nil || *id != 3 {
+		t.Errorf("ResolveNatureID(Adamant) = %v, want 3", id)
+	}
+	if id := ResolveNatureID("いじっぱり"); id == nil || *id != 3 {
+		t.Errorf("ResolveNatureID(いじっぱり) = %v, want 3", id)
+	}
+	if id := ResolveNatureID("固执"); id == nil || *id != 3 {
+		t.Errorf("ResolveNatureID(固执) = %v, want 3", id)
+	}
+}

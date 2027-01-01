@@ -9,6 +9,7 @@ import (
 
 	"github.com/fakedplains/pokemon-localdex/internal/battle"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 var ErrBattleInternal = battle.ErrInternal
@@ -470,7 +471,7 @@ func (s *Service) CalculateDamage(ctx context.Context, input DamageCalcInput) (*
 // ── JS Engine Payload Assembly ──
 
 func natureIDToEn(natureID int) string {
-	if def, ok := natureDefs[natureID]; ok && def.NameEn != "" {
+	if def, ok := utils.NatureDefs[natureID]; ok && def.NameEn != "" {
 		// smogon-calc expects Title Case English nature names (e.g. "Adamant", "Timid").
 		return strings.ToUpper(def.NameEn[:1]) + def.NameEn[1:]
 	}
@@ -478,7 +479,7 @@ func natureIDToEn(natureID int) string {
 }
 
 func natureIDToZh(natureID int) string {
-	if def, ok := natureDefs[natureID]; ok && def.NameZh != "" {
+	if def, ok := utils.NatureDefs[natureID]; ok && def.NameZh != "" {
 		return def.NameZh
 	}
 	return "认真"

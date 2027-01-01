@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/wiki52poke"
+	"github.com/fakedplains/pokemon-localdex/internal/datasync"
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
-	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/fakedplains/pokemon-localdex/internal/source/wiki52poke"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -34,15 +34,15 @@ type championsRegulationSyncParams struct {
 // ChampionsRegulationJobResult wraps ChampionsSyncSummary at the top JSON level while
 // attaching orchestrated backfill steps and post-sync structural calc data gaps.
 type ChampionsRegulationJobResult struct {
-	*service.ChampionsSyncSummary
-	BackfillPlan  *service.ChampionsBackfillPlan `json:"backfillPlan,omitempty"`
-	BackfillSteps []PipelineStepResult           `json:"backfillSteps,omitempty"`
-	DataGaps      *service.ChampionsDataGaps     `json:"dataGaps,omitempty"`
+	*datasync.ChampionsSyncSummary
+	BackfillPlan  *datasync.ChampionsBackfillPlan `json:"backfillPlan,omitempty"`
+	BackfillSteps []PipelineStepResult            `json:"backfillSteps,omitempty"`
+	DataGaps      *datasync.ChampionsDataGaps     `json:"dataGaps,omitempty"`
 }
 
 func defaultChampionsRegulationSyncParams() championsRegulationSyncParams {
 	return championsRegulationSyncParams{
-		LeadDays:   service.DefaultChampionsSyncLeadDays,
+		LeadDays:   datasync.DefaultChampionsSyncLeadDays,
 		RefreshRaw: true,
 		Interval:   1.5,
 	}
@@ -147,7 +147,7 @@ func (m *championsRegulationSyncModule) Register(
 	rawDir := filepath.Join(cfg.RawDir, "wiki52poke")
 	return scheduler.Register(sched, scheduler.JobConfig[championsRegulationSyncParams]{
 		Name:        m.Name(),
-		Description: "Sync Champions regulations, eligible Pokemon, and battle items from 52Poké Wiki (with ordered atomic catalog backfill)",
+		Description: "Sync Champions regulations, eligible Pokemon, and battle items from 52Poké Wiki (with ordered atomic entity backfill)",
 		Schedule:    schedCfg.Schedule,
 		RunOnStart:  schedCfg.RunOnStart,
 		Defaults:    func() championsRegulationSyncParams { return defaults },
@@ -158,7 +158,7 @@ func (m *championsRegulationSyncModule) Register(
 				p.RefreshRaw,
 				time.Duration(p.Interval*float64(time.Second)),
 			)
-			svc := service.NewChampionsSync(st, src)
+			svc := datasync.NewChampionsSync(st, src)
 			return executeChampionsRegulationSync(ctx, sched, svc, p)
 		},
 	})
@@ -167,10 +167,10 @@ func (m *championsRegulationSyncModule) Register(
 func executeChampionsRegulationSync(
 	ctx context.Context,
 	sched *scheduler.Scheduler,
-	svc *service.ChampionsSyncService,
+	svc *datasync.ChampionsSyncService,
 	p championsRegulationSyncParams,
 ) (*ChampionsRegulationJobResult, error) {
-	syncReq := service.ChampionsSyncRequest{
+	syncReq := datasync.ChampionsSyncRequest{
 		Scopes:       "regulations,items",
 		LeadDays:     p.LeadDays,
 		IgnoreWindow: resolveIgnoreWindow(ctx, p.IgnoreWindow),
@@ -227,7 +227,7 @@ func executeChampionsRegulationSync(
 func orchestrateChampionsBackfill(
 	ctx context.Context,
 	sched *scheduler.Scheduler,
-	plan *service.ChampionsBackfillPlan,
+	plan *datasync.ChampionsBackfillPlan,
 	p championsRegulationSyncParams,
 	syncLearnsets bool,
 ) ([]PipelineStepResult, error) {
@@ -235,7 +235,7 @@ func orchestrateChampionsBackfill(
 	needPokemonRefresh := len(plan.RefreshPokemonDex) > 0 || len(plan.RefreshPokemonNames) > 0
 
 	if needPokemonRefresh {
-		res, err := runOrchestratedStep(ctx, sched, "ability-sync", catalogEntityJobParams{
+		res, err := runOrchestratedStep(ctx, sched, "ability-sync", baseEntityJobParams{
 			Mode:       "missing",
 			DryRun:     p.DryRun,
 			RefreshRaw: p.RefreshRaw,
@@ -248,7 +248,7 @@ func orchestrateChampionsBackfill(
 	}
 
 	if len(plan.MissingItems) > 0 {
-		res, err := runOrchestratedStep(ctx, sched, "item-sync", catalogEntityJobParams{
+		res, err := runOrchestratedStep(ctx, sched, "item-sync", baseEntityJobParams{
 			Mode:       "targeted",
 			Names:      plan.MissingItems,
 			DryRun:     p.DryRun,
@@ -279,7 +279,7 @@ func orchestrateChampionsBackfill(
 		// not yet indexed on 特性列表, fetch it directly by name and re-sync pokemon to link ability_id.
 		if !p.DryRun {
 			if unknown := extractUnknownAbilities(res.Result); len(unknown) > 0 {
-				abRes, abErr := runOrchestratedStep(ctx, sched, "ability-sync", catalogEntityJobParams{
+				abRes, abErr := runOrchestratedStep(ctx, sched, "ability-sync", baseEntityJobParams{
 					Mode:       "targeted",
 					Names:      unknown,
 					DryRun:     p.DryRun,
@@ -327,7 +327,7 @@ func orchestrateChampionsBackfill(
 
 	if p.RefreshChanges {
 		for _, jobName := range []string{"ability-sync", "move-sync"} {
-			res, err := runOrchestratedStep(ctx, sched, jobName, catalogEntityJobParams{
+			res, err := runOrchestratedStep(ctx, sched, jobName, baseEntityJobParams{
 				Mode:       "targeted",
 				RefreshGen: 99,
 				DryRun:     p.DryRun,

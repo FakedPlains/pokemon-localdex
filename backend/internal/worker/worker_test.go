@@ -5,14 +5,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 
+	"github.com/fakedplains/pokemon-localdex/internal/datasync"
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
-	"github.com/fakedplains/pokemon-localdex/internal/service"
 )
 
 func TestDefaultConfigAndEnvPrecedence(t *testing.T) {
@@ -63,7 +64,7 @@ func TestWorkerPluginRegistryAndValidation(t *testing.T) {
 		byName[st.Name] = st
 	}
 	wantDefaultEnabled := []string{
-		"ability-sync", "catalog-pipeline", "champions-season-sync", "evolution-sync",
+		"ability-sync", "champions-season-sync", "dex-sync-pipeline", "evolution-sync",
 		"field-effect-sync", "form-item-sync", "item-sync", "learnset-sync",
 		"move-sync", "pokemon-sync", "usage-sync",
 	}
@@ -105,7 +106,7 @@ func TestWorkerPluginRegistryAndValidation(t *testing.T) {
 		cfg.JobsConfigJSON = `{"jobs":{
 			"ability-sync":{"enabled":false},"item-sync":{"enabled":false},"move-sync":{"enabled":false},
 			"field-effect-sync":{"enabled":false},"pokemon-sync":{"enabled":false},"form-item-sync":{"enabled":false},
-			"evolution-sync":{"enabled":false},"learnset-sync":{"enabled":false},"catalog-pipeline":{"enabled":false},
+			"evolution-sync":{"enabled":false},"learnset-sync":{"enabled":false},"dex-sync-pipeline":{"enabled":false},
 			"champions-season-sync":{"enabled":false},"usage-sync":{"enabled":false}
 		}}`
 		w, err := New(nil, cfg, nil, nil)
@@ -217,6 +218,28 @@ func TestDeclarativeJobsConfigPrecedenceAndErrors(t *testing.T) {
 		}
 	}
 
+	t.Run("explicit empty schedule in json disables built-in cron", func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.JobsConfigJSON = `{"jobs":{
+			"champions-regulation-sync":{"enabled":true,"schedule":""},
+			"usage-sync":{"schedule":""}
+		}}`
+		w, err := New(nil, cfg, nil, nil)
+		if err != nil {
+			t.Fatalf("worker.New with empty schedule override: %v", err)
+		}
+		byName := make(map[string]scheduler.JobStatus, len(w.Statuses()))
+		for _, st := range w.Statuses() {
+			byName[st.Name] = st
+		}
+		if st, ok := byName["champions-regulation-sync"]; !ok || st.Schedule != "" {
+			t.Fatalf("expected champions-regulation-sync registered with empty schedule, got ok=%v st=%+v", ok, st)
+		}
+		if st, ok := byName["usage-sync"]; !ok || st.Schedule != "" {
+			t.Fatalf("expected usage-sync built-in cron cleared by empty json schedule, got ok=%v st=%+v", ok, st)
+		}
+	})
+
 	t.Run("deploy jobs.json is valid", func(t *testing.T) {
 		cfg := DefaultConfig()
 		cfg.JobsConfigPath = filepath.Join("..", "..", "..", "deploy", "worker", "jobs.json")
@@ -234,9 +257,9 @@ func TestDeclarativeJobsConfigPrecedenceAndErrors(t *testing.T) {
 		if _, ok := byName["champions-regulation-sync"]; ok {
 			t.Fatal("expected champions-regulation-sync disabled in deploy/worker/jobs.json")
 		}
-		if byName["ability-sync"].Schedule != "" || byName["catalog-pipeline"].Schedule != "" {
+		if byName["ability-sync"].Schedule != "" || byName["dex-sync-pipeline"].Schedule != "" {
 			t.Fatalf("expected manual-only schedule=\"\" for atomic & pipeline jobs, got ability=%q pipeline=%q",
-				byName["ability-sync"].Schedule, byName["catalog-pipeline"].Schedule)
+				byName["ability-sync"].Schedule, byName["dex-sync-pipeline"].Schedule)
 		}
 	})
 }
@@ -438,15 +461,15 @@ func TestTriggerHTTPRejectsInvalidParams(t *testing.T) {
 
 	for _, payload := range []string{`{"mode":"bogus"}`, `{"steps":["non-existent"]}`, `{"generations":[0]}`} {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/trigger/catalog-pipeline", strings.NewReader(payload))
+		req := httptest.NewRequest(http.MethodPost, "/trigger/dex-sync-pipeline", strings.NewReader(payload))
 		w.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("POST /trigger/catalog-pipeline payload=%s -> HTTP %d, want 400 (body=%s)", payload, rec.Code, rec.Body.String())
+			t.Fatalf("POST /trigger/dex-sync-pipeline payload=%s -> HTTP %d, want 400 (body=%s)", payload, rec.Code, rec.Body.String())
 		}
 	}
 }
 
-func TestCatalogPipelineOrderedExecutionAndUnknownAbilityLoop(t *testing.T) {
+func TestDexSyncPipelineOrderedExecutionAndUnknownAbilityLoop(t *testing.T) {
 	sched, err := scheduler.New(scheduler.Config{Timezone: "Asia/Shanghai"}, nil)
 	if err != nil {
 		t.Fatalf("scheduler.New: %v", err)
@@ -454,13 +477,13 @@ func TestCatalogPipelineOrderedExecutionAndUnknownAbilityLoop(t *testing.T) {
 
 	var calls []string
 	var pokeRun int
-	if err := scheduler.Register(sched, scheduler.JobConfig[catalogEntityJobParams]{
+	if err := scheduler.Register(sched, scheduler.JobConfig[baseEntityJobParams]{
 		Name:     "ability-sync",
-		Defaults: defaultCatalogEntityJobParams,
-		Validate: catalogEntityJobParams.Validate,
-		Fn: func(_ context.Context, p catalogEntityJobParams) (any, error) {
+		Defaults: defaultBaseEntityJobParams,
+		Validate: baseEntityJobParams.Validate,
+		Fn: func(_ context.Context, p baseEntityJobParams) (any, error) {
 			calls = append(calls, "ability-sync:"+p.Mode+":"+strings.Join(p.Names, ","))
-			return &service.CatalogEntitySyncSummary{Mode: p.Mode, Upserted: 1}, nil
+			return &datasync.EntitySyncSummary{Mode: p.Mode, Upserted: 1}, nil
 		},
 	}); err != nil {
 		t.Fatalf("register ability-sync: %v", err)
@@ -473,9 +496,9 @@ func TestCatalogPipelineOrderedExecutionAndUnknownAbilityLoop(t *testing.T) {
 			pokeRun++
 			calls = append(calls, "pokemon-sync:"+p.Mode)
 			if pokeRun == 1 {
-				return &service.PokemonSyncSummary{Mode: p.Mode, Upserted: 1, UnknownAbilities: []string{"雷霆跃迁"}}, nil
+				return &datasync.PokemonSyncSummary{Mode: p.Mode, Upserted: 1, UnknownAbilities: []string{"雷霆跃迁"}}, nil
 			}
-			return &service.PokemonSyncSummary{Mode: p.Mode, Upserted: 1}, nil
+			return &datasync.PokemonSyncSummary{Mode: p.Mode, Upserted: 1}, nil
 		},
 	}); err != nil {
 		t.Fatalf("register pokemon-sync: %v", err)
@@ -483,14 +506,14 @@ func TestCatalogPipelineOrderedExecutionAndUnknownAbilityLoop(t *testing.T) {
 
 	// Pass steps in reverse dependency order — pipeline must still enforce ability-sync -> pokemon-sync,
 	// then close the unknownAbilities loop with targeted ability-sync -> second pokemon-sync.
-	p := defaultCatalogPipelineParams()
+	p := defaultDexSyncPipelineParams()
 	p.Mode = "targeted"
 	p.DexNumbers = []int{26}
 	p.Steps = []string{"pokemon-sync", "ability-sync"}
 
-	sum, err := executeCatalogPipeline(context.Background(), sched, p)
+	sum, err := executeDexSyncPipeline(context.Background(), sched, p)
 	if err != nil {
-		t.Fatalf("executeCatalogPipeline: %v", err)
+		t.Fatalf("executeDexSyncPipeline: %v", err)
 	}
 	wantCalls := []string{
 		"ability-sync:targeted:",
@@ -531,7 +554,7 @@ func TestOrchestrateChampionsBackfillOrder(t *testing.T) {
 	})
 	registerStub("pokemon-sync", func(_ context.Context, p map[string]any) (any, error) {
 		order = append(order, "pokemon-sync")
-		return &service.PokemonSyncSummary{Upserted: 2}, nil
+		return &datasync.PokemonSyncSummary{Upserted: 2}, nil
 	})
 	registerStub("form-item-sync", func(_ context.Context, p map[string]any) (any, error) {
 		order = append(order, "form-item-sync")
@@ -546,7 +569,7 @@ func TestOrchestrateChampionsBackfillOrder(t *testing.T) {
 		return map[string]any{"ok": true}, nil
 	})
 
-	plan := &service.ChampionsBackfillPlan{
+	plan := &datasync.ChampionsBackfillPlan{
 		MissingItems:      []string{"雷丘进化石Ｘ"},
 		RefreshPokemonDex: []int{6, 26},
 		LearnsetDex:       []int{6, 26},
@@ -564,4 +587,53 @@ func TestOrchestrateChampionsBackfillOrder(t *testing.T) {
 	if len(steps) != 7 {
 		t.Fatalf("expected 7 backfill steps, got %d", len(steps))
 	}
+}
+
+func TestBinaryDependencyBoundaries(t *testing.T) {
+	// Architectural boundary guard: verify physical transitive isolation between
+	// cmd/worker (1C1G budget, zero battle/Goja/API/service) and cmd/api (zero datasync/source/scheduler).
+	backendRoot := filepath.Join("..", "..")
+	listDeps := func(pkg string) []string {
+		cmd := exec.Command("go", "list", "-deps", pkg)
+		cmd.Dir = backendRoot
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -deps %s failed: %v\n%s", pkg, err, string(out))
+		}
+		return strings.Fields(string(out))
+	}
+
+	assertNoForbidden := func(pkg string, forbidden []string) {
+		deps := listDeps(pkg)
+		for _, dep := range deps {
+			for _, bad := range forbidden {
+				if dep == bad || strings.HasPrefix(dep, bad+"/") {
+					t.Errorf("%s violates dependency boundary: transitively imports %s", pkg, dep)
+				}
+			}
+		}
+	}
+
+	assertNoForbidden("./cmd/worker", []string{
+		"github.com/fakedplains/pokemon-localdex/internal/battle",
+		"github.com/fakedplains/pokemon-localdex/internal/api",
+		"github.com/fakedplains/pokemon-localdex/internal/service",
+		"github.com/dop251/goja",
+		"github.com/gin-gonic/gin",
+	})
+	assertNoForbidden("./cmd/api", []string{
+		"github.com/fakedplains/pokemon-localdex/internal/datasync",
+		"github.com/fakedplains/pokemon-localdex/internal/source",
+		"github.com/fakedplains/pokemon-localdex/internal/scheduler",
+		"github.com/fakedplains/pokemon-localdex/internal/worker",
+	})
+	assertNoForbidden("./internal/source/...", []string{
+		"database/sql",
+		"gorm.io/gorm",
+		"github.com/fakedplains/pokemon-localdex/internal/store",
+		"github.com/fakedplains/pokemon-localdex/internal/service",
+		"github.com/fakedplains/pokemon-localdex/internal/datasync",
+		"github.com/fakedplains/pokemon-localdex/internal/battle",
+		"github.com/dop251/goja",
+	})
 }

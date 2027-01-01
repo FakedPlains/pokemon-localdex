@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -157,12 +158,19 @@ func (s *Store) FindMoveNameEn(ctx context.Context, id int, nameZh string) (stri
 
 // UpsertMove writes one move row using its canonical ID (row.ID > 0) or allocating
 // a stable unnumbered ID in [UnnumberedMoveIDBase, StubMoveIDBase) when row.ID <= 0.
+// When an official or unnumbered move promotes an older temporary/stub row of the same
+// name_zh, all logical foreign keys are migrated to the new ID before deleting the old row.
 func (s *Store) UpsertMove(ctx context.Context, row *MoveModel) (int, error) {
 	cp := *row
 	db := s.gdb.WithContext(ctx)
 	if cp.ID <= 0 {
 		var existing MoveModel
-		err := db.Select("id").Where("name_zh = ?", cp.NameZh).Order("id ASC").Take(&existing).Error
+		// Prefer reusing an existing canonical or unnumbered row; stubs (>= StubMoveIDBase)
+		// are promoted into a freshly allocated unnumbered ID below.
+		err := db.Select("id").
+			Where("name_zh = ? AND id < ?", cp.NameZh, StubMoveIDBase).
+			Order("id ASC").
+			Take(&existing).Error
 		if err == nil && existing.ID > 0 {
 			cp.ID = existing.ID
 		} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -204,8 +212,98 @@ func (s *Store) UpsertMove(ctx context.Context, row *MoveModel) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+
+	// Promote any temporary/stub rows matching name_zh when writing a higher-authority ID.
+	promoteFloor := 0
+	switch {
+	case cp.ID > 0 && cp.ID < UnnumberedMoveIDBase:
+		promoteFloor = UnnumberedMoveIDBase
+	case cp.ID >= UnnumberedMoveIDBase && cp.ID < StubMoveIDBase:
+		promoteFloor = StubMoveIDBase
+	}
+	if promoteFloor > 0 && cp.NameZh != "" {
+		if err := promoteTemporaryMoveIDs(db, cp.NameZh, cp.ID, promoteFloor); err != nil {
+			return 0, err
+		}
+	}
+
 	row.ID = cp.ID
 	return cp.ID, nil
+}
+
+// promoteTemporaryMoveIDs migrates all logical FK references from temporary/stub move rows
+// (>= minTempID) matching nameZh into targetID, then deletes the obsolete temporary rows.
+func promoteTemporaryMoveIDs(db *gorm.DB, nameZh string, targetID, minTempID int) error {
+	nameCands := []string{nameZh}
+	if fw := utils.ToFullwidthAlnum(nameZh); fw != nameZh {
+		nameCands = append(nameCands, fw)
+	}
+	var oldIDs []int
+	if err := db.Model(&MoveModel{}).
+		Where("name_zh IN ? AND id >= ? AND id != ?", nameCands, minTempID, targetID).
+		Pluck("id", &oldIDs).Error; err != nil {
+		return err
+	}
+	if len(oldIDs) == 0 {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, oldID := range oldIDs {
+			if err := tx.Exec(`UPDATE pokemon_moves SET move_id = ? WHERE move_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				DELETE FROM move_generation_records old
+				USING move_generation_records cur
+				WHERE old.move_id = ? AND cur.move_id = ?
+				  AND old.generation = cur.generation
+				  AND old.game_version_code = cur.game_version_code`, oldID, targetID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE move_generation_records SET move_id = ? WHERE move_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				DELETE FROM move_flags old
+				USING move_flags cur
+				WHERE old.move_id = ? AND cur.move_id = ? AND old.flag = cur.flag`, oldID, targetID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE move_flags SET move_id = ? WHERE move_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE move_battle_effects SET move_id = ? WHERE move_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				DELETE FROM field_effect_sources old
+				USING field_effect_sources cur
+				WHERE old.source_type = 2 AND cur.source_type = 2
+				  AND old.source_id = ? AND cur.source_id = ?
+				  AND old.field_effect_id = cur.field_effect_id
+				  AND old.trigger_method = cur.trigger_method
+				  AND COALESCE(old.condition_key, '') = COALESCE(cur.condition_key, '')`, oldID, targetID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE field_effect_sources SET source_id = ? WHERE source_type = 2 AND source_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				DELETE FROM champions_usage_moves old
+				USING champions_usage_moves cur
+				WHERE old.move_id = ? AND cur.move_id = ?
+				  AND old.usage_pokemon_id = cur.usage_pokemon_id`, oldID, targetID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE champions_usage_moves SET move_id = ? WHERE move_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("id = ?", oldID).Delete(&MoveModel{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) UpsertMoveGenerationRecords(ctx context.Context, moveID int, rows []GenerationRecordUpsert) error {
@@ -229,7 +327,7 @@ func (s *Store) EnsureMovesByNameZh(ctx context.Context, names []string) (map[st
 			seen[n] = struct{}{}
 			unique = append(unique, n)
 		}
-		for _, cand := range []string{n, toFullwidthAlnum(n)} {
+		for _, cand := range []string{n, utils.ToFullwidthAlnum(n)} {
 			if _, ok := querySeen[cand]; !ok {
 				querySeen[cand] = struct{}{}
 				queryNames = append(queryNames, cand)
@@ -258,7 +356,7 @@ func (s *Store) EnsureMovesByNameZh(ctx context.Context, names []string) (map[st
 	for _, n := range unique {
 		if id, ok := foundByName[n]; ok {
 			out[n] = id
-		} else if id, ok := foundByName[toFullwidthAlnum(n)]; ok {
+		} else if id, ok := foundByName[utils.ToFullwidthAlnum(n)]; ok {
 			out[n] = id
 		} else {
 			missing = append(missing, n)
@@ -289,22 +387,4 @@ func (s *Store) EnsureMovesByNameZh(ctx context.Context, names []string) (map[st
 		}
 	}
 	return out, nil
-}
-
-func toFullwidthAlnum(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		switch {
-		case r >= 'A' && r <= 'Z':
-			b.WriteRune(r - 'A' + 'Ａ')
-		case r >= 'a' && r <= 'z':
-			b.WriteRune(r - 'a' + 'ａ')
-		case r >= '0' && r <= '9':
-			b.WriteRune(r - '0' + '０')
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }

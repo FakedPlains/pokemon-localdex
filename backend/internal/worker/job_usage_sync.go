@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/pokechamdb"
+	"github.com/fakedplains/pokemon-localdex/internal/datasync"
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
-	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/fakedplains/pokemon-localdex/internal/source/pokechamdb"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -39,7 +39,7 @@ func defaultUsageSyncParams() usageSyncParams {
 }
 
 func (p usageSyncParams) Validate() error {
-	if _, err := service.ValidateUsageFormats(p.Formats); err != nil {
+	if _, err := datasync.ValidateUsageFormats(p.Formats); err != nil {
 		return err
 	}
 	if p.Limit < 0 {
@@ -162,7 +162,7 @@ func (m *usageSyncModule) Register(
 				p.RefreshRaw,
 				time.Duration(p.Interval*float64(time.Second)),
 			)
-			return service.NewUsageSync(st, src).Sync(ctx, service.UsageSyncRequest{
+			return datasync.NewUsageSync(st, src).Sync(ctx, datasync.UsageSyncRequest{
 				Season:  p.Season,
 				Formats: p.Formats,
 				Limit:   p.Limit,

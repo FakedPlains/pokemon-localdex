@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/wiki52poke"
+	"github.com/fakedplains/pokemon-localdex/internal/datasync"
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
-	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/fakedplains/pokemon-localdex/internal/source/wiki52poke"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -93,8 +93,8 @@ func (m *formItemSyncJobModule) Register(
 		Defaults:    func() formItemSyncJobParams { return defaults },
 		Validate:    formItemSyncJobParams.Validate,
 		Fn: func(ctx context.Context, p formItemSyncJobParams) (any, error) {
-			client := wiki52poke.NewCatalogClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
-			return service.NewFormItemSync(st, client).Sync(ctx, service.FormItemSyncRequest{
+			client := wiki52poke.NewClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
+			return datasync.NewFormItemSync(st, client).Sync(ctx, datasync.FormItemSyncRequest{
 				IncludeDerived: p.IncludeDerived,
 				DryRun:         p.DryRun,
 			})
@@ -187,8 +187,8 @@ func (m *evolutionSyncJobModule) Register(
 		Defaults:    func() evolutionSyncJobParams { return defaults },
 		Validate:    evolutionSyncJobParams.Validate,
 		Fn: func(ctx context.Context, p evolutionSyncJobParams) (any, error) {
-			client := wiki52poke.NewCatalogClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
-			return service.NewEvolutionSync(st, client).Sync(ctx, service.EvolutionSyncRequest{
+			client := wiki52poke.NewClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
+			return datasync.NewEvolutionSync(st, client).Sync(ctx, datasync.EvolutionSyncRequest{
 				DexNumbers:         p.DexNumbers,
 				Names:              p.Names,
 				StartDex:           p.StartDex,
@@ -292,8 +292,8 @@ func (m *learnsetSyncJobModule) Register(
 		Defaults:    func() learnsetSyncJobParams { return defaults },
 		Validate:    learnsetSyncJobParams.Validate,
 		Fn: func(ctx context.Context, p learnsetSyncJobParams) (any, error) {
-			client := wiki52poke.NewCatalogClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
-			return service.NewLearnsetSync(st, client).Sync(ctx, service.LearnsetSyncRequest{
+			client := wiki52poke.NewClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
+			return datasync.NewLearnsetSync(st, client).Sync(ctx, datasync.LearnsetSyncRequest{
 				DexNumbers:  p.DexNumbers,
 				Names:       p.Names,
 				StartDex:    p.StartDex,

@@ -23,9 +23,9 @@
 
 | 表名 | 核心职责 | 关键字段与约束 |
 | --- | --- | --- |
-| `pokemon` | 宝可梦物种主表（每物种 1 行） | `id`, `dex_number`, `name_zh`, `name_ja`, `name_en`, `category`, `height_m`, `weight_kg`, `introduced_generation`, `source_*`；索引：`dex_number`, `name_zh` |
-| `moves` | 招式主表 | `id`, `number`, `name_zh`, `name_ja`, `name_en`, `type_name`, `category`, `power`, `accuracy`, `pp`, `description`, `effect_detail`, `introduced_generation`；唯一约束 `(number, name_zh)` |
-| `abilities` | 特性主表 | `id`, `number`, `name_zh`, `name_ja`, `name_en`, `description`, `effect_detail`, `introduced_generation`；唯一约束 `(number, name_zh)` |
+| `pokemon` | 宝可梦物种主表（每物种 1 行） | `id`（全国图鉴编号 `1..N`，显式主键）, `name_zh`, `name_ja`, `name_en`, `category`, `height_m`, `weight_kg`, `introduced_generation`, `source_*`；索引：`name_zh`, `introduced_generation` |
+| `moves` | 招式主表 | `id`（官方招式编号 `1..N`；无编号招式 `10001..900000`；学习表占位 `>= 900001`；官方编号到达时原子转正迁移外键）, `name_zh`, `name_ja`, `name_en`, `type_name`, `category`, `power`, `accuracy`, `pp`, `description`, `effect_detail`, `introduced_generation`；索引：`name_zh`, `type_name` |
+| `abilities` | 特性主表 | `id`（官方特性编号 `1..N`；临时无编号特性 `>= 10001`；官方编号到达时原子转正迁移外键）, `name_zh`, `name_ja`, `name_en`, `description`, `effect_detail`, `introduced_generation`；索引：`name_zh` |
 | `items` | 道具主表 | `id`, `name_zh` (UNIQUE), `name_ja`, `name_en`, `category`, `effect_summary`, `effect_detail`, `introduced_generation`, `image_url` |
 
 ### 2.2 形态相关表（5 张，“形态优先”核心）

@@ -341,14 +341,6 @@ func (s *Store) FindDefaultTypeFormsByPokemonIDs(ctx context.Context, pokemonIDs
 	return out, nil
 }
 
-func (s *Store) ListAllFormsForResolve(ctx context.Context) ([]PokemonFormModel, error) {
-	var rows []PokemonFormModel
-	err := s.gdb.WithContext(ctx).
-		Select("id", "pokemon_id", "form_type", "name_zh", "display_name_zh", "name_en", "is_default").
-		Find(&rows).Error
-	return rows, err
-}
-
 func (s *Store) FindFormNameEnByID(ctx context.Context, formID int) (string, error) {
 	var f PokemonFormModel
 	err := s.gdb.WithContext(ctx).Select("name_en").Where("id = ?", formID).First(&f).Error

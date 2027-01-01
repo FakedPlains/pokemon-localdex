@@ -15,9 +15,9 @@
 | **了解全局架构 / 部署与网络调整** | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/architecture/deployment.md`](docs/architecture/deployment.md) | `Makefile`, `docker-compose.yml`, `deploy/`, `.github/` | 按涉及服务验证并同步更新 `deployment.md` |
 | **Schema / Store / Service 变更** | [`docs/architecture/database.md`](docs/architecture/database.md), [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) | `backend/schema/`, `backend/internal/store/`, `backend/internal/service/` | `make test-go` |
 | **API 路由 / 中间件 / 图片代理** | [`docs/architecture/api.md`](docs/architecture/api.md) | `backend/internal/api/`, `backend/internal/imageproxy/`, `backend/cmd/api/` | `make test-go` |
-| **Worker 定时任务 / 运维探针** | [`docs/architecture/worker.md`](docs/architecture/worker.md) | `backend/cmd/worker/`, `backend/internal/worker/`, `backend/internal/scheduler/` | `cd backend && go test -v ./internal/worker/... ./internal/scheduler/...` |
+| **Worker 定时任务 / 运维探针** | [`docs/architecture/worker.md`](docs/architecture/worker.md) | `backend/cmd/worker/`, `backend/internal/worker/`, `backend/internal/scheduler/`, `backend/internal/datasync/`, `backend/internal/source/` | `cd backend && go test -v ./internal/worker/... ./internal/scheduler/... ./internal/datasync/... ./internal/source/...` |
 | **伤害计算引擎 / Smogon Bundle** | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) | `backend/internal/battle/`, `scripts/build-smogon-bundle.mjs` | `cd backend && go test -v ./internal/battle/...` |
-| **Go 爬虫解析 / 写库 / 形态规则** | [`docs/architecture/crawler.md`](docs/architecture/crawler.md) | `backend/cmd/crawler/`, `backend/internal/crawler/` | 小范围 `--dry-run` + `cd backend && go test -v ./internal/crawler/...` |
+| **数据源解析 / 形态规则 / 原子同步** | [`docs/architecture/worker.md`](docs/architecture/worker.md), [`docs/architecture/database.md`](docs/architecture/database.md) | `backend/internal/source/`, `backend/internal/datasync/`, `backend/internal/store/` | `cd backend && go test -v ./internal/source/... ./internal/datasync/... ./internal/worker/...` |
 | **Web SPA 页面 / 组件 / 样式** | [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md), [`docs/architecture/api.md`](docs/architecture/api.md) | `frontend/web/`, `frontend/shared-types/` | `make build-web && make test-web`（UI 改动需浏览器核验） |
 | **微信小程序** | [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md), [`.claude/mvp/design-guide.md`](.claude/mvp/design-guide.md) | `frontend/miniprogram/` | `cd frontend && npm run build:weapp` |
 | **认领待办 / 修 Bug / 排期** | [`docs/backlog/INDEX.md`](docs/backlog/INDEX.md) | 按任务条目指定路径 | 按对应模块验证并更新 `docs/backlog/INDEX.md` |
@@ -28,18 +28,18 @@
 
 仓库采用**前后端独立目录结构**（`backend/` 为独立 Go 1.25+ 模块，`frontend/` 为独立 Node.js 22+ npm workspace）：
 
-- `backend/`：纯 Go 后端与爬虫模块
+- `backend/`：纯 Go 后端与后台同步模块
   - `backend/cmd/api`：纯 Go HTTP API 入口（Cobra，通过 `DATABASE_URL` 连接 PostgreSQL 16；**不托管前端静态资源**）。
   - `backend/cmd/worker`：独立后台定时任务服务薄入口（Cobra，解析全局配置并调用 `internal/worker.New`）。
-  - `backend/cmd/crawler`：一次性 Go 爬虫 CLI（Cobra + Colly + goquery，用于手动或按需采集 52Poké Wiki 与 pokechamdb.com）。
   - `backend/internal/api`：Gin 路由、HTTP 参数解析、CORS 白名单、Gzip、限流与 HTTP 入口转发（仅依赖 `internal/service` 及无领域/无 DB 的独立基础设施包如 `internal/imageproxy`，严禁导入 `internal/store` 或 `internal/battle`）。
   - `backend/internal/imageproxy`：独立的 52Poké 图片代理与缓存引擎（纯 Go 标准库，零 Gin/DB/领域依赖；提供 URL 规范化、位图魔数检测、单飞并发信号量、流式磁盘伪 LRU 缓存与有界内存负缓存）。
-  - `backend/internal/worker`：定时任务应用装配与插件注册层（`worker.go`、`module.go`、`job_*.go`，支持 `jobs.json` 声明式配置，与 `internal/api` 对称）。
-  - `backend/internal/scheduler`：通用多任务 Cron 调度器与运维探针 HTTP 层（`robfig/cron/v3`，按任务独立单飞锁、`/healthz` `/status` `POST /trigger[/{job}]`、优雅停机，零业务耦合）。
-  - `backend/internal/service`：业务逻辑、跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析、使用率同步及伤害计算参数组装/攻守速算（单向依赖 `internal/store` 与 `internal/battle`）。
-  - `backend/internal/store`：纯单表 GORM ORM 模型与原子查询层（PostgreSQL 16，全链路锁定 `Asia/Shanghai` 时区，零跨模型调用、零 `internal/battle` 依赖）。
+  - `backend/internal/worker`：定时任务应用装配与插件注册层（`worker.go`、`module.go`、`job_*.go`，支持 `jobs.json` 声明式配置，内置 8 个单实体原子同步任务、`dex-sync-pipeline`、`champions-season-sync`、`champions-regulation-sync`、`usage-sync` 共 12 个任务；单向依赖 `internal/scheduler`、`internal/datasync`、`internal/source`，严禁导入 `internal/service` 或 `internal/battle`）。
+  - `backend/internal/scheduler`：通用多任务 Cron 调度器与运维探针 HTTP 层（`robfig/cron/v3`，支持无 Cron 手动任务、按任务独立单飞锁、`RunJobSync` 同步编排、`/healthz` `/status` `POST /trigger[/{job}]` 与优雅停机，零业务耦合）。
+  - `backend/internal/datasync`：数据同步应用层（8 类单实体原子同步、Champions 赛季/赛制/道具同步及 pokechamdb 使用率同步与名称解析；单向依赖 `internal/store`、`internal/source/*` 与 `internal/utils`，严禁导入 `internal/battle` / `internal/service` / `internal/api`）。
+  - `backend/internal/service`：在线读/算业务服务层（跨表内存组装、DTO 映射、全局搜索、Showdown 名称解析及伤害计算参数组装/攻守速算；单向依赖 `internal/store` 与 `internal/battle`，严禁导入 `internal/datasync` 或 `internal/source/*`）。
+  - `backend/internal/store`：纯单表 GORM ORM 模型与原子查询/写库层（PostgreSQL 16，全链路锁定 `Asia/Shanghai` 时区，零跨模型调用、零 `internal/battle` 依赖）。
   - `backend/internal/battle`：纯 Goja JS 伤害计算执行引擎（内嵌 `goja` + `//go:embed smogon_bundle.js` + 有界 VM 池，零业务组装与存储依赖）。
-  - `backend/internal/crawler`：四层爬虫实现（基础工具 / 解析层 / 写库层 / `source/pokechamdb` / `form_name_rules.json`）。
+  - `backend/internal/source`：零 DB 外部数据源抓取与纯 HTML/JSON 解析层（`snapshot` 通用磁盘快照/限速/解压客户端、`wiki52poke` 解析器与 `form_name_rules.json`、`pokechamdb` 使用率快照客户端；严禁导入 `database/sql`、`gorm`、`internal/store`、`internal/service`、`internal/datasync` 或 `internal/battle`）。
   - `backend/schema/`：DDL 唯一真实来源（`schema.postgres.sql` + `migrations/`，共 34 张表）。
 - `frontend/`：前端 npm workspace
   - `frontend/web`：React 18 + Vite Web SPA（输出 `frontend/dist/`）。
@@ -55,13 +55,16 @@
 - **先出方案、再动手**：每次需要进行功能开发、Bug 修复、重构或任何代码修改之前，必须先完成必要调研（含相关文档、backlog、公共方法登记与 GitNexus 影响面分析），针对要更改或实现的内容输出一份清晰的**技术方案**并向用户确认，获得明确同意后方可开始修改代码。
 - **严禁直接改代码**：在用户确认技术方案之前，严禁直接编辑源码或执行实质性代码变更。
 - **技术方案要点**：应涵盖改动目标与范围、涉及的文件/模块与关键设计、数据/接口兼容性与影响面，以及验证方式；如存在多种实现方案或权衡点，需同步说明并给出推荐选项。
-- **第一性原理思考，拒绝教条套用旧规范**：制定架构与代码设计方案时，须**先跳出既有文档的惯性束缚，结合当前项目真实体量、依赖方向与工程合理性独立判断**，不得死板套用已过时或不适用于现状的约定。除安全、正确性与依赖锁定等硬底线（如密钥安全、参数化查询、爬虫 DML-only、React 18 锁定、先确认后改代码）不可突破外，若发现 `AGENTS.md` 或 `docs/rules/` 中的结构/分层约定已落后于架构演进，应在技术方案中**主动指出问题并给出更优方案**，经用户确认后在同一改动内同步更新规范文档，让规则随代码架构持续演进（细则见 [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) 第四节）。
+- **第一性原理思考，拒绝教条套用旧规范**：制定架构与代码设计方案时，须**先跳出既有文档的惯性束缚，结合当前项目真实体量、依赖方向与工程合理性独立判断**，不得死板套用已过时或不适用于现状的约定。除安全、正确性与依赖锁定等硬底线（如密钥安全、参数化查询、同步任务 DML-only、React 18 锁定、先确认后改代码）不可突破外，若发现 `AGENTS.md` 或 `docs/rules/` 中的结构/分层约定已落后于架构演进，应在技术方案中**主动指出问题并给出更优方案**，经用户确认后在同一改动内同步更新规范文档，让规则随代码架构持续演进（细则见 [`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) 第四节）。
 
 ### 1. 职责边界红线
-- 后端严格遵守单向分层：入口组合根（`cmd/api` / `cmd/worker`）→ 传输/运行时壳（`internal/api` / `internal/worker`）→ 领域服务层（`internal/service`）与无领域/无 DB 的独立基础设施引擎（如 `internal/imageproxy`、`internal/scheduler`）→ 持久化与纯计算层（`internal/store` & `internal/battle`）。不得把 SQL 查询、`internal/store` 或 `internal/battle` 引入 `backend/internal/api`；不得在 `backend/internal/store` 中做跨模型组装或引入 `internal/battle` / `internal/service`。
+- 后端严格遵守双入口物理隔离与单向分层：
+  - **API 读/算链路**：`cmd/api` → `internal/api`（含独立无 DB `internal/imageproxy`）→ `internal/service` → `internal/store` & `internal/battle`（严禁引入 `internal/datasync`、`internal/source/*` 或 `internal/scheduler`）。
+  - **Worker 同步链路**：`cmd/worker` → `internal/worker` → `internal/scheduler` + `internal/datasync` → `internal/store` & `internal/source/*`（物理零导入 `internal/battle` / Goja / `internal/service` / `internal/api`，由单测 `TestBinaryDependencyBoundaries` 静态守护，守住 1C1G 内存预算）。
+  - 不得把 SQL 查询、`internal/store` 或 `internal/battle` 引入 `backend/internal/api`；不得在 `backend/internal/store` 中做跨模型组装或引入 `internal/battle` / `internal/service` / `internal/datasync`。
 - 不得让 `backend/internal/battle` 直接依赖 SQL、HTTP 或磁盘 I/O；只负责与内嵌 JS 引擎交互，对外入口为 `battle.Eval` / `battle.EvalBatch`（参数组装与 ID 解析收口在 `internal/service/battle.go`）。
 - 不得让前端直接访问数据库；Web 请求必须走 `frontend/web/src/utils/api.ts`（`unifiedApi`），小程序必须走 `frontend/miniprogram/src/utils/api.js`。
-- 爬虫严格保持四层隔离：Parser 不写库，Upsert 不解析 HTML，CLI 负责串联管道。
+- 数据同步严格保持四层单向依赖：`backend/internal/source/*` 只做外部抓取与纯 HTML/JSON 解析（零 `database/sql`/`gorm`/`internal/store`/`internal/datasync`/`internal/service` 依赖），`backend/internal/store` 只做纯单表 GORM DML-only Upsert，`backend/internal/datasync` 负责单实体原子同步与 Champions/使用率同步编排，`backend/internal/worker` 负责任务装配与 `RunJobSync` 调度编排。
 
 ### 2. 依赖版本锁定红线
 - **React 固定为 18.3.1**，严禁升级到 React 19（Taro 4.2.0 依赖 `react-reconciler@0.29.x`）。
@@ -71,16 +74,16 @@
 
 ### 3. 数据模型与查询红线
 - **形态优先**：宝可梦属性、种族值、特性、图片挂在 `pokemon_forms` 及其子表；默认形态 `form_type = "default"`（运行时不做字符串模式匹配）；Web 展示层必须通过 `resolvePokemonDisplayVariant()` 解析展示数据。
-- **世代/版本快照查询**：形态子表（`pokemon_form_{stats,types,abilities}`）与 `*_generation_records`、`pokemon_moves` 统一使用 `(generation, game_version_code)` 非空组合键（`0`=默认/初始基准、`1..N`=自第 N 世代起生效、`99`=Champions 专属口径、`game_version_code=''` 为主系列跨版本通用）；查主系列最新取 `game_version_code='' AND generation < 99` 中最大 `generation`，避免被历史行或 Champions/特定版本覆盖行污染。战斗/场地多规则明细表暂保留 `generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)`。
+- **世代/版本快照查询**：形态子表（`pokemon_form_{stats,types,abilities}`）与 `*_generation_records` 统一使用 `(generation, game_version_code)` 非空组合键（`0`=默认/初始基准、`1..N`=自第 N 世代起生效、`99`=Champions 专属口径、`game_version_code=''` 为主系列跨版本通用；`pokemon_moves.game_version_code` 暂仍可空并按 `COALESCE(game_version_code, '')` 去重，归口 `DATA-05` 统一治理）；查主系列最新取 `game_version_code='' AND generation < 99` 中最大 `generation`，避免被历史行或 Champions/特定版本覆盖行污染。战斗/场地多规则明细表暂保留 `generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)`。
 - **ID 优先**：持久引用与 API 请求优先使用数据库数字 ID（形态 `formId` -> `pokemonId` 默认形态 -> 中文名 fallback；实体 `id` -> 中文名 fallback）。招式表请求必须用 `formId` 参数。
 - **单表 SQL、批量查询优先与内存组装规范**：`backend/internal/store` 按模型边界拆分纯单表 GORM 模型与原子查询（含分批 `IN (...)` 与 `positionByID` 优化），避免复杂 `JOIN` / `EXISTS` 子查询；**数据库查询层面凡能合并的查询一律优先合并为批量查询**（如按 ID/键集合分批 `IN (...)` 一次取回），严禁循环单查（N+1）或将可合并的同表查询拆成多次 DB 往返；跨表关联组装、排序、过滤与 DTO 映射统一在 `backend/internal/service` 完成。
-- **Schema 修改 5 步同步**：`backend/schema/schema.postgres.sql`（及增量 `migrations/`）→ `backend/internal/store/` 与 `backend/internal/service/` 对应领域文件 → `frontend/shared-types/src/` → `backend/internal/crawler/upsert_*.go` → 文档与多端调用。
+- **Schema 修改 5 步同步**：`backend/schema/schema.postgres.sql`（及增量 `migrations/`）→ `backend/internal/store/`、`backend/internal/service/`（读/算）与 `backend/internal/datasync/`（同步）对应文件 → `frontend/shared-types/src/` → `backend/internal/source/` 解析适配（如有外部字段变更）→ 文档与多端调用。
 
-### 4. 数据源与爬虫红线
+### 4. 数据源与同步红线
 - 仅使用两个已接入数据源：**52Poké Wiki**（主数据）与 **pokechamdb.com**（Champions 使用率），不引入未审批第三方数据源或手写权威数据。
-- **DML-only 写库**：`backend/schema/` 是唯一 DDL 来源；爬虫写库层严禁 `CREATE/DROP/ALTER TABLE` 或清表，仅执行增量 upsert，严禁对需更新记录使用 `INSERT OR IGNORE`。
-- `upsertPokemonFormsTx` 保留已有非空 `name_en` 不被空值覆盖；形态英文名与 `form_type` 规则以 `backend/internal/crawler/form_name_rules.json` 为唯一来源，由 Go 爬虫 `//go:embed` 读取。
-- 禁止随意运行全量爬虫 `go run ./cmd/crawler all`；开发验证优先使用 `--dry-run`、`--limit`、`--pokemon`、`--name`。
+- **DML-only 写库**：`backend/schema/` 是唯一 DDL 来源；同步写库层严禁 `CREATE/DROP/ALTER TABLE` 或清表，仅执行增量 upsert，严禁对需更新记录使用 `INSERT OR IGNORE`。
+- `store.UpsertPokemonForms` 保留已有非空 `name_en` 不被空值覆盖；形态英文名与 `form_type` 规则以 `backend/internal/source/wiki52poke/form_name_rules.json` 为唯一来源，由 `//go:embed` 读取。
+- 禁止随意对生产库触发无限制全量同步（如不带过滤的 `dex-sync-pipeline` 写库）；开发验证优先使用 `dryRun: true`、`names`/`pokemon` 定向过滤或 `limit` 限流。
 
 ### 5. API、Web 与小程序红线
 - **统一 JSON 响应信封与全 200 状态码模式**：API 路由同时挂载 `/` 与 `/api`。除二进制流（`/image-proxy`）及健康探针（`/health`）外，所有接口（含未知路由、入参校验失败、业务异常与系统异常）统一返回 **HTTP `200`** 与固定三字段信封 `{"code": 0, "msg": "success", "data": ...}`：
@@ -153,14 +156,14 @@ make dev-worker       # 启动 Go Worker (:3031, 连接 DATABASE_URL)
 make dev-web          # 启动 Web Vite (:5173, 代理 /api -> :3030)
 
 # 编译与测试
-make build-api && make build-worker && make build-crawler
+make build-api && make build-worker
 make build-web
 make test-go          # cd backend && go test -v ./...
 make test-web         # cd frontend && npm run check:web:type && npm run check:web:unit
 cd frontend && npm run build:weapp
 
-# 爬虫小范围调试（需指定 DATABASE_URL）
-cd backend && go run ./cmd/crawler --dry-run pokemon --pokemon 皮卡丘
+# 后台同步任务小范围干跑（启动 make dev-worker 后通过探针触发，dryRun 不写库）
+curl -X POST http://127.0.0.1:3031/trigger/pokemon-sync -H "Content-Type: application/json" -d '{"names":["皮卡丘"],"dryRun":true}'
 
 # Smogon 伤害计算库打包（仅在升级 @fakedplains/smogon-calc 时执行）
 make build-smogon-bundle

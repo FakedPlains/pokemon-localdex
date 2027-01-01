@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 func openTestService(t *testing.T) *Service {
@@ -318,12 +319,12 @@ func TestServiceAgainstPostgres(t *testing.T) {
 		t.Fatalf("expected ListPokemon(table) first item to include image, stats & abilities: err=%v item=%+v", err, listRes.Items)
 	}
 
-	// Verify natureDefs fix for 慢吞吞 (+SpA/-Def) and 马虎 (+SpA/-SpD)
-	mild := natureDefs[17]
+	// Verify utils.NatureDefs fix for 慢吞吞 (+SpA/-Def) and 马虎 (+SpA/-SpD)
+	mild := utils.NatureDefs[17]
 	if mild.NameZh != "慢吞吞" || mild.UpStatID != 4 || mild.DownStatID != 3 {
 		t.Fatalf("unexpected 慢吞吞 nature def: %+v", mild)
 	}
-	rash := natureDefs[19]
+	rash := utils.NatureDefs[19]
 	if rash.NameZh != "马虎" || rash.UpStatID != 4 || rash.DownStatID != 5 {
 		t.Fatalf("unexpected 马虎 nature def: %+v", rash)
 	}

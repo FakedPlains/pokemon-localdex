@@ -1,7 +1,7 @@
 # Worker 接口约定
 
-> **权威来源**：探针 HTTP 以 `backend/internal/scheduler/scheduler.go` 为准；任务名、参数与执行结果以 `backend/internal/worker/job_*.go` 及 `backend/internal/service/*_sync.go` 的 JSON tag 为准。
-> 爬虫 CLI 与 Worker 共享同一套同步服务，CLI 参数见 [`crawler.md`](./crawler.md)。部署与 `jobs.json` 落盘见 [`overview.md`](./overview.md) 与 `deploy/worker/`。
+> **权威来源**：探针 HTTP 以 `backend/internal/scheduler/scheduler.go` 为准；任务名、参数与执行结果以 `backend/internal/worker/job_*.go` 及 `backend/internal/datasync/*.go` 的 JSON tag 为准。
+> 数据源抓取与纯 HTML/JSON 解析位于 `backend/internal/source/{snapshot,wiki52poke,pokechamdb}`（零 DB/零同步层依赖），历史一次性爬虫 CLI 已废弃归档至 [`crawler-legacy.md`](../archive/crawler-legacy.md)。部署与 `jobs.json` 落盘见 [`overview.md`](./overview.md) 与 `deploy/worker/`。
 
 Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对外只暴露运维探针：健康检查、任务状态、手动触发。业务数据仍由 [HTTP API](./api.md) 读取。
 
@@ -172,7 +172,7 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
    - Layer 0 基础词典：`ability-sync`、`item-sync`、`move-sync`、`field-effect-sync`
    - Layer 1 物种与形态：`pokemon-sync`
    - Layer 2 衍生关联：`form-item-sync`、`evolution-sync`、`learnset-sync`
-3. **顺序编排流水线任务**：`catalog-pipeline`（默认 `enabled: true`、`schedule: ""`），通过 `scheduler.RunJobSync` 按外键依赖拓扑依次调度上述原子任务，复用各自单飞锁并实时刷新各自 `lastRun`。
+3. **顺序编排流水线任务**：`dex-sync-pipeline`（默认 `enabled: true`、`schedule: ""`），通过 `scheduler.RunJobSync` 按外键依赖拓扑依次调度上述原子任务，复用各自单飞锁并实时刷新各自 `lastRun`。
 
 两个 Champions 任务共用基础窗口 params（`leadDays`/`ignoreWindow`/`force`/`dryRun`/`refreshRaw`/`interval`），范围由任务名固定。`ignoreWindow` 省略时：`manual` 触发视为 `true`，`cron` / `startup` 视为 `false`。原始快照目录都是 `<WORKER_RAW_DIR>/wiki52poke`。
 
@@ -297,13 +297,13 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 
 全部默认 `enabled: true`、`schedule: ""`（仅手动或流水线触发），原始快照目录 `<WORKER_RAW_DIR>/wiki52poke`：
 
-- **词典类（`ability-sync` / `item-sync` / `move-sync` / `field-effect-sync`）**：params 为 `mode`（`missing`/`targeted`/`all`）、`names`、`refreshGen`、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `CatalogEntitySyncSummary`。
+- **词典类（`ability-sync` / `item-sync` / `move-sync` / `field-effect-sync`）**：params 为 `mode`（`missing`/`targeted`/`all`）、`names`、`refreshGen`、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `EntitySyncSummary`。
 - **`pokemon-sync`**：params 为 `mode`、`dexNumbers`、`names`、`startDex`、`endDex`、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `PokemonSyncSummary`（含 `formsUpserted` 与 `unknownAbilities`）。
 - **`form-item-sync`**：params 为 `includeDerived`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`；返回 `FormItemSyncSummary`。
-- **`evolution-sync`**：params 为 `dexNumbers`、`names`、`startDex`、`endDex`、`limit`、`includeFormChanges`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`；返回 `EvolutionSyncSummary`。
+- **`evolution-sync`**：params 为 `dexNumbers`、`names`、`startDex`、`endDex`、`limit`、`includeFormChanges`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`；返回 `EvolutionSyncSummary`（含 `skippedEmpty`，当上游解析为空时保护库内已有进化链不被清空，且链替换在单事务 `WithTx` 内原子执行）。
 - **`learnset-sync`**：params 为 `dexNumbers`、`names`、`startDex`、`endDex`、`generations`（默认 `[99]`）、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `LearnsetSyncSummary`。
 
-### 3.5 `catalog-pipeline`（通用顺序编排任务）
+### 3.5 `dex-sync-pipeline`（通用顺序编排任务）
 
 面向新世代发布（如 Gen 10）或按需多步补全。默认 `enabled: true`、`schedule: ""`。
 
@@ -311,7 +311,7 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 
 **params**：`mode`（默认 `missing`）、`steps`（可选步骤白名单子集）、`includeFieldEffects`、`dexNumbers`、`names`、`startDex`、`endDex`、`refreshGen`、`generations`（默认 `[99]`）、`limit`、`stopOnError`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`。
 
-**`lastRun.result`**：`CatalogPipelineSummary`（`dryRun?`、`mode`、`steps: PipelineStepResult[]`）。
+**`lastRun.result`**：`DexSyncPipelineSummary`（`dryRun?`、`mode`、`steps: PipelineStepResult[]`）。
 
 ---
 
@@ -326,7 +326,7 @@ curl -s http://127.0.0.1:3031/status
 手动演练第十世代全流程编排（不写库）：
 
 ```bash
-curl -s -X POST http://127.0.0.1:3031/trigger/catalog-pipeline \
+curl -s -X POST http://127.0.0.1:3031/trigger/dex-sync-pipeline \
   -H "Authorization: Bearer $WORKER_TRIGGER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"mode":"missing","startDex":1026,"refreshGen":10,"generations":[10],"dryRun":true}'

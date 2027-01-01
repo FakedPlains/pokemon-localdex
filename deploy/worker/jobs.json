@@ -73,7 +73,7 @@
         "refreshRaw": true
       }
     },
-    "catalog-pipeline": {
+    "dex-sync-pipeline": {
       "enabled": true,
       "schedule": "",
       "runOnStart": false,

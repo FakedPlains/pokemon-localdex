@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/wiki52poke"
+	"github.com/fakedplains/pokemon-localdex/internal/datasync"
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
-	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/fakedplains/pokemon-localdex/internal/source/wiki52poke"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -118,8 +118,8 @@ func (m *pokemonSyncJobModule) Register(
 		Defaults:    func() pokemonSyncJobParams { return defaults },
 		Validate:    pokemonSyncJobParams.Validate,
 		Fn: func(ctx context.Context, p pokemonSyncJobParams) (any, error) {
-			client := wiki52poke.NewCatalogClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
-			return service.NewPokemonSync(st, client).Sync(ctx, service.PokemonSyncRequest{
+			client := wiki52poke.NewClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
+			return datasync.NewPokemonSync(st, client).Sync(ctx, datasync.PokemonSyncRequest{
 				Mode:       p.Mode,
 				DexNumbers: p.DexNumbers,
 				Names:      p.Names,

@@ -234,10 +234,14 @@ export const GAME_VERSIONS: Array<[string, string, number]> = [
   ["CHAMP", "冠军", 99],
 ];
 
-/** 版本代码到中文名的映射 */
-export const GAME_VERSION_NAMES: Map<string, string> = new Map(
-  GAME_VERSIONS.map(([code, nameZh]) => [code, nameZh])
-);
+/** 版本代码到中文名的映射（含历史/别名代码兼容，不改变 GAME_VERSIONS 下拉顺序） */
+export const GAME_VERSION_NAMES: Map<string, string> = new Map([
+  ...GAME_VERSIONS.map(([code, nameZh]): [string, string] => [code, nameZh]),
+  ["RB", "红/绿/蓝"],
+  ["RBG", "红/绿/蓝"],
+  ["LGPE", "Let's Go 皮卡丘/伊布"],
+  ["SV-DLC", "朱/紫 零之秘宝"],
+]);
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 学习方式 (Learn Methods)

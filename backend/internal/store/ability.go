@@ -181,6 +181,8 @@ func (s *Store) BatchFindAbilityIDsByNameZh(ctx context.Context, names []string)
 
 // UpsertAbility writes one ability row using its canonical ID (row.ID > 0) or allocating
 // a stable unnumbered ID >= UnnumberedAbilityIDBase when row.ID <= 0.
+// When an official numbered ability promotes an older unnumbered row (>= UnnumberedAbilityIDBase)
+// of the same name_zh, all logical foreign keys are migrated before deleting the old row.
 func (s *Store) UpsertAbility(ctx context.Context, row *AbilityModel) (int, error) {
 	cp := *row
 	db := s.gdb.WithContext(ctx)
@@ -223,8 +225,77 @@ func (s *Store) UpsertAbility(ctx context.Context, row *AbilityModel) (int, erro
 	if err != nil {
 		return 0, err
 	}
+
+	if cp.ID > 0 && cp.ID < UnnumberedAbilityIDBase && cp.NameZh != "" {
+		if err := promoteTemporaryAbilityIDs(db, cp.NameZh, cp.ID); err != nil {
+			return 0, err
+		}
+	}
+
 	row.ID = cp.ID
 	return cp.ID, nil
+}
+
+// promoteTemporaryAbilityIDs migrates all logical FK references from unnumbered ability rows
+// (>= UnnumberedAbilityIDBase) matching nameZh into targetID, then deletes the old rows.
+func promoteTemporaryAbilityIDs(db *gorm.DB, nameZh string, targetID int) error {
+	var oldIDs []int
+	if err := db.Model(&AbilityModel{}).
+		Where("name_zh = ? AND id >= ? AND id != ?", nameZh, UnnumberedAbilityIDBase, targetID).
+		Pluck("id", &oldIDs).Error; err != nil {
+		return err
+	}
+	if len(oldIDs) == 0 {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, oldID := range oldIDs {
+			if err := tx.Exec(`UPDATE pokemon_form_abilities SET ability_id = ? WHERE ability_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				DELETE FROM ability_generation_records old
+				USING ability_generation_records cur
+				WHERE old.ability_id = ? AND cur.ability_id = ?
+				  AND old.generation = cur.generation
+				  AND old.game_version_code = cur.game_version_code`, oldID, targetID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE ability_generation_records SET ability_id = ? WHERE ability_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE ability_battle_effects SET ability_id = ? WHERE ability_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				DELETE FROM field_effect_sources old
+				USING field_effect_sources cur
+				WHERE old.source_type = 1 AND cur.source_type = 1
+				  AND old.source_id = ? AND cur.source_id = ?
+				  AND old.field_effect_id = cur.field_effect_id
+				  AND old.trigger_method = cur.trigger_method
+				  AND COALESCE(old.condition_key, '') = COALESCE(cur.condition_key, '')`, oldID, targetID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE field_effect_sources SET source_id = ? WHERE source_type = 1 AND source_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				DELETE FROM champions_usage_abilities old
+				USING champions_usage_abilities cur
+				WHERE old.ability_id = ? AND cur.ability_id = ?
+				  AND old.usage_pokemon_id = cur.usage_pokemon_id`, oldID, targetID).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE champions_usage_abilities SET ability_id = ? WHERE ability_id = ?`, targetID, oldID).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("id = ?", oldID).Delete(&AbilityModel{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) UpsertAbilityGenerationRecords(ctx context.Context, abilityID int, rows []GenerationRecordUpsert) error {

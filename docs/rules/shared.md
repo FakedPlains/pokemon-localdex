@@ -23,10 +23,14 @@
 | `FormatShanghaiRFC3339Ptr` | `timezone.go` | 同上；`nil` 或零值返回空字符串 |
 | `NormalizeTimePtrShanghai` | `timezone.go` | 指针时间归一到上海；空指针原样返回 |
 | `ParseTimestampShanghai` | `timezone.go` | 解析日期或时间字符串，结果落在上海时区 |
-| `IsPostgresDSN` | `dsn.go` | 判断字符串是否为 PostgreSQL URL 或 keyword DSN。`store.IsPostgresDSN`、`crawler.IsPostgresTarget` 都转调它 |
+| `IsPostgresDSN` | `dsn.go` | 判断字符串是否为 PostgreSQL URL 或 keyword DSN。`store.IsPostgresDSN` 转调它 |
 | `RedactDSN` | `dsn.go` | 日志里打连接串前去掉密码 |
+| `NormalizeGameVersionCode` | `game_version.go` | 将游戏版本代码归一为全站标准大写口径（兼容历史小写/别名如 `lgpe→LPLE`、`sv-dlc→SVT`、`pt→Pt`） |
+| `GameVersionDisplayName` | `game_version.go` | 版本代码（如 `SV`/`LPLE`/`CHAMP`）→ 标准中文展示名；未知代码原样返回 |
+| `ToFullwidthAlnum` | `game_version.go` | 半角 ASCII 字母数字转全角，供 `store`/`wiki52poke`/`datasync` 匹配 52Poké 标题与招式/道具名 |
+| `NatureDefs` / `ResolveNatureID` | `game_version.go` | 25 种规范性格表（与 `frontend/shared-types` 1:1 对齐）及中/英/日性格名 → 规范 ID (`1..25`) 解析，供 `service` 与 `datasync` 共用 |
 
-数据库入口：`store.Open` 给 API / Worker；`crawler.OpenDB` 给爬虫 CLI。不要在业务包里直接 `sql.Open`。
+数据库入口：`store.Open` 统一供 API 与 Worker 使用。不要在业务包里直接 `sql.Open`。
 
 ---
 
@@ -47,11 +51,11 @@
 
 ---
 
-## 三、Service 组装与同步（`backend/internal/service`）
+## 三、在线读/算服务（`backend/internal/service`）与数据同步服务（`backend/internal/datasync`）
 
-跨表数据在 service 内存里组装。已有的按 ID 批量映射不要在新接口里再查一遍。
+跨表数据在 `service` 内存里组装，离线/定时数据同步收口在独立的 `datasync` 包（不引入 `internal/battle` / Goja）。已有的按 ID 批量映射不要在新接口里再查一遍。
 
-### 3.1 批量映射（`pokemon.go`、`service.go`）
+### 3.1 在线读/算批量映射（`service/pokemon.go`、`service/service.go`、`service/champions*.go`）
 
 | 名称 | 说明 |
 | --- | --- |
@@ -65,32 +69,33 @@
 | `officialImagesMap` | 形态官图 `ImageAsset` |
 | `abilityDescriptionsMap` | 特性 ID → 描述 |
 | `itemMapByID` | 道具 ID → 名称与图片 |
-| `gameVersionDisplayName` | 版本代码（如 `sv`）→ 中文名；未知代码原样返回 |
+| `gameVersionDisplayName` | 转调 `utils.GameVersionDisplayName`（版本代码 → 中文名） |
 | `derefStr` | `*string` 转字符串，`nil` 为空串 |
 | `buildSourceMetaPtr` | 三个来源字段都空时返回 `nil`，否则组装 `SourceMeta` |
 | `mapGenerationRecords` | Store 世代行 → API 的 `GenerationRecord`，并填版本中文名 |
 | `canonicalCatalogNumber` | 主键 `< 10000` 时作为图鉴编号；极巨招式等合成 ID 返回 `nil` |
 | `paginateSlice` | 对已在内存中的切片做 `offset`/`limit`，产出 `HasMore` |
+| `FormatChampionsPeriodText` | `champions.go`：由 `start_at`/`end_at` 生成中文赛季区间；10:00 与 23:59 显示到日，其余显示到分钟 |
+| `ResolveNatureID` | `champions_usage.go`：转调 `utils.ResolveNatureID`（中/英/日性格名 → ID `1..25`） |
 
-### 3.2 Champions 与使用率
+### 3.2 数据同步服务与解析工具（`backend/internal/datasync`）
 
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
-| `FormatChampionsPeriodText` | `champions.go` | 由 `start_at`/`end_at` 生成中文赛季区间；10:00 与 23:59 显示到日，其余显示到分钟 |
-| `ResolveNatureID` | `champions_usage.go` | 性格中文、英文或日文名 → 性格 ID |
-| `ParseUsageFormats` | `usage_sync.go` | 宽松解析 `single`/`double`/`tournament`/`all`；未知片段会被丢掉 |
-| `ValidateUsageFormats` | `usage_sync.go` | 同上，但未知片段返回错误。Worker 参数校验用这个 |
-| `ParseUsageSeasons` | `usage_sync.go` | 把逗号分隔的 `season` 与 `seasons` 数组合并成赛季代码列表；`seasons` 非空时优先 |
-| `ValidateChampionsSyncScopes` | `champions_sync.go` | 校验 `seasons`/`regulations`/`items`/`all`；空字符串视为全部 |
-| `AbilitySyncService` / `ItemSyncService` / `MoveSyncService` / `FieldEffectSyncService` / `PokemonSyncService` / `FormItemSyncService` / `EvolutionSyncService` / `LearnsetSyncService` | `sync_*.go` | 8 个单一职责原子增量同步服务（各自消费窄 `*Source` 与 `*SyncRepo` 接口，零 `internal/crawler` 依赖），供 Worker 独立任务与流水线按依赖拓扑编排调用 |
+| `ParseUsageFormats` | `usage_sync_helpers.go` | 宽松解析 `single`/`double`/`all`；未知片段会被丢掉 |
+| `ValidateUsageFormats` | `usage_sync_helpers.go` | 同上，但未知片段返回错误。Worker 参数校验用这个 |
+| `ParseUsageSeasons` | `usage_sync_helpers.go` | 解析逗号分隔的赛季代码列表（去重保序），空输入默认 `["latest"]` |
+| `ValidateChampionsSyncScopes` | `champions_sync_helpers.go` | 校验 `seasons`/`regulations`/`items`/`all`；空字符串视为全部 |
+| `AbilitySyncService` / `ItemSyncService` / `MoveSyncService` / `FieldEffectSyncService` / `PokemonSyncService` / `FormItemSyncService` / `EvolutionSyncService` / `LearnsetSyncService` | `sync_*.go` | 8 个单一职责原子增量同步服务（直接消费 `wiki52poke` 领域模型，支持占位/无编号招式与特性自动转正、进化链空解析保护与多回退招式页签合并），供 Worker 独立任务与流水线按依赖拓扑编排调用 |
+| `ChampionsSyncService` / `ChampionsSeasonSyncService` / `UsageSyncService` | `champions*_sync.go`、`usage_sync.go` | Champions 赛制/道具/赛季与 pokechamdb 使用率增量同步服务（`usage_resolver.go` 复用 `wiki52poke.EnKey`/`JaKey` 与 `utils.ToFullwidthAlnum`/`ResolveNatureID` 并内置中文别名表） |
 
 ---
 
-## 四、爬虫共用解析（`backend/internal/crawler`）
+## 四、外部数据源共用解析与快照（`backend/internal/source`）
 
-Parser 之间共用文本、URL 和形态名规则。新解析逻辑先调用这些，不要在单个 parser 里再写一套清洗。
+数据源层严禁导入 `database/sql` / `gorm` / `internal/store`。Parser 之间共用 `wiki52poke` 文本、URL 和形态名规则，以及 `snapshot` 通用磁盘快照/限速客户端。新解析逻辑先调用这些，不要在单个 parser 里再写一套清洗。
 
-### 4.1 文本（`text.go`）
+### 4.1 文本（`wiki52poke/text.go`）
 
 | 名称 | 说明 |
 | --- | --- |
@@ -107,7 +112,7 @@ Parser 之间共用文本、URL 和形态名规则。新解析逻辑先调用这
 | `ToFullwidthAlnum` | 半角字母数字转全角，对齐 Wiki 标题 |
 | `EnKey` / `JaKey` | 英文、日文名归一成比较用键（去空格、撇号、标点） |
 
-### 4.2 页面 URL（`urls.go`）
+### 4.2 页面 URL（`wiki52poke/urls.go`）
 
 | 名称 | 说明 |
 | --- | --- |
@@ -118,7 +123,7 @@ Parser 之间共用文本、URL 和形态名规则。新解析逻辑先调用这
 | `NormalizeMediaURL` | 协议相对或站内图片路径补成 `https` 绝对地址 |
 | `WithZhHansVariant` | 给 URL 加上简体变体参数 |
 
-### 4.3 形态名（`form_rules.go`，规则表 `form_name_rules.json`）
+### 4.3 形态名（`wiki52poke/form_rules.go`，规则表 `wiki52poke/form_name_rules.json`）
 
 | 名称 | 说明 |
 | --- | --- |
@@ -130,15 +135,18 @@ Parser 之间共用文本、URL 和形态名规则。新解析逻辑先调用这
 | `DeriveFormCategory` | `form_type` → `form_category` |
 | `CanonicalFormNameZh` | 默认形态用物种名，其余用展示名 |
 | `ChampionsFormCodeToFormType` | Champions 形态代码 → 本地 `form_type` |
-| `InferGenerationFromDex` | `constants.go`：按图鉴号估计初登场世代 |
+| `InferGenerationFromDex` | `wiki52poke/constants.go`：按图鉴号估计初登场世代（超出 `#1025` 动态推导下一世代） |
 
-### 4.4 抓取与快照（`snapshot_client.go`、`fetcher.go`）
+### 4.4 抓取与快照（`snapshot/client.go`、`wiki52poke/text.go`）
 
 | 名称 | 说明 |
 | --- | --- |
-| `NewPageFetcher` | Wiki 页面抓取：磁盘缓存、限速、404 与重试 |
-| `DecodeResponseBody` | 按 `Content-Encoding` 解 gzip / brotli / 明文 |
-| `ExtractHTMLTitle` | 从 HTML 取 `<title>` |
+| `snapshot.Client` | 通用 HTTP 快照客户端：磁盘缓存（`LoadOrFetch` / `Fetch`）、跨实例短时新鲜度保护（`MinRefreshAge`）、临时文件原子落盘、限速与 404 识别（`ErrPageNotFound`） |
+| `snapshot.DecodeResponseBody` | 按 `Content-Encoding` 解 gzip / brotli / 明文 |
+| `snapshot.Slugify` | 生成安全缓存文件名 slug |
+| `wiki52poke.ExtractHTMLTitle` | 从 HTML 取 `<title>` |
+| `wiki52poke.NewClient` / `NewChampionsClient` | 52Poké Wiki 零 DB 数据源客户端（目录/宝可梦/进化/招式表/形态道具/Champions 赛制，默认 `MinRefreshAge=3m`） |
+| `pokechamdb.NewClient` | pokechamdb.com Champions 使用率快照客户端（实现 `datasync.UsageSource`） |
 
 ---
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -96,25 +97,8 @@ type PaginationParams struct {
 
 // ── Shared Constants & Helpers ──
 
-var gameVersionNames = map[string]string{
-	"rbg": "红·绿·蓝", "y": "皮卡丘", "gs": "金·银", "c": "水晶",
-	"rs": "红宝石·蓝宝石", "e": "绿宝石", "frlg": "火红·叶绿",
-	"dp": "钻石·珍珠", "pt": "白金", "hgss": "心金·魂银",
-	"bw": "黑·白", "b2w2": "黑2·白2",
-	"xy": "X·Y", "oras": "欧米伽红宝石·阿尔法蓝宝石",
-	"sm": "太阳·月亮", "usum": "究极之日·究极之月", "lgpe": "Let's Go! 皮卡丘·伊布",
-	"swsh": "剑·盾", "bdsp": "晶灿钻石·明亮珍珠", "la": "传说 阿尔宙斯",
-	"sv": "朱·紫", "za": "传说 Z-A",
-}
-
 func gameVersionDisplayName(code *string) string {
-	if code == nil || *code == "" {
-		return ""
-	}
-	if name, ok := gameVersionNames[*code]; ok {
-		return name
-	}
-	return *code
+	return utils.GameVersionDisplayName(derefStr(code))
 }
 
 // canonicalCatalogNumber returns the public catalog number for entities whose

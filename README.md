@@ -67,12 +67,12 @@
 
 ```text
 52Poké Wiki / pokechamdb.com
-        │  Colly + goquery / net/http (缓存优先)
+        │  net/http Snapshot Client (internal/source, 缓存优先)
         ▼
-localdex-crawler (一次性 CLI)  &  localdex-worker (定时任务服务 :3031)
-        │  DML-only Upsert / internal/scheduler → internal/service
+localdex-worker (定时/手动同步服务 :3031)
+        │  internal/scheduler → internal/service (8 原子同步 + 编排流水线) → GORM DML-only Upsert
         ▼
-   PostgreSQL 16 (33 张表，形态优先 & 世代范围模型)
+   PostgreSQL 16 (34 张表，形态优先 & 世代/版本快照模型)
         ▲  GORM 纯单表原子查询 (internal/store)
         │
 localdex-api (Gin :3030)
@@ -86,10 +86,9 @@ localdex-api (Gin :3030)
 
 ### 技术亮点
 
-- **清晰的单向分层后端 (`backend/`)**：严格遵守 `cmd/api → internal/api → internal/service → internal/store & internal/battle` 依赖边界；`internal/store` 只做纯单表 GORM 原子查询，跨表内存组装与业务编排收敛在 `internal/service`。
+- **清晰的单向分层后端 (`backend/`)**：严格遵守 `cmd/api → internal/api → internal/service → internal/store & internal/battle` 依赖边界；`internal/store` 只做纯单表 GORM 原子查询与写库，跨表内存组装与业务编排收敛在 `internal/service`。
 - **纯 Go 内嵌伤害计算引擎 (`backend/internal/battle`)**：通过 `goja` JS 引擎执行预打包的 `@fakedplains/smogon-calc`（`//go:embed smogon_bundle.js`），单二进制即可完成 Gen 0–9 精确计算。
-- **独立后台定时任务服务 (`backend/cmd/worker` + `backend/internal/worker` + `backend/internal/scheduler`)**：插件式多任务 Cron 调度器（`robfig/cron/v3`，支持 `jobs.json` 声明式配置、按任务独立单飞锁、优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，内置 `champions-season-sync`、`champions-regulation-sync` 与 `usage-sync` 定时任务（默认只启用赛季同步和使用率同步）。
-- **一次性 Go 爬虫 CLI (`backend/cmd/crawler`)**：基于 **Cobra + Colly + goquery**，遵守缓存优先、简体优先（`variant=zh-hans` + OpenCC 兜底）与 DML-only 增量 upsert 规范，按需运行全量或单实体采集。
+- **独立后台同步服务 (`backend/cmd/worker` + `backend/internal/worker` + `backend/internal/scheduler` + `backend/internal/source`)**：插件式多任务 Cron 调度器（`robfig/cron/v3`，支持 `jobs.json` 声明式配置、无 Cron 手动任务、按任务独立单飞锁、`RunJobSync` 按序编排与优雅退出），暴露 `:3031` `/healthz` `/status` `POST /trigger[/{job}]`，内置 8 个单实体原子同步任务、`dex-sync-pipeline` 依赖编排流水线以及 `champions-season-sync`、`champions-regulation-sync`、`usage-sync`（默认启用赛季与使用率定时同步）。
 - **防盗链图片代理 (`GET /api/image-proxy`)**：解决 52Poké 图片外链限制并提供本地磁盘缓存。
 
 ---
@@ -105,16 +104,15 @@ pokemon-localdex/
 │   ├── schema/                       DDL 唯一真实来源（schema.postgres.sql + migrations/，34 张表）
 │   ├── cmd/
 │   │   ├── api/                      Go HTTP API 入口（Cobra）
-│   │   ├── worker/                   后台定时任务服务薄入口（Cobra）
-│   │   └── crawler/                  一次性 Go 爬虫 CLI（Cobra + Colly）
+│   │   └── worker/                   后台定时/手动同步服务薄入口（Cobra）
 │   └── internal/
 │       ├── api/                      Gin 路由、按领域拆分的 handler_*.go、CORS/Gzip/图片代理
-│       ├── worker/                   定时任务插件注册中心、jobs.json 声明式配置与 job_*.go
-│       ├── scheduler/                通用多任务 Cron 调度器与运维探针（/healthz /status /trigger）
-│       ├── service/                  业务编排、跨表内存组装、DTO 映射、使用率同步、battle 适配层
-│       ├── store/                    纯单表 GORM 模型与原子查询（PostgreSQL 16）
+│       ├── worker/                   定时任务插件注册中心、jobs.json 声明式配置与 12 个内置任务（job_*.go）
+│       ├── scheduler/                通用多任务 Cron 调度器、RunJobSync 编排与运维探针（/healthz /status /trigger）
+│       ├── service/                  业务编排、跨表内存组装、DTO 映射、8 类原子同步与 Champions/使用率同步、battle 适配层
+│       ├── store/                    纯单表 GORM 模型与原子查询/写库（PostgreSQL 16）
 │       ├── battle/                   伤害计算引擎（goja + 嵌入式 smogon_bundle.js）
-│       └── crawler/                  四层爬虫（工具/解析/DML-only 写库/source/form_name_rules.json）
+│       └── source/                   零 DB 外部数据源抓取与纯解析层（snapshot / wiki52poke / pokechamdb + form_name_rules.json）
 │
 ├── frontend/                         前端独立 npm workspace（Node.js 22+）
 │   ├── web/                          React 18 + Vite Web SPA（构建输出 -> frontend/dist/，部署至 Cloudflare Pages）
@@ -146,7 +144,7 @@ pokemon-localdex/
 
 ### 1. 环境要求
 
-- **Go >= 1.25**（后端 API、伤害计算引擎与爬虫）
+- **Go >= 1.25**（后端 API、伤害计算引擎与后台同步 Worker）
 - **Node.js >= 22**（Web SPA、小程序构建与辅助脚本）
 - **Docker & Docker Compose**（本地 PostgreSQL 或容器化部署）
 
@@ -166,7 +164,7 @@ cp backend/.env.example backend/.env
 # 编辑 backend/.env，填入测试库 DATABASE_URL 与 DB_SSH_HOST / DB_SSH_USER 等信息
 ```
 
-配置完成后，运行 `make dev-api`、`make dev-worker`、`make test-go`、`make crawl-usage-latest` 时会自动通过 `scripts/ensure-db-tunnel.sh` 建立断线重连的 SSH 端口转发隧道，并在服务退出后自动关闭。也可手动管理隧道：
+配置完成后，运行 `make dev-api`、`make dev-worker`、`make test-go` 时会自动通过 `scripts/ensure-db-tunnel.sh` 建立断线重连的 SSH 端口转发隧道，并在服务退出后自动关闭。也可手动管理隧道：
 
 ```bash
 make db-tunnel         # 后台常驻启动隧道
@@ -204,34 +202,37 @@ make test-go           # cd backend && go test -v ./...
 make test-web          # cd frontend && npm run check:web:type && npm run check:web:unit
 
 # 编译独立二进制与 Web 产物
-make build             # 构建 localdex-api / localdex-worker / localdex-crawler + frontend/dist/
+make build             # 构建 localdex-api / localdex-worker + frontend/dist/
 make build-api
 make build-worker
-make build-crawler
 make build-web
 
 # 重新打包 smogon-calc bundle（仅在升级 @fakedplains/smogon-calc 时执行）
 make build-smogon-bundle
 ```
 
-### 6. 运行 Go 爬虫
+### 6. 触发 Worker 数据同步任务
+
+数据采集与同步已全部统一收口至 Worker 服务（支持定时 Cron 自动运行与 `POST /trigger/{job}` 手动触发，完整参数见 [`docs/architecture/worker.md`](docs/architecture/worker.md)）：
 
 ```bash
-# 一键采集最新 Champions 赛季单双打使用率（自动走 backend/.env 配置与 SSH 隧道）
-make crawl-usage-latest
+# 1. 启动本地 Worker（监听 :3031）
+make dev-worker
 
-# 手动运行任意子命令（需设置 DATABASE_URL 或传 --database-url）
-cd backend
-go run ./cmd/crawler --help
+# 2. 手动触发单实体原子任务或干跑验证（dryRun 不写库）
+curl -X POST http://127.0.0.1:3031/trigger/pokemon-sync \
+  -H "Content-Type: application/json" \
+  -d '{"names":["皮卡丘"],"dryRun":true}'
 
-# 小范围干跑验证（--dry-run 不写库）
-DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler --dry-run pokemon --pokemon 皮卡丘
-DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler --dry-run learnsets --pokemon 喷火龙 --generations 9
+# 3. 触发完整目录依赖流水线（或 Champions 规则同步自动补齐缺失实体）
+curl -X POST http://127.0.0.1:3031/trigger/dex-sync-pipeline \
+  -H "Content-Type: application/json" \
+  -d '{"names":["皮卡丘"],"generations":[9],"dryRun":true}'
 
-# 常用采集子命令：catalog / pokemon / pokemon-abilities / evolution /
-# form-changes / form-items / learnsets / champions / field-effects /
-# usage / all
-DATABASE_URL="$DATABASE_URL" go run ./cmd/crawler usage --season latest --format all --refresh-raw
+# 4. 触发最新 Champions 赛季使用率同步
+curl -X POST http://127.0.0.1:3031/trigger/usage-sync \
+  -H "Content-Type: application/json" \
+  -d '{"season":"latest","formats":"all","refreshRaw":true}'
 ```
 
 ### 7. 微信小程序开发
@@ -337,7 +338,6 @@ cp deploy/tunnel/.env.example  deploy/tunnel/.env       # TUNNEL_TOKEN（Zero Tr
 cd backend
 CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-api ./cmd/api
 CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-worker ./cmd/worker
-CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 ```
 
 参考 `deploy/api/pokemon-localdex.service` 与 `deploy/worker/pokemon-localdex-worker.service` 完成后端托管配置；前端静态产物通过 `make build-web` 构建后由 Cloudflare Pages 托管。
@@ -372,6 +372,6 @@ CGO_ENABLED=0 GOOS=linux go build -o bin/localdex-crawler ./cmd/crawler
 完整文档地图与阅读路由见 [`docs/README.md`](docs/README.md)：
 
 - **AI Agent 总入口**：[`AGENTS.md`](AGENTS.md)
-- **系统架构参考**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`deployment.md`](docs/architecture/deployment.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`worker.md`](docs/architecture/worker.md) · [`crawler.md`](docs/architecture/crawler.md)
+- **系统架构参考**：[`docs/architecture/overview.md`](docs/architecture/overview.md) · [`deployment.md`](docs/architecture/deployment.md) · [`database.md`](docs/architecture/database.md) · [`api.md`](docs/architecture/api.md) · [`worker.md`](docs/architecture/worker.md)
 - **工程开发规则**：[`docs/rules/dev-guidelines.md`](docs/rules/dev-guidelines.md) · [`.claude/mvp/design-guide.md`](.claude/mvp/design-guide.md)
 - **待办与路线图**：[`docs/backlog/INDEX.md`](docs/backlog/INDEX.md) · [`feature-roadmap.md`](docs/backlog/feature-roadmap.md) · [`review-db-and-logic.md`](docs/backlog/review-db-and-logic.md) · [`effects-extraction-plan.md`](docs/backlog/effects-extraction-plan.md)
