@@ -47,6 +47,8 @@ export default function DrawerImage({ images, mode, onModeChange, onArtworkReady
             ref={imgRef}
             src={proxiedUrl}
             alt={src.alt || ""}
+            decoding="async"
+            fetchpriority="high"
             crossOrigin={useCors ? "anonymous" : undefined}
             onLoad={handleLoad}
             onError={handleError}

@@ -28,10 +28,11 @@ const (
 var setGinModeOnce sync.Once
 
 type Server struct {
-	svc             *service.Service
-	imgProxy        *imageproxy.Proxy
-	imgProxyLimiter *ipRateLimiter
-	engine          *gin.Engine
+	svc                *service.Service
+	imgProxy           *imageproxy.Proxy
+	imgProxyLimiter    *ipRateLimiter // strict per-IP budget for cold upstream misses
+	imgProxyHitLimiter *ipRateLimiter // wider per-IP budget for disk/negative cache hits
+	engine             *gin.Engine
 }
 
 type Config struct {
@@ -131,11 +132,17 @@ func NewServer(svc *service.Service, cfg Config) *Server {
 			CacheDir: strings.TrimSpace(os.Getenv("IMAGE_CACHE_DIR")),
 		})
 	}
+	missRate := resolveImageProxyRateLimit(cfg.ImageProxyRateLimit)
+	hitRate := 0
+	if missRate > 0 {
+		hitRate = missRate * imageProxyHitRateMultiplier
+	}
 	s := &Server{
-		svc:             svc,
-		imgProxy:        imgProxy,
-		imgProxyLimiter: newIPRateLimiter(resolveImageProxyRateLimit(cfg.ImageProxyRateLimit)),
-		engine:          engine,
+		svc:                svc,
+		imgProxy:           imgProxy,
+		imgProxyLimiter:    newIPRateLimiter(missRate),
+		imgProxyHitLimiter: newIPRateLimiter(hitRate),
+		engine:             engine,
 	}
 	s.registerRoutes()
 	return s

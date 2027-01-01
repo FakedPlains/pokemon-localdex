@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import ExternalImage from "../ExternalImage.tsx";
 
 /**
  * Bottom item selection panel for PokemonEditor with infinite scroll.
@@ -45,7 +45,7 @@ export default function EditorItemPicker({
             onClick={() => onSelect(opt)}
           >
             <div className="cfg-item-panel-img">
-              {opt.imageUrl && <img src={proxyImageUrl(opt.imageUrl)} alt="" loading="lazy" />}
+              {opt.imageUrl && <ExternalImage src={opt.imageUrl} alt="" fallbackText="" />}
             </div>
             <div className="cfg-item-panel-info">
               <span className="cfg-item-panel-name">{opt.label}</span>

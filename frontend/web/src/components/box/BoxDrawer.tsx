@@ -3,7 +3,7 @@ import { TYPE_OPTIONS } from "@pokemon-localdex/store-types/constants";
 import SideDrawer from "../layout/SideDrawer";
 import CustomSelect from "../CustomSelect.jsx";
 import TypeChip from "../TypeChip.tsx";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import ExternalImage from "../ExternalImage.tsx";
 import { BOX_SORT_OPTIONS, getDisplayedBoxConfigs } from "../teams/boxSort.ts";
 import { calcMemberDefenseMultiplier } from "../../utils/teamAnalysis.ts";
 import { deleteBoxConfig, duplicateBoxConfig, saveBoxConfig } from "../../utils/teamStorage.js";
@@ -270,14 +270,15 @@ export default function BoxDrawer({
                 <div className="box-drawer-card-main">
                   <span className="box-drawer-thumb">
                     {imgUrl
-                      ? <img src={proxyImageUrl(imgUrl)} alt={config.nameZh || ""} />
+                      ? <ExternalImage src={imgUrl} alt={config.nameZh || ""} />
                       : <span>?</span>}
                     {config.itemImageUrl && (
-                      <img
+                      <ExternalImage
                         className="box-drawer-item-badge"
-                        src={proxyImageUrl(config.itemImageUrl)}
+                        src={config.itemImageUrl}
                         alt={config.itemName || ""}
                         title={config.itemName || ""}
+                        fallbackText=""
                       />
                     )}
                     {config.isShiny && <span className="box-drawer-shiny-dot" title="异色">✦</span>}

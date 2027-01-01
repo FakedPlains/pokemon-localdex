@@ -1,5 +1,5 @@
 import { formatIntroducedGeneration } from "../../utils/helpers.js";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import ExternalImage from "../ExternalImage.tsx";
 import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
 import WikiLink from "../WikiLink.jsx";
@@ -22,7 +22,7 @@ export default function ItemDetailContent({ detail, error, onRetry }) {
     <>
       {detail.imageUrl && (
         <div className="it-detail-image">
-          <img src={proxyImageUrl(detail.imageUrl)} alt={detail.nameZh} />
+          <ExternalImage src={detail.imageUrl} alt={detail.nameZh} loading="eager" />
         </div>
       )}
 

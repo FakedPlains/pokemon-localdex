@@ -1,4 +1,4 @@
-import { proxyImageUrl } from "../utils/imageProxy.js";
+import ExternalImage from "./ExternalImage.tsx";
 import { primeEntityCache } from "../utils/entityHydration.ts";
 import { usePokemonEditorData } from "../hooks/usePokemonEditorData.js";
 import { useToast } from "./Toast.jsx";
@@ -138,10 +138,10 @@ export default function PokemonEditor({
             <div className="cfg-first-img">
               <div className="cfg-preview-img">
                 {previewImage?.url
-                  ? <img src={proxyImageUrl(previewImage.url)} alt={config.nameZh || ""} />
+                  ? <ExternalImage src={previewImage.url} alt={config.nameZh || ""} loading="eager" fallbackClassName="cfg-preview-empty" />
                   : <span className="cfg-preview-empty">{pokemonId ? "…" : "?"}</span>}
                 {config.itemImageUrl && (
-                  <img className="cfg-item-overlay" src={proxyImageUrl(config.itemImageUrl)} alt={config.itemName || config.itemId || ""} />
+                  <ExternalImage className="cfg-item-overlay" src={config.itemImageUrl} alt={config.itemName || config.itemId || ""} fallbackText="" />
                 )}
                 <button
                   type="button"
@@ -209,7 +209,7 @@ export default function PokemonEditor({
                 {isItemLocked ? (
                   <div className="cfg-slot-btn cfg-slot-locked" title="该形态必须携带此道具">
                     <span className="cfg-item-selected">
-                      {config.itemImageUrl && <img className="cfg-item-selected-img" src={proxyImageUrl(config.itemImageUrl)} alt="" />}
+                      {config.itemImageUrl && <ExternalImage className="cfg-item-selected-img" src={config.itemImageUrl} alt="" fallbackText="" />}
                       <span>{currentForm?.requiredItem?.nameZh || config.itemName || config.itemId}</span>
                     </span>
                   </div>
@@ -238,7 +238,7 @@ export default function PokemonEditor({
                     >
                       {config.itemId ? (
                         <span className="cfg-item-selected">
-                          {config.itemImageUrl && <img className="cfg-item-selected-img" src={proxyImageUrl(config.itemImageUrl)} alt="" />}
+                          {config.itemImageUrl && <ExternalImage className="cfg-item-selected-img" src={config.itemImageUrl} alt="" fallbackText="" />}
                           <span className="cfg-item-selected-name">{config.itemName || config.itemId}</span>
                         </span>
                       ) : (

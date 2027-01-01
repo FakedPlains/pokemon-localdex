@@ -44,7 +44,7 @@ func respondOK(c *gin.Context, data any) {
 }
 
 func respondReadOK(c *gin.Context, data any) {
-	c.Header("Cache-Control", "public, max-age=300")
+	c.Header("Cache-Control", "public, max-age=300, stale-while-revalidate=3600")
 	respondOK(c, data)
 }
 

@@ -13,7 +13,7 @@
 - **未知路由**：HTTP `200`，统一错误信封 `{"code":40400,"msg":"接口不存在","data":null}`。
 - **CORS**：`ALLOWED_ORIGINS` 逗号分隔，默认 `*`。允许方法 `GET, HEAD, POST, DELETE, OPTIONS`。
 - **Gzip**：全局开启；排除图片后缀与 `/image-proxy`、`/api/image-proxy`。
-- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /battle/damage/quick`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
+- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300, stale-while-revalidate=3600`。`/health`、`POST /battle/damage`、`POST /battle/damage/quick`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
 - **请求体与分页保护**：`POST` / `PUT` / `PATCH` 请求体大小上限 `2 MiB`（超限返回 HTTP `200` + `code: 41300`）；所有列表接口显式传入的 `limit` 钳制在 `1..200`，负 `offset` 钳制为 `0`（未传 `limit` 仍按既有契约返回当前筛选下的全部行）；`POST /resolve-names` 每类数组上限 `200` 条。
 - **零值省略**：带 `omitempty` 的字段在零值时不出现。文档里的示例展示有值形态。
 - **资源定位**：宝可梦、招式、特性、道具的详情 `:id` 接受正整数主键或精确中文名 `name_zh`。列表定位接口（`/position`、反查）的 `:id` 必须是正整数。
@@ -688,7 +688,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 **Query**：`url`（必填，原始图片 URL，需 URL 编码）。
 
-约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅允许与协议匹配的默认端口（`http` 仅空/`:80`，`https` 仅空/`:443`）；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。代理会将合法 URL 规范化为统一 `https` + 小写无端口主机，并剥离 query 与 fragment（消除 `http`/`https`、大小写与随机 `?v=...` 造成的重复缓存与缓存穿透 DoS）；按客户端真实 IP 做有界 O(1) LRU 令牌桶限流（默认 30 req/s，突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配；反向代理信任边界由 `TRUSTED_PROXIES` 控制，默认不信任伪造 `X-Forwarded-For`，超限返回 `429`）。上游回源受全局并发信号量限制（默认 `6`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），同 URL 单飞协程脱离单个调用方 `ctx`（仅全员取消排队时提前放弃，避免首请求取消连坐等待者）；前置拦截超大 `Content-Length`（> 10 MiB）与前 512 字节二进制魔数校验（仅允许安全位图 `image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`，拒绝 `image/svg+xml` 与伪造 `Content-Type`），开启磁盘缓存时直接流式写入同卷临时文件并原子落盘，所有响应统一流式输出。磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配），命中时按 1 小时节流异步刷新 `mtime` 实现伪 LRU，超限时淘汰最久未用文件至 80% 水位并清理超时孤立 `.tmp-*`；对确定性上游 `404`/`410` 提供有界内存负缓存（上限 2048 条、TTL 5 分钟，严禁落盘）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体。
+约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅允许与协议匹配的默认端口（`http` 仅空/`:80`，`https` 仅空/`:443`）；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。代理会将合法 URL 规范化为统一 `https` + 小写无端口主机，并剥离 query 与 fragment（消除 `http`/`https`、大小写与随机 `?v=...` 造成的重复缓存与缓存穿透 DoS）；按客户端真实 IP 做有界 O(1) LRU 分层令牌桶限流（冷图回源未命中走严格桶，默认 30 req/s、突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配；磁盘/负缓存命中走 4× 宽松桶，默认 120 req/s、突发 240，避免冷 CDN 节点回源已落盘图片时误触 429；反向代理信任边界由 `TRUSTED_PROXIES` 控制，默认不信任伪造 `X-Forwarded-For`，超限返回 `429`）。上游回源受全局并发信号量限制（默认 `16`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），同 URL 单飞协程脱离单个调用方 `ctx`（仅全员取消排队时提前放弃，避免首请求取消连坐等待者）；前置拦截超大 `Content-Length`（> 10 MiB）与前 512 字节二进制魔数校验（仅允许安全位图 `image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`，拒绝 `image/svg+xml` 与伪造 `Content-Type`），开启磁盘缓存时直接流式写入同卷临时文件并原子落盘，所有响应统一流式输出。磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配），命中时按 1 小时节流异步刷新 `mtime` 实现伪 LRU，超限时淘汰最久未用文件至 80% 水位并清理超时孤立 `.tmp-*`；对确定性上游 `404`/`410` 提供有界内存负缓存（上限 2048 条、TTL 5 分钟，严禁落盘）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体。
 
 成功：响应体为图片字节（HEAD 无 body）。响应头：
 

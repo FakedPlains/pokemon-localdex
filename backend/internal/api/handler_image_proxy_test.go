@@ -164,15 +164,16 @@ func TestImageProxyTrustedProxiesAndLRURateLimiter(t *testing.T) {
 	}
 	target := "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2Fratelimit.png"
 
-	// 1. Default (TrustedProxies empty): spoofed X-Forwarded-For must be ignored.
+	// 1. Default (TrustedProxies empty): spoofed X-Forwarded-For must be ignored on uncached misses.
 	srvNoTrust := NewServer(nil, Config{
 		ImageProxy:          imageproxy.New(imageproxy.Config{CacheDir: t.TempDir(), Client: mockClient}),
-		ImageProxyRateLimit: 1, // burst=2
+		ImageProxyRateLimit: 1, // miss burst=2, hit burst=8
 	})
 	hNoTrust := srvNoTrust.Handler()
 	var saw429 bool
 	for i := 0; i < 5; i++ {
-		req := httptest.NewRequest(http.MethodGet, target, nil)
+		missURL := fmt.Sprintf("/api/image-proxy?url=https%%3A%%2F%%2Fs1.52poke.com%%2Fwiki%%2Fmiss-notrust-%d.png", i)
+		req := httptest.NewRequest(http.MethodGet, missURL, nil)
 		req.RemoteAddr = "198.51.100.7:54321"
 		req.Header.Set("X-Forwarded-For", fmt.Sprintf("1.2.3.%d", i+1))
 		rec := httptest.NewRecorder()
@@ -193,13 +194,14 @@ func TestImageProxyTrustedProxiesAndLRURateLimiter(t *testing.T) {
 	// ignoring attacker-forged leftmost XFF values.
 	srvTrusted := NewServer(nil, Config{
 		ImageProxy:          imageproxy.New(imageproxy.Config{CacheDir: t.TempDir(), Client: mockClient}),
-		ImageProxyRateLimit: 1, // burst=2
+		ImageProxyRateLimit: 1, // miss burst=2, hit burst=8
 		TrustedProxies:      []string{"172.16.0.0/12"},
 	})
 	hTrusted := srvTrusted.Handler()
 	saw429 = false
 	for i := 0; i < 5; i++ {
-		req := httptest.NewRequest(http.MethodGet, target, nil)
+		missURL := fmt.Sprintf("/api/image-proxy?url=https%%3A%%2F%%2Fs1.52poke.com%%2Fwiki%%2Fmiss-trusted-%d.png", i)
+		req := httptest.NewRequest(http.MethodGet, missURL, nil)
 		req.RemoteAddr = "172.18.0.2:44321"
 		req.Header.Set("X-Forwarded-For", fmt.Sprintf("9.9.9.%d, 203.0.113.55", i+1))
 		rec := httptest.NewRecorder()
@@ -213,13 +215,35 @@ func TestImageProxyTrustedProxiesAndLRURateLimiter(t *testing.T) {
 		t.Fatalf("expected 429 for real client IP 203.0.113.55 even when leftmost XFF is rotated")
 	}
 
-	reqOther := httptest.NewRequest(http.MethodGet, target, nil)
-	reqOther.RemoteAddr = "172.18.0.3:44322"
-	reqOther.Header.Set("X-Forwarded-For", "203.0.113.88")
-	recOther := httptest.NewRecorder()
-	hTrusted.ServeHTTP(recOther, reqOther)
-	if recOther.Code != http.StatusOK {
-		t.Fatalf("distinct client through trusted proxy => %d, want 200", recOther.Code)
+	// 2b. Disk cache hits receive the wider 4x hit budget (passing strict miss burst=2
+	// without 429) while still enforcing flood protection beyond hit burst=8.
+	primeReq := httptest.NewRequest(http.MethodGet, target, nil)
+	primeReq.RemoteAddr = "172.18.0.3:44322"
+	primeReq.Header.Set("X-Forwarded-For", "203.0.113.88")
+	primeRec := httptest.NewRecorder()
+	hTrusted.ServeHTTP(primeRec, primeReq)
+	if primeRec.Code != http.StatusOK {
+		t.Fatalf("distinct client initial fetch => %d, want 200", primeRec.Code)
+	}
+	// Requests 2..8 hit disk cache and must all succeed (well past strict miss burst=2).
+	for i := 0; i < 7; i++ {
+		hitReq := httptest.NewRequest(http.MethodGet, target, nil)
+		hitReq.RemoteAddr = "172.18.0.3:44322"
+		hitReq.Header.Set("X-Forwarded-For", "203.0.113.88")
+		hitRec := httptest.NewRecorder()
+		hTrusted.ServeHTTP(hitRec, hitReq)
+		if hitRec.Code != http.StatusOK {
+			t.Fatalf("disk-cache hit #%d => %d, want 200 under 4x hit burst", i+2, hitRec.Code)
+		}
+	}
+	// Request 9 exceeds hit burst=8 and returns 429 with Cache-Control: no-store.
+	floodReq := httptest.NewRequest(http.MethodGet, target, nil)
+	floodReq.RemoteAddr = "172.18.0.3:44322"
+	floodReq.Header.Set("X-Forwarded-For", "203.0.113.88")
+	floodRec := httptest.NewRecorder()
+	hTrusted.ServeHTTP(floodRec, floodReq)
+	if floodRec.Code != http.StatusTooManyRequests || floodRec.Header().Get("Cache-Control") != imageProxyNoStoreCacheHdr {
+		t.Fatalf("disk-cache flood => code=%d cc=%q, want 429 + no-store", floodRec.Code, floodRec.Header().Get("Cache-Control"))
 	}
 
 	// 3. O(1) LRU eviction in ipRateLimiter keeps capacity bounded and evicts least recently used IP.

@@ -10,8 +10,12 @@ import (
 )
 
 const (
-	defaultImageProxyRateLimit = 30 // req/s per client IP (burst = 2x)
-	maxRateLimiterIPs          = 4096
+	defaultImageProxyRateLimit = 30 // req/s per client IP for upstream misses (burst = 2x)
+	// Disk/negative cache hits receive a wider per-IP budget (4x miss rate/burst)
+	// so cold CDN PoPs backfilling already-cached images for one user never hit 429,
+	// while still bounding single-IP disk bandwidth floods.
+	imageProxyHitRateMultiplier = 4
+	maxRateLimiterIPs           = 4096
 )
 
 type ipTokenBucket struct {

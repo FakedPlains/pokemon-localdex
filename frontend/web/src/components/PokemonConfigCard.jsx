@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { unifiedApi } from "../utils/api.js";
 import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
 import { getPokemonPreviewImage } from "../utils/helpers.js";
-import { proxyImageUrl } from "../utils/imageProxy.js";
+import ExternalImage from "./ExternalImage.tsx";
 import { calculateFinalStat } from "../utils/statCalcModel";
 
 /**
@@ -178,9 +178,19 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
         {/* 左侧：图片 + 属性 + 特性/性格 */}
         <div className="box-card-left">
           <div className="box-card-thumb">
-            {imageUrl ? <img src={proxyImageUrl(imageUrl)} alt={data.nameZh || ""} /> : <span className="box-card-thumb-empty">?</span>}
+            {imageUrl ? (
+              <ExternalImage src={imageUrl} alt={data.nameZh || ""} fallbackClassName="box-card-thumb-empty" />
+            ) : (
+              <span className="box-card-thumb-empty">?</span>
+            )}
             {itemImgUrl && (
-              <img className="box-card-item-overlay" src={proxyImageUrl(itemImgUrl)} alt={data.itemName || data.itemId} title={data.itemName || data.itemId} />
+              <ExternalImage
+                className="box-card-item-overlay"
+                src={itemImgUrl}
+                alt={data.itemName || data.itemId}
+                title={data.itemName || data.itemId}
+                fallbackText=""
+              />
             )}
           </div>
           {types.length > 0 && (

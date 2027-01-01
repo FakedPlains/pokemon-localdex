@@ -21,7 +21,7 @@ import (
 const (
 	MaxImageBytes          = 10 << 20 // 10 MiB
 	maxURLLen              = 2048
-	defaultMaxConcurrency  = 6
+	defaultMaxConcurrency  = 16
 	defaultMaxCacheMB      = 256
 	maxNegCacheEntries     = 2048
 	defaultNegCacheTTL     = 5 * time.Minute
@@ -89,7 +89,7 @@ var allowedContentTypes = map[string]bool{
 type Config struct {
 	CacheDir       string
 	Client         *http.Client
-	MaxConcurrency int   // 0 uses IMAGE_PROXY_MAX_CONCURRENCY or default (6)
+	MaxConcurrency int   // 0 uses IMAGE_PROXY_MAX_CONCURRENCY or default (16)
 	MaxCacheBytes  int64 // 0 uses IMAGE_CACHE_MAX_MB or default (256 MiB); <0 disables pruning
 }
 
@@ -289,6 +289,14 @@ func New(cfg Config) *Proxy {
 // Resolve validates rawURL, checks disk and negative caches, and performs a
 // deduplicated upstream fetch on miss.
 func (p *Proxy) Resolve(ctx context.Context, rawURL string) (*Result, error) {
+	return p.ResolveWithMissGate(ctx, rawURL, nil)
+}
+
+// ResolveWithMissGate behaves like Resolve, but invokes beforeFetch only when
+// both disk cache and negative cache miss and an upstream fetch is required.
+// Callers use this hook to apply stricter per-IP rate limits to cold upstream
+// misses without throttling already-cached disk hits (e.g. cold CDN PoP fills).
+func (p *Proxy) ResolveWithMissGate(ctx context.Context, rawURL string, beforeFetch func() error) (*Result, error) {
 	parsed, err := ValidateURL(rawURL)
 	if err != nil {
 		return nil, err
@@ -302,6 +310,11 @@ func (p *Proxy) Resolve(ctx context.Context, rawURL string) (*Result, error) {
 	}
 	if msg, ok := p.negCache.get(key); ok {
 		return nil, newProxyError(ErrNotFound, msg, nil)
+	}
+	if beforeFetch != nil {
+		if err := beforeFetch(); err != nil {
+			return nil, err
+		}
 	}
 
 	res, err := p.fetch(ctx, key, etag, normalized)

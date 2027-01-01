@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import ExternalImage from "../ExternalImage.tsx";
 import { BOX_FLY_EVENT, prefersReducedMotion, type BoxFlyDetail } from "../../utils/boxFly.ts";
 
 interface FlyItem {
@@ -64,7 +64,7 @@ export default function BoxFlyLayer({ onArrive }: { onArrive?: (toSelector: stri
             }}
           >
             {fly.imageUrl
-              ? <img src={proxyImageUrl(fly.imageUrl)} alt="" />
+              ? <ExternalImage src={fly.imageUrl} alt="" loading="eager" fallbackText="" />
               : <span className="box-fly-fallback" />}
           </motion.div>
         ))}

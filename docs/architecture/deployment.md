@@ -145,7 +145,7 @@
 
 | 工作流 | 触发方式 | 职责 |
 | --- | --- | --- |
-| [`.github/workflows/frontend.yml`](../../.github/workflows/frontend.yml) | Tag `frontend-v*` / `release-v*` 或手动（可选 `deploy_target: all\|cloudflare\|edgeone`） | 单测 + 单次构建 `web-dist`，经 `.github/scripts/inject-web-runtime-config.mjs` 分别注入后端基址并并行发布到 Cloudflare Pages 与 EdgeOne Makers |
+| [`.github/workflows/frontend.yml`](../../.github/workflows/frontend.yml) | Tag `frontend-v*` / `release-v*` 或手动（可选 `deploy_target: all\|cloudflare\|edgeone`） | 单测 + 单次构建 `web-dist`，经 `.github/scripts/inject-web-runtime-config.mjs` 分别注入后端基址及对应 API 域名 `preconnect`/`dns-prefetch` 标签并并行发布到 Cloudflare Pages 与 EdgeOne Makers |
 | [`.github/workflows/api.yml`](../../.github/workflows/api.yml) | Tag `api-v*` / `backend-v*` / `release-v*` 或手动 | Go 测试 + 预编译 `linux/amd64` 镜像推 GHCR + 增量同步并执行 `./deploy/deploy.sh api --tag sha-<7位>` |
 | [`.github/workflows/worker.yml`](../../.github/workflows/worker.yml) | Tag `worker-v*` / `backend-v*` / `release-v*` 或手动 | Go 测试 + 预编译 `linux/amd64` 镜像推 GHCR + 增量同步并执行 `./deploy/deploy.sh worker --tag sha-<7位>` |
 | [`.github/workflows/rollback.yml`](../../.github/workflows/rollback.yml) | 手动 `workflow_dispatch` | 将 `api` / `worker` / `all` 回滚至指定 GHCR Tag |
@@ -203,6 +203,7 @@
   # 预期仅包含：pokemon-localdex-api pokemon-localdex-caddy pokemon-localdex-tunnel
   ```
 - **日常 Caddy 配置热更新（零停机）**：修改仓库 `deploy/caddy/Caddyfile` 合入后，运行 `caddy-ops.yml` 选择 `action=reload`（先校验语法，通过后热重载）。
+- **图片缓存双线预热（可选运维）**：全量新图入库或清理边缘缓存后，可执行 `node scripts/warm-image-cache.mjs` 按低并发顺序预热 `api.pokechampdex.win` 与 `api-cn.pokechampdex.win`（携带对应站点 `Origin` 头，同步填充 VPS 磁盘缓存与双线 CDN 边缘缓存；支持 `--dry-run`、`--concurrency`、`--no-forms`、`--shiny`、`--limit`）。
 - **单服务紧急回滚**：
   - API / Worker：运行 `rollback.yml` 指定 `sha-<7位>` 或历史版本 Tag；
   - Caddy：回退 `Caddyfile` 后运行 `caddy-ops.yml`（`reload` 或 `redeploy`）；

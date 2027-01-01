@@ -44,7 +44,7 @@ interface PokedexPageProps {
   onInitialPokemonConsumed?: () => void;
 }
 
-const PAGE_SIZE = 60;
+const PAGE_SIZE = 36;
 
 /* ─── Main Page ─── */
 export default function PokedexPage({

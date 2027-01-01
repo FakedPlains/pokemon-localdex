@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import ExternalImage from "../ExternalImage.tsx";
 import { validateTeamCompliance } from "../../utils/teamAnalysis.ts";
 import type { HydratedPokemonConfig } from "../../utils/entityHydration.ts";
 import type { StoredTeam } from "../../hooks/useBoxStore";
@@ -227,7 +227,12 @@ export default function TeamSidebar({
                         title={m ? (m.configName || m.nameZh || "") : `空槽 ${idx + 1}`}
                       >
                         {imgUrl ? (
-                          <img src={proxyImageUrl(imgUrl)} alt={m?.nameZh || ""} />
+                          <ExternalImage
+                            src={imgUrl}
+                            alt={m?.nameZh || ""}
+                            fallbackText={(m?.nameZh || "?").slice(0, 1)}
+                            fallbackClassName="team-sb-sprite-fallback"
+                          />
                         ) : m ? (
                           <span className="team-sb-sprite-fallback">{(m.nameZh || "?").slice(0, 1)}</span>
                         ) : null}

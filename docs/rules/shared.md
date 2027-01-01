@@ -164,7 +164,7 @@
 
 伤害计算入口：业务组装与编排在 `service.CalculateDamage`（单条纯 ID）与 `service.CalculateQuickDamage`（Champions 攻/守速算）；底层纯 JS 引擎执行在 `battle.Eval`、`battle.EvalBatch`（≤64 条，复用单热 VM 槽位）、`battle.Warmup`（启动预热）与 `battle.ConfigurePool`（有界 VM 池容量配置）。不要绕过它们直接调 goja。
 
-图片代理引擎入口（`backend/internal/imageproxy`）：`imageproxy.New`（构造代理实例）、`Proxy.Resolve`（URL 校验规范化 + 磁盘/负缓存 + 单飞回源）、`Result.Open`（流式打开并校验前 512B 位图魔数）、`imageproxy.ValidateURL`（SSRF 白名单与规范化）。不要在 `internal/api` 或其他包重复实现 52Poké 图片拉取与磁盘缓存逻辑。
+图片代理引擎入口（`backend/internal/imageproxy`）：`imageproxy.New`（构造代理实例）、`Proxy.Resolve` / `Proxy.ResolveWithMissGate`（URL 校验规范化 + 磁盘/负缓存 + 可选冷回源前置门控 + 单飞回源）、`Result.Open`（流式打开并校验前 512B 位图魔数）、`imageproxy.ValidateURL`（SSRF 白名单与规范化）。不要在 `internal/api` 或其他包重复实现 52Poké 图片拉取与磁盘缓存逻辑。
 
 ---
 
@@ -282,7 +282,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `ViewToggle` | `components/ViewToggle.jsx` | 卡片 / 表格等视图切换 |
 | `TypeChip` | `components/TypeChip.tsx` | 属性芯片，`iconOnly` 只显示图标 |
 | `CategoryChip` | `components/CategoryChip.tsx` | 物理 / 特殊 / 变化芯片 |
-| `ExternalImage` | `components/ExternalImage.tsx` | 外链图，自动走 `/image-proxy`、默认 `loading="lazy" decoding="async"` 与失败占位 |
+| `ExternalImage` | `components/ExternalImage.tsx` | 外链图，自动走 `/image-proxy`、对受控代理默认启用 `crossOrigin="anonymous"`（与详情主图共享浏览器缓存，异常时自动无 CORS 降级重试）、默认 `loading="lazy" decoding="async"`、支持 `fetchPriority`（兼容 React 18 小写 DOM 属性）与失败占位 |
 | `Loading` | `components/Loading.tsx` | 极简加载占位（保留用于追加分页/兜底，支持 `full`/`surface`/`inline`/`text` 变体、`minHeight` 防塌陷与延迟防闪） |
 | `SkeletonBlock` / `PageRouteSkeleton` / `PokedexListSkeleton` / `PokedexDetailSkeleton` / `UsageRankSkeleton` / `SideMovesSkeleton` / `EvolutionSkeleton` / `CatalogListSkeleton` / `CatalogDetailSkeleton` / `PokemonGridSkeleton` / `CompactListSkeleton` | `components/Skeleton.tsx` | 玻璃拟态结构化骨架屏组件族（与真实页面/列表/详情栅格 1:1 对齐，含 `useDelayedLoading` 防闪与 `prefers-reduced-motion` 适配） |
 | `Toast` | `components/Toast.jsx` | 短提示 |
