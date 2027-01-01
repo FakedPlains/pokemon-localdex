@@ -73,7 +73,7 @@ export default function PokedexToolbar({
 }: PokedexToolbarProps) {
   const [typeTrayOpen, setTypeTrayOpen] = useState(false);
   const hasSeason = Boolean(championsSeasonId);
-  const hasActiveFilters = Boolean(searchQuery || generation || selectedTypes.length > 0 || championsSeasonId);
+  const hasActiveFilters = Boolean(searchQuery || generation || selectedTypes.length > 0);
 
   const generationOptions = useMemo(() => ([
     { value: "", label: "全部世代" },

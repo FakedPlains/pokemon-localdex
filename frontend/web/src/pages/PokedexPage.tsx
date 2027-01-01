@@ -20,6 +20,7 @@ import PokedexToolbar, { type PokedexSortBy, type PokedexSortOrder } from "../co
 import MobileDetailShell from "../components/layout/MobileDetailShell";
 import { useIsNarrow } from "../hooks/useIsNarrow";
 import { usePokemonUsage } from "../hooks/usePokemonUsage";
+import { pickDefaultChampionsSeason } from "../utils/usagePreset.ts";
 
 type ViewMode = "card" | "list";
 type SpeedSortOrder = "asc" | "desc" | "";
@@ -64,9 +65,30 @@ export default function PokedexPage({
   const [detailGeneration, setDetailGeneration] = useState("");
   const [dexViewMode, setDexViewMode] = useState<ViewMode>("card");
   const [committedViewMode, setCommittedViewMode] = useState<ViewMode>("card");
-  const [championsSeasonId, setChampionsSeasonId] = useState("");
+  const [initialSeasonBootstrap] = useState(() => {
+    // Deep-link cross-page navigation (/pokemon?id=...) stays on the full dex so
+    // Pokémon outside the current Champions season pool can still be located.
+    if (initialPokemonId) {
+      return { bootstrapped: true, seasonId: "", sortBy: "dex" as PokedexSortBy };
+    }
+    const cachedSeasons = getCachedApiData<ListData<ChampionsSeasonSummary>>("/champions/seasons")?.list;
+    if (!cachedSeasons) {
+      return { bootstrapped: false, seasonId: "", sortBy: "dex" as PokedexSortBy };
+    }
+    const defaultSeason = pickDefaultChampionsSeason(cachedSeasons);
+    if (!defaultSeason) {
+      return { bootstrapped: true, seasonId: "", sortBy: "dex" as PokedexSortBy };
+    }
+    return {
+      bootstrapped: true,
+      seasonId: String(defaultSeason.id),
+      sortBy: "usage" as PokedexSortBy,
+    };
+  });
+  const [seasonBootstrapped, setSeasonBootstrapped] = useState(initialSeasonBootstrap.bootstrapped);
+  const [championsSeasonId, setChampionsSeasonId] = useState(initialSeasonBootstrap.seasonId);
   const [battleFormat, setBattleFormat] = useState<"double" | "single">("double");
-  const [sortBy, setSortBy] = useState<PokedexSortBy>("dex");
+  const [sortBy, setSortBy] = useState<PokedexSortBy>(initialSeasonBootstrap.sortBy);
   const [sortOrder, setSortOrder] = useState<PokedexSortOrder>("asc");
   const [hasLoadedList, setHasLoadedList] = useState(false);
   const [lastList, setLastList] = useState<(PokemonCardSummary | PokemonTableSummary)[]>([]);
@@ -115,6 +137,21 @@ export default function PokedexPage({
     return () => guard.invalidate();
   }, []);
 
+  // Cold-start homepage bootstrap: wait for /champions/seasons once before firing
+  // the first /pokemon request so we open directly on the latest doubles ranking
+  // without issuing a wasted sort=dex fetch first.
+  useEffect(() => {
+    if (seasonBootstrapped || seasonsLoading) return;
+    const defaultSeason = pickDefaultChampionsSeason(championsSeasons);
+    if (defaultSeason) {
+      setChampionsSeasonId(String(defaultSeason.id));
+      setBattleFormat("double");
+      setSortBy("usage");
+      setSortOrder("asc");
+    }
+    setSeasonBootstrapped(true);
+  }, [seasonBootstrapped, seasonsLoading, championsSeasons]);
+
   const handleToggleType = useCallback((typeName: string) => {
     setTypes((prev) => (prev.includes(typeName) ? prev.filter((x) => x !== typeName) : [...prev, typeName]));
   }, []);
@@ -124,6 +161,7 @@ export default function PokedexPage({
   }, []);
 
   const handleSeasonChange = useCallback((nextSeasonId: string) => {
+    setSeasonBootstrapped(true);
     setChampionsSeasonId(nextSeasonId);
     if (nextSeasonId) {
       setSortBy("usage");
@@ -152,9 +190,6 @@ export default function PokedexPage({
     setQuery("");
     setTypes([]);
     setGeneration("");
-    setChampionsSeasonId("");
-    setSortBy((prev) => (prev === "usage" ? "dex" : prev));
-    setSortOrder("asc");
   }, []);
 
   const effectiveSortBy: PokedexSortBy = sortBy === "usage" && !championsSeasonId ? "dex" : sortBy;
@@ -195,7 +230,8 @@ export default function PokedexPage({
     }
   }, [query, types, generation, championsSeasonId, battleFormat, effectiveSortBy, sortOrder]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data: list, loading, hasMore, hasPrev, sentinelRef, topSentinelRef } = useInfiniteApi(pokemonPath, { pageSize: PAGE_SIZE, initialOffset }) as {
+  const effectiveInitialOffset = seasonBootstrapped ? initialOffset : null;
+  const { data: list, loading, hasMore, hasPrev, sentinelRef, topSentinelRef } = useInfiniteApi(pokemonPath, { pageSize: PAGE_SIZE, initialOffset: effectiveInitialOffset }) as {
     data: (PokemonCardSummary | PokemonTableSummary)[];
     loading: boolean;
     hasMore: boolean;
@@ -263,10 +299,20 @@ export default function PokedexPage({
     // 置为 null 暂停列表加载，等待 position 返回（latest-win 防止连点队友竞态覆盖）
     const token = navGuardRef.current.next();
     setInitialOffset(null);
-    unifiedApi<{ position: number }>(url, { signal: token.signal })
+    unifiedApi<{ position: number } | null>(url, { signal: token.signal })
       .then((r) => {
         if (!token.isCurrent()) return;
-        const pos = r?.data?.position ?? 0;
+        const pos = r?.data?.position;
+        if (typeof pos !== "number") {
+          // Target is outside the current season/filter result set (e.g. unranked evolution);
+          // open its detail directly rather than stalling at offset 0.
+          navigateTargetRef.current = null;
+          navigateTargetFormIdRef.current = null;
+          setInitialOffset(0);
+          setRequestedFormId(targetFormId ?? null);
+          setSelectedSlug(targetFormId ? `${pokemonId}-f${targetFormId}` : String(pokemonId));
+          return;
+        }
         const start = Math.max(0, pos - Math.floor(PAGE_SIZE / 2));
         setInitialOffset(start);
       })
@@ -274,8 +320,10 @@ export default function PokedexPage({
         if (!token.isCurrent() || isAbortError(err)) return;
         // position 查询失败时回退到列表开头，直接选中
         navigateTargetRef.current = null;
+        navigateTargetFormIdRef.current = null;
         setInitialOffset(0);
-        setSelectedSlug(pokemonId);
+        setRequestedFormId(targetFormId ?? null);
+        setSelectedSlug(targetFormId ? `${pokemonId}-f${targetFormId}` : String(pokemonId));
       });
   }, [query, types, generation, championsSeasonId, battleFormat, effectiveSortBy, sortOrder]);
 
@@ -526,7 +574,7 @@ export default function PokedexPage({
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
-  const isInitialLoading = initialOffset === null || (loading && list.length === 0 && !hasLoadedList);
+  const isInitialLoading = effectiveInitialOffset === null || (loading && list.length === 0 && !hasLoadedList);
 
   const hasSelection = selectedSlug !== null;
 

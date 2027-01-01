@@ -101,6 +101,36 @@ export function getCachedChampionsSeasons(): ChampionsSeasonSummary[] | null {
   return cachedSeasonsData;
 }
 
+/**
+ * Selects the default Champions season for ranked usage views, matching the backend's
+ * FindLatestActiveChampionsSeason semantics so pre-populated future seasons are skipped:
+ * 1. Latest active season covering `nowMs` (startAt <= now <= endAt)
+ * 2. Latest already-started season (startAt <= now) during brief off-season gaps
+ * 3. First season in the list (ordered start_at DESC, id DESC) as fallback
+ */
+export function pickDefaultChampionsSeason(
+  seasons: readonly ChampionsSeasonSummary[] | null | undefined,
+  nowMs: number = Date.now(),
+): ChampionsSeasonSummary | null {
+  if (!seasons || seasons.length === 0) return null;
+
+  let latestStarted: ChampionsSeasonSummary | null = null;
+  for (const season of seasons) {
+    const startMs = season.startAt ? Date.parse(season.startAt) : Number.NaN;
+    const endMs = season.endAt ? Date.parse(season.endAt) : Number.NaN;
+    if (Number.isFinite(startMs) && startMs <= nowMs) {
+      if (!latestStarted) {
+        latestStarted = season;
+      }
+      if (!Number.isFinite(endMs) || endMs >= nowMs) {
+        return season;
+      }
+    }
+  }
+
+  return latestStarted ?? seasons[0];
+}
+
 export function loadChampionsSeasons(): Promise<ChampionsSeasonSummary[]> {
   if (cachedSeasonsData) return Promise.resolve(cachedSeasonsData);
   if (cachedSeasonsPromise) return cachedSeasonsPromise;
