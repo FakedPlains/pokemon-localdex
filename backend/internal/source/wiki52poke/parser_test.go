@@ -279,6 +279,53 @@ func TestNormalizePokemonDetailPagePerFormMetadataAndGigantamaxWeight(t *testing
 	}
 }
 
+func TestExtractTypeAndAbilityChanges(t *testing.T) {
+	// 1. Clefable: Gen 1-5 Normal -> Gen 6+ Fairy
+	clefableHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p><b>皮可西</b>是<a title="妖精（属性）">妖精属性</a>宝可梦。在<a title="第六世代">第六世代</a>前是<a title="一般（属性）">一般属性</a>的宝可梦。</p>
+	</div></div>`
+	tc := ExtractTypeChanges(clefableHTML, "皮可西")
+	if len(tc) != 1 || tc[0].BeforeGeneration != 6 || tc[0].PrimaryType != "一般" || tc[0].SecondaryType != "" || tc[0].ApplyToAllForms {
+		t.Fatalf("Clefable ExtractTypeChanges unexpected: %+v", tc)
+	}
+
+	// 2. Magnemite: Gen 1 Electric -> Gen 2+ Electric/Steel
+	magnemiteHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p><b>小磁怪</b>是电属性和钢属性宝可梦。在<a title="第一世代">第一世代</a>是电属性宝可梦。</p>
+	</div></div>`
+	tc = ExtractTypeChanges(magnemiteHTML, "小磁怪")
+	if len(tc) != 1 || tc[0].BeforeGeneration != 2 || tc[0].PrimaryType != "电" || tc[0].SecondaryType != "" {
+		t.Fatalf("Magnemite ExtractTypeChanges unexpected: %+v", tc)
+	}
+
+	// 3. Rotom: Gen 4 all forms Electric/Ghost -> Gen 5+ distinct secondary types
+	rotomHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p>在<a title="第四世代">第四世代</a>中，洛托姆的所有形态都是<a title="电（属性）">电属性</a>／<a title="幽灵（属性）">幽灵属性</a>组合。</p>
+	</div></div>`
+	tc = ExtractTypeChanges(rotomHTML, "洛托姆")
+	if len(tc) != 1 || tc[0].BeforeGeneration != 5 || tc[0].PrimaryType != "电" || tc[0].SecondaryType != "幽灵" || !tc[0].ApplyToAllForms {
+		t.Fatalf("Rotom ExtractTypeChanges unexpected: %+v", tc)
+	}
+
+	// 4. Gengar: Levitate before Gen 7 (normal ability) + Zapdos: Lightning Rod in Gen 5 (hidden ability)
+	gengarHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p>耿鬼在<a title="第七世代">第七世代</a>前，特性为<a title="飘浮（特性）">飘浮</a>。</p>
+	</div></div>`
+	ac := ExtractAbilityChanges(gengarHTML)
+	if len(ac) != 1 || ac[0].BeforeGeneration != 7 || ac[0].Ability != "飘浮" || ac[0].IsHidden {
+		t.Fatalf("Gengar ExtractAbilityChanges unexpected: %+v", ac)
+	}
+
+	zapdosHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<ul><li>在<a title="第五世代">第五世代</a>的内部数据中，隐藏特性为<a title="避雷针（特性）">避雷针</a>。</li>
+		<li>直到<a title="第六世代">第六世代</a>才有获得隐藏特性的途径，但隐藏特性被改为<a title="静电（特性）">静电</a>。</li></ul>
+	</div></div>`
+	ac = ExtractAbilityChanges(zapdosHTML)
+	if len(ac) != 1 || ac[0].BeforeGeneration != 6 || ac[0].Ability != "避雷针" || !ac[0].IsHidden {
+		t.Fatalf("Zapdos ExtractAbilityChanges unexpected: %+v", ac)
+	}
+}
+
 func TestLearnsetAndCatalogParsers(t *testing.T) {
 	champToggleHTML := `
 	<div id="mw-content-text">

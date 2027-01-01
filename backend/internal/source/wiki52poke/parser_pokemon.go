@@ -87,6 +87,7 @@ type PokemonPayload struct {
 	SecondaryType        string
 	Abilities            []string
 	HiddenAbility        string
+	TypeChanges          []TypeChange
 	AbilityChanges       []AbilityChange
 	BaseStats            *StatBlock
 	Images               map[string]ImageAsset
@@ -94,10 +95,12 @@ type PokemonPayload struct {
 	Source               *snapshot.RawPage
 }
 
-// AbilityChange records an ability that changed before a given generation.
+// AbilityChange records a historical normal or hidden ability active before BeforeGeneration.
 type AbilityChange struct {
 	BeforeGeneration int
 	Ability          string
+	IsHidden         bool
+	ApplyToAllForms  bool
 }
 
 // ParsedPokemonAbilities is the result of ParsePokemonAbilities.
@@ -276,11 +279,12 @@ func NormalizePokemonDetailPage(page *snapshot.RawPage, seed PokemonSeed) Pokemo
 	// 2. Category, height, weight from infobox
 	extractInfoboxMeta(doc, &payload)
 
-	// 3. Default abilities & historical changes
+	// 3. Default abilities & historical type/ability changes
 	parsedAb := ParsePokemonAbilities(page.HTML)
 	payload.Abilities = parsedAb.Abilities
 	payload.HiddenAbility = parsedAb.HiddenAbility
 	payload.AbilityChanges = parsedAb.Changes
+	payload.TypeChanges = ExtractTypeChanges(page.HTML, seed.NameZh)
 
 	// 4. Multi-form HTML toggle extraction (types, per-form abilities, per-form & per-gen stats)
 	extraForms, baseStatVariants := extractFormsFromHTML(doc, seed.NameZh)

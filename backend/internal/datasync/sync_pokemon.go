@@ -33,7 +33,7 @@ type PokemonSyncRepo interface {
 	UpsertPokemon(ctx context.Context, row *store.PokemonModel) (int, error)
 	UpsertPokemonForm(ctx context.Context, row *store.PokemonFormModel) (int, error)
 	UpsertPokemonFormStats(ctx context.Context, rows []store.PokemonFormStatModel) error
-	UpsertPokemonFormTypes(ctx context.Context, formID, generation int, gameVersionCode string, rows []store.PokemonFormTypeModel) error
+	ReplacePokemonFormMainlineTypes(ctx context.Context, formID int, rows []store.PokemonFormTypeModel) error
 	ReplacePokemonFormMainlineAbilities(ctx context.Context, formID int, rows []store.PokemonFormAbilityModel) error
 	UpsertPokemonFormImages(ctx context.Context, rows []store.PokemonFormImageModel) error
 }
@@ -385,25 +385,15 @@ func (s *PokemonSyncService) persistPokemonDetailTx(
 				}
 			}
 
-			var typeRows []store.PokemonFormTypeModel
-			if form.PrimaryType != "" {
-				typeRows = append(typeRows, store.PokemonFormTypeModel{TypeName: form.PrimaryType, Slot: 1})
-			}
-			if form.SecondaryType != "" && form.SecondaryType != form.PrimaryType {
-				typeRows = append(typeRows, store.PokemonFormTypeModel{TypeName: form.SecondaryType, Slot: 2})
-			}
+			typeRows := buildMainlineFormTypeRows(formID, form.PrimaryType, form.SecondaryType, form.IsDefault, detail.TypeChanges)
 			if len(typeRows) > 0 {
-				if err := tx.UpsertPokemonFormTypes(ctx, formID, 0, "", typeRows); err != nil {
+				if err := tx.ReplacePokemonFormMainlineTypes(ctx, formID, typeRows); err != nil {
 					return err
 				}
 			}
 
 			if len(form.Abilities) > 0 || form.HiddenAbility != "" {
-				var changes []wiki52poke.AbilityChange
-				if form.IsDefault {
-					changes = detail.AbilityChanges
-				}
-				abRows := buildMainlineFormAbilityRows(formID, form.Abilities, form.HiddenAbility, changes, abIDByName)
+				abRows := buildMainlineFormAbilityRows(formID, form.Abilities, form.HiddenAbility, form.IsDefault, detail.AbilityChanges, abIDByName)
 				if err := tx.ReplacePokemonFormMainlineAbilities(ctx, formID, abRows); err != nil {
 					return err
 				}
@@ -440,17 +430,101 @@ func (s *PokemonSyncService) persistPokemonDetailTx(
 	return formsWritten, err
 }
 
+func buildMainlineFormTypeRows(
+	formID int,
+	primary, secondary string,
+	isDefault bool,
+	changes []wiki52poke.TypeChange,
+) []store.PokemonFormTypeModel {
+	if primary == "" {
+		return nil
+	}
+	if secondary == primary {
+		secondary = ""
+	}
+
+	var applicable []wiki52poke.TypeChange
+	for _, ch := range changes {
+		if ch.BeforeGeneration <= 1 || ch.PrimaryType == "" {
+			continue
+		}
+		if !isDefault && !ch.ApplyToAllForms {
+			continue
+		}
+		sec := ch.SecondaryType
+		if sec == ch.PrimaryType {
+			sec = ""
+		}
+		// Skip no-op history (e.g. Rotom default form is Electric/Ghost in both Gen 4 and Gen 5+).
+		if ch.PrimaryType == primary && sec == secondary {
+			continue
+		}
+		ch.SecondaryType = sec
+		applicable = append(applicable, ch)
+	}
+
+	var rows []store.PokemonFormTypeModel
+	appendSlice := func(gen int, p, s string) {
+		rows = append(rows, store.PokemonFormTypeModel{
+			FormID:          formID,
+			TypeName:        p,
+			Slot:            1,
+			Generation:      gen,
+			GameVersionCode: "",
+		})
+		if s != "" && s != p {
+			rows = append(rows, store.PokemonFormTypeModel{
+				FormID:          formID,
+				TypeName:        s,
+				Slot:            2,
+				Generation:      gen,
+				GameVersionCode: "",
+			})
+		}
+	}
+
+	if len(applicable) == 0 {
+		appendSlice(0, primary, secondary)
+		return rows
+	}
+
+	sort.SliceStable(applicable, func(i, j int) bool {
+		return applicable[i].BeforeGeneration < applicable[j].BeforeGeneration
+	})
+	appendSlice(0, applicable[0].PrimaryType, applicable[0].SecondaryType)
+	for i := 1; i < len(applicable); i++ {
+		if applicable[i].PrimaryType == applicable[i-1].PrimaryType &&
+			applicable[i].SecondaryType == applicable[i-1].SecondaryType {
+			continue
+		}
+		appendSlice(applicable[i-1].BeforeGeneration, applicable[i].PrimaryType, applicable[i].SecondaryType)
+	}
+	appendSlice(applicable[len(applicable)-1].BeforeGeneration, primary, secondary)
+	return rows
+}
+
 func buildMainlineFormAbilityRows(
 	formID int,
 	abilities []string,
 	hiddenAbility string,
+	isDefault bool,
 	changes []wiki52poke.AbilityChange,
 	abIDByName map[string]int,
 ) []store.PokemonFormAbilityModel {
-	currentGen := 0
+	var normalChanges, hiddenChanges []wiki52poke.AbilityChange
+	genSet := map[int]bool{0: true}
 	for _, ch := range changes {
-		if ch.BeforeGeneration > currentGen {
-			currentGen = ch.BeforeGeneration
+		if ch.BeforeGeneration <= 1 || ch.Ability == "" {
+			continue
+		}
+		if !isDefault && !ch.ApplyToAllForms {
+			continue
+		}
+		genSet[ch.BeforeGeneration] = true
+		if ch.IsHidden {
+			hiddenChanges = append(hiddenChanges, ch)
+		} else {
+			normalChanges = append(normalChanges, ch)
 		}
 	}
 
@@ -492,20 +566,47 @@ func buildMainlineFormAbilityRows(
 		}
 	}
 
-	appendGroup(currentGen, abilities, hiddenAbility)
-	if currentGen > 0 {
-		seenHist := make(map[string]bool)
-		var historical []string
-		for _, ch := range changes {
-			if ch.BeforeGeneration <= 1 || ch.Ability == "" || seenHist[ch.Ability] {
-				continue
+	if len(normalChanges) == 0 && len(hiddenChanges) == 0 {
+		appendGroup(0, abilities, hiddenAbility)
+		return rows
+	}
+
+	sort.SliceStable(normalChanges, func(i, j int) bool {
+		return normalChanges[i].BeforeGeneration < normalChanges[j].BeforeGeneration
+	})
+	sort.SliceStable(hiddenChanges, func(i, j int) bool {
+		return hiddenChanges[i].BeforeGeneration < hiddenChanges[j].BeforeGeneration
+	})
+	gens := make([]int, 0, len(genSet))
+	for g := range genSet {
+		gens = append(gens, g)
+	}
+	sort.Ints(gens)
+
+	prevSig := ""
+	for _, g := range gens {
+		// Resolve active normal abilities at generation g: earliest normal change whose BeforeGeneration > g.
+		activeNormal := abilities
+		for _, ch := range normalChanges {
+			if g < ch.BeforeGeneration {
+				activeNormal = []string{ch.Ability}
+				break
 			}
-			seenHist[ch.Ability] = true
-			historical = append(historical, ch.Ability)
 		}
-		if len(historical) > 0 {
-			appendGroup(0, historical, hiddenAbility)
+		// Resolve active hidden ability at generation g: earliest hidden change whose BeforeGeneration > g.
+		activeHidden := hiddenAbility
+		for _, ch := range hiddenChanges {
+			if g < ch.BeforeGeneration {
+				activeHidden = ch.Ability
+				break
+			}
 		}
+		sig := strings.Join(activeNormal, ",") + "|" + activeHidden
+		if sig == prevSig {
+			continue
+		}
+		prevSig = sig
+		appendGroup(g, activeNormal, activeHidden)
 	}
 	return rows
 }

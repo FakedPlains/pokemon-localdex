@@ -323,7 +323,7 @@ func (m *mockSyncRepo) UpsertPokemonFormStats(_ context.Context, rows []store.Po
 	return nil
 }
 
-func (m *mockSyncRepo) UpsertPokemonFormTypes(_ context.Context, formID, gen int, gv string, rows []store.PokemonFormTypeModel) error {
+func (m *mockSyncRepo) ReplacePokemonFormMainlineTypes(_ context.Context, formID int, rows []store.PokemonFormTypeModel) error {
 	m.formTypes[formID] = append([]store.PokemonFormTypeModel(nil), rows...)
 	return nil
 }
@@ -821,5 +821,54 @@ func TestSyncServicesEmitPerEntryErrorLogs(t *testing.T) {
 	}
 	if !strings.Contains(joined, "errors=1") {
 		t.Fatalf("expected summary error count log, got:\n%s", joined)
+	}
+}
+
+func TestMainlineFormTypeAndAbilityHistoryTimeline(t *testing.T) {
+	// 1. Clefable: Normal (gen=0) -> Fairy (gen=6)
+	clefTypes := buildMainlineFormTypeRows(1, "妖精", "", true, []wiki52poke.TypeChange{
+		{BeforeGeneration: 6, PrimaryType: "一般"},
+	})
+	if len(clefTypes) != 2 ||
+		clefTypes[0].Generation != 0 || clefTypes[0].TypeName != "一般" ||
+		clefTypes[1].Generation != 6 || clefTypes[1].TypeName != "妖精" {
+		t.Fatalf("unexpected Clefable type timeline: %+v", clefTypes)
+	}
+
+	// 2. Rotom: ApplyToAllForms=true skips default form (already Electric/Ghost) and writes Gen 0 + Gen 5 for Wash form
+	rotomChange := []wiki52poke.TypeChange{
+		{BeforeGeneration: 5, PrimaryType: "电", SecondaryType: "幽灵", ApplyToAllForms: true},
+	}
+	rotomDef := buildMainlineFormTypeRows(10, "电", "幽灵", true, rotomChange)
+	if len(rotomDef) != 2 || rotomDef[0].Generation != 0 || rotomDef[1].Generation != 0 {
+		t.Fatalf("default Rotom should remain single gen=0 slice, got %+v", rotomDef)
+	}
+	rotomWash := buildMainlineFormTypeRows(11, "电", "水", false, rotomChange)
+	if len(rotomWash) != 4 ||
+		rotomWash[0].Generation != 0 || rotomWash[1].TypeName != "幽灵" ||
+		rotomWash[2].Generation != 5 || rotomWash[3].TypeName != "水" {
+		t.Fatalf("unexpected Wash Rotom type timeline: %+v", rotomWash)
+	}
+
+	// 3. Gengar: normal ability Levitate (gen=0) -> Cursed Body (gen=7)
+	gengarAbs := buildMainlineFormAbilityRows(20, []string{"咒术之躯"}, "", true, []wiki52poke.AbilityChange{
+		{BeforeGeneration: 7, Ability: "飘浮", IsHidden: false},
+	}, map[string]int{"飘浮": 26, "咒术之躯": 130})
+	if len(gengarAbs) != 2 ||
+		gengarAbs[0].Generation != 0 || gengarAbs[0].AbilityNameZh != "飘浮" || gengarAbs[0].IsHidden != 0 ||
+		gengarAbs[1].Generation != 7 || gengarAbs[1].AbilityNameZh != "咒术之躯" || gengarAbs[1].IsHidden != 0 {
+		t.Fatalf("unexpected Gengar ability timeline: %+v", gengarAbs)
+	}
+
+	// 4. Zapdos: hidden ability Lightning Rod (gen=0) -> Static (gen=6), preserving Pressure at both slices
+	zapdosAbs := buildMainlineFormAbilityRows(30, []string{"压迫感"}, "静电", true, []wiki52poke.AbilityChange{
+		{BeforeGeneration: 6, Ability: "避雷针", IsHidden: true},
+	}, map[string]int{"压迫感": 46, "避雷针": 31, "静电": 9})
+	if len(zapdosAbs) != 4 ||
+		zapdosAbs[0].Generation != 0 || zapdosAbs[0].AbilityNameZh != "压迫感" || zapdosAbs[0].IsHidden != 0 ||
+		zapdosAbs[1].Generation != 0 || zapdosAbs[1].AbilityNameZh != "避雷针" || zapdosAbs[1].IsHidden != 1 ||
+		zapdosAbs[2].Generation != 6 || zapdosAbs[2].AbilityNameZh != "压迫感" || zapdosAbs[2].IsHidden != 0 ||
+		zapdosAbs[3].Generation != 6 || zapdosAbs[3].AbilityNameZh != "静电" || zapdosAbs[3].IsHidden != 1 {
+		t.Fatalf("unexpected Zapdos ability timeline: %+v", zapdosAbs)
 	}
 }

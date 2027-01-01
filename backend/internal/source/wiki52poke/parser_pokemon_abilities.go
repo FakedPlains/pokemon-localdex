@@ -36,37 +36,6 @@ func ExtractAbilityNames(sel *goquery.Selection) []string {
 	return uniqueStrings(names)
 }
 
-// ExtractAbilityChanges extracts historical ability changes ("第X世代前...特性为...") from HTML.
-func ExtractAbilityChanges(html string) []AbilityChange {
-	var records []AbilityChange
-	matches := reAbilityChange.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) < 4 {
-			continue
-		}
-		gen, ok := parseChineseGenNum(m[1])
-		if !ok || gen <= 0 {
-			continue
-		}
-		ability := ""
-		if fragDoc, err := goquery.NewDocumentFromReader(strings.NewReader(m[0])); err == nil {
-			if names := ExtractAbilityNames(fragDoc.Selection); len(names) > 0 {
-				ability = names[0]
-			}
-		}
-		if ability == "" {
-			ability = ToSimplified(strings.TrimSpace(strings.TrimSuffix(m[2], "（特性）")))
-		}
-		if ability != "" {
-			records = append(records, AbilityChange{
-				BeforeGeneration: gen,
-				Ability:          ability,
-			})
-		}
-	}
-	return records
-}
-
 // ParsePokemonAbilities extracts default-form abilities, hidden ability, and historical changes.
 // Matches 52Poké Wiki's actual infobox structure (<a title="特性"> followed by table.bgwhite.fulltable),
 // with a fallback for simple <th>特性</th> tables.

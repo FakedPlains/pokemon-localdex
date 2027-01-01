@@ -206,6 +206,48 @@ func (s *Store) UpsertPokemonFormTypes(ctx context.Context, formID, generation i
 	return nil
 }
 
+// ReplacePokemonFormMainlineTypes replaces mainline (game_version_code = '' AND generation < 99)
+// type rows for formID while preserving Champions (gen=99) and version-specific override rows.
+func (s *Store) ReplacePokemonFormMainlineTypes(ctx context.Context, formID int, rows []PokemonFormTypeModel) error {
+	if formID <= 0 || len(rows) == 0 {
+		return nil
+	}
+	db := s.gdb.WithContext(ctx)
+	if err := db.Where("form_id = ? AND game_version_code = '' AND generation < 99", formID).
+		Delete(&PokemonFormTypeModel{}).Error; err != nil {
+		return err
+	}
+	type typeKey struct {
+		gen  int
+		gv   string
+		slot int
+	}
+	dedupIdx := make(map[typeKey]int, len(rows))
+	deduped := make([]PokemonFormTypeModel, 0, len(rows))
+	for _, r := range rows {
+		r.ID = 0
+		r.FormID = formID
+		k := typeKey{gen: r.Generation, gv: r.GameVersionCode, slot: r.Slot}
+		if idx, exists := dedupIdx[k]; exists {
+			deduped[idx] = r
+		} else {
+			dedupIdx[k] = len(deduped)
+			deduped = append(deduped, r)
+		}
+	}
+	for _, batch := range chunkSlice(deduped, inChunkSize) {
+		if err := db.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "form_id"}, {Name: "generation"}, {Name: "game_version_code"}, {Name: "slot"}},
+			DoUpdates: clause.Assignments(map[string]any{
+				"type_name": gorm.Expr("EXCLUDED.type_name"),
+			}),
+		}).Create(&batch).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ReplacePokemonFormMainlineAbilities replaces mainline (game_version_code = '' AND generation < 99)
 // ability rows for formID while preserving Champions (gen=99) and version-specific override rows.
 func (s *Store) ReplacePokemonFormMainlineAbilities(ctx context.Context, formID int, rows []PokemonFormAbilityModel) error {
