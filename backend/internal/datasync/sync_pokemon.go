@@ -134,13 +134,13 @@ func (s *PokemonSyncService) Sync(ctx context.Context, req PokemonSyncRequest) (
 		}
 		existingForms, err := s.repo.ListFormsByPokemonID(ctx, seed.DexNumber, true)
 		if err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("#%d %s: list forms: %v", seed.DexNumber, seed.NameZh, err))
+			recordSyncError(s.logf, "POKEMON-SYNC", &summary.Errors, fmt.Sprintf("#%d %s: list forms: %v", seed.DexNumber, seed.NameZh, err))
 			continue
 		}
 		existingNameEn := buildExistingFormNameEnMap(existingForms)
 		detail, err := s.source.FetchPokemonDetail(ctx, seed, existingNameEn)
 		if err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("#%d %s: %v", seed.DexNumber, seed.NameZh, err))
+			recordSyncError(s.logf, "POKEMON-SYNC", &summary.Errors, fmt.Sprintf("#%d %s: %v", seed.DexNumber, seed.NameZh, err))
 			continue
 		}
 		if detail == nil || detail.DexNumber <= 0 {
@@ -151,7 +151,7 @@ func (s *PokemonSyncService) Sync(ctx context.Context, req PokemonSyncRequest) (
 		abNames := collectPokemonAbilityNames(detail)
 		abIDByName, err := s.repo.BatchFindAbilityIDsByNameZh(ctx, abNames)
 		if err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("#%d %s: lookup abilities: %v", detail.DexNumber, detail.NameZh, err))
+			recordSyncError(s.logf, "POKEMON-SYNC", &summary.Errors, fmt.Sprintf("#%d %s: lookup abilities: %v", detail.DexNumber, detail.NameZh, err))
 			continue
 		}
 		for _, abName := range abNames {
@@ -168,7 +168,7 @@ func (s *PokemonSyncService) Sync(ctx context.Context, req PokemonSyncRequest) (
 
 		formsCount, err := s.persistPokemonDetailTx(ctx, detail, existingForms, abIDByName)
 		if err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("#%d %s: %v", detail.DexNumber, detail.NameZh, err))
+			recordSyncError(s.logf, "POKEMON-SYNC", &summary.Errors, fmt.Sprintf("#%d %s: %v", detail.DexNumber, detail.NameZh, err))
 			continue
 		}
 		summary.Upserted++

@@ -2,6 +2,8 @@ package datasync
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -428,12 +430,16 @@ func (m *mockSyncRepo) ReplacePokemonMovesForGeneration(_ context.Context, pokem
 type mockAbilitySrc struct {
 	list    []wiki52poke.AbilitySeed
 	details map[string]*wiki52poke.AbilityPayload
+	errs    map[string]error
 }
 
 func (s *mockAbilitySrc) FetchAbilityList(_ context.Context) ([]wiki52poke.AbilitySeed, error) {
 	return s.list, nil
 }
 func (s *mockAbilitySrc) FetchAbilityDetail(_ context.Context, seed wiki52poke.AbilitySeed) (*wiki52poke.AbilityPayload, error) {
+	if err := s.errs[seed.NameZh]; err != nil {
+		return nil, err
+	}
 	return s.details[seed.NameZh], nil
 }
 
@@ -778,5 +784,42 @@ func TestPokemonFormItemEvolutionLearnsetOrderedPipeline(t *testing.T) {
 	}
 	if stub := repo.moves[store.StubMoveIDBase]; stub.NameZh != "冠军专属招式" && stub.NameZh != "电球" {
 		t.Fatalf("expected stub move created at %d, got %+v", store.StubMoveIDBase, repo.moves)
+	}
+}
+
+func TestSyncServicesEmitPerEntryErrorLogs(t *testing.T) {
+	repo := newMockSyncRepo()
+	abSrc := &mockAbilitySrc{
+		list: []wiki52poke.AbilitySeed{
+			{Number: intPtr(1), NameZh: "坏特性"},
+			{Number: intPtr(2), NameZh: "好特性"},
+		},
+		details: map[string]*wiki52poke.AbilityPayload{
+			"好特性": {Number: intPtr(2), NameZh: "好特性", NameEn: "Good Trait"},
+		},
+		errs: map[string]error{
+			"坏特性": errors.New("upstream 502"),
+		},
+	}
+
+	var logs []string
+	abSvc := NewAbilitySyncWithRepo(repo, abSrc)
+	abSvc.logf = func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}
+
+	sum, err := abSvc.Sync(context.Background(), EntitySyncRequest{Mode: "missing"})
+	if err != nil {
+		t.Fatalf("unexpected top-level error: %v", err)
+	}
+	if sum.Upserted != 1 || len(sum.Errors) != 1 {
+		t.Fatalf("unexpected summary: %+v", sum)
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "[ABILITY-SYNC] [error] 坏特性: upstream 502") {
+		t.Fatalf("expected per-entry error log, got:\n%s", joined)
+	}
+	if !strings.Contains(joined, "errors=1") {
+		t.Fatalf("expected summary error count log, got:\n%s", joined)
 	}
 }

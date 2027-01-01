@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,10 +88,11 @@ func NewServer(svc *service.Service, cfg Config) *Server {
 	// standard access logs with status code and duration.
 	engine.Use(requestLoggerMiddleware())
 	engine.Use(gin.CustomRecovery(func(c *gin.Context, recovered any) {
-		log.Printf("[API] panic recovered (%s %s): %v",
+		log.Printf("[API] panic recovered (%s %s): %v\n%s",
 			c.Request.Method,
 			truncateLogURI(c.Request.URL.RequestURI(), maxLogURIBytes),
 			recovered,
+			debug.Stack(),
 		)
 		// Never append a JSON error envelope after streaming binary bytes have already started.
 		if !c.Writer.Written() {
@@ -281,11 +283,18 @@ func requestLoggerMiddleware() gin.HandlerFunc {
 		c.Next()
 		path := c.Request.URL.Path
 		if path != "/health" && path != "/api/health" {
+			uri := truncateLogURI(c.Request.URL.RequestURI(), maxLogURIBytes)
+			dur := time.Since(start).Round(time.Microsecond)
+			if rawCode, ok := c.Get(ctxBizCodeKey); ok {
+				if bizCode, ok := rawCode.(int); ok && bizCode != CodeOK {
+					log.Printf("[API] %s %s %d code=%d %s",
+						c.Request.Method, uri, c.Writer.Status(), bizCode, dur,
+					)
+					return
+				}
+			}
 			log.Printf("[API] %s %s %d %s",
-				c.Request.Method,
-				truncateLogURI(c.Request.URL.RequestURI(), maxLogURIBytes),
-				c.Writer.Status(),
-				time.Since(start).Round(time.Microsecond),
+				c.Request.Method, uri, c.Writer.Status(), dur,
 			)
 		}
 	}

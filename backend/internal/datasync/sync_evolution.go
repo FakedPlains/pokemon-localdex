@@ -127,7 +127,7 @@ func (s *EvolutionSyncService) Sync(ctx context.Context, req EvolutionSyncReques
 		targetPIDSet[p.ID] = true
 		steps, err := s.source.FetchEvolutionSteps(ctx, p.ID, p.NameZh, derefStr(p.SourceURL))
 		if err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("#%d %s: %v", p.ID, p.NameZh, err))
+			recordSyncError(s.logf, "EVOLUTION-SYNC", &summary.Errors, fmt.Sprintf("#%d %s: %v", p.ID, p.NameZh, err))
 			continue
 		}
 
@@ -181,7 +181,7 @@ func (s *EvolutionSyncService) Sync(ctx context.Context, req EvolutionSyncReques
 			inserted = n
 			return nil
 		}); err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("#%d %s: %v", p.ID, p.NameZh, err))
+			recordSyncError(s.logf, "EVOLUTION-SYNC", &summary.Errors, fmt.Sprintf("#%d %s: %v", p.ID, p.NameZh, err))
 			continue
 		}
 		summary.ChainsUpdated++

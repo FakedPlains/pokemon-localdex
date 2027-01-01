@@ -145,7 +145,7 @@ func (s *AbilitySyncService) Sync(ctx context.Context, req EntitySyncRequest) (*
 		}
 		detail, err := s.source.FetchAbilityDetail(ctx, seed)
 		if err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("%s: %v", seed.NameZh, err))
+			recordSyncError(s.logf, "ABILITY-SYNC", &summary.Errors, fmt.Sprintf("%s: %v", seed.NameZh, err))
 			continue
 		}
 		if detail == nil || strings.TrimSpace(detail.NameZh) == "" {
@@ -178,7 +178,7 @@ func (s *AbilitySyncService) Sync(ctx context.Context, req EntitySyncRequest) (*
 			}
 			return tx.UpsertAbilityGenerationRecords(ctx, abilityID, genRows)
 		}); err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("%s: %v", detail.NameZh, err))
+			recordSyncError(s.logf, "ABILITY-SYNC", &summary.Errors, fmt.Sprintf("%s: %v", detail.NameZh, err))
 			continue
 		}
 		summary.Upserted++

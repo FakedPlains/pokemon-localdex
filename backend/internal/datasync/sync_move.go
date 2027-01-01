@@ -144,7 +144,7 @@ func (s *MoveSyncService) Sync(ctx context.Context, req EntitySyncRequest) (*Ent
 		}
 		detail, err := s.source.FetchMoveDetail(ctx, seed)
 		if err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("%s: %v", seed.NameZh, err))
+			recordSyncError(s.logf, "MOVE-SYNC", &summary.Errors, fmt.Sprintf("%s: %v", seed.NameZh, err))
 			continue
 		}
 		if detail == nil || strings.TrimSpace(detail.NameZh) == "" {
@@ -182,7 +182,7 @@ func (s *MoveSyncService) Sync(ctx context.Context, req EntitySyncRequest) (*Ent
 			}
 			return tx.UpsertMoveGenerationRecords(ctx, moveID, genRows)
 		}); err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("%s: %v", detail.NameZh, err))
+			recordSyncError(s.logf, "MOVE-SYNC", &summary.Errors, fmt.Sprintf("%s: %v", detail.NameZh, err))
 			continue
 		}
 		summary.Upserted++

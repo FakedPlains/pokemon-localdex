@@ -108,7 +108,7 @@ func (s *LearnsetSyncService) Sync(ctx context.Context, req LearnsetSyncRequest)
 			}
 			formLearnsets, err := s.source.FetchLearnset(ctx, p.ID, p.NameZh, gen)
 			if err != nil {
-				summary.Errors = append(summary.Errors, fmt.Sprintf("#%d %s gen=%d: %v", p.ID, p.NameZh, gen, err))
+				recordSyncError(s.logf, "LEARNSET-SYNC", &summary.Errors, fmt.Sprintf("#%d %s gen=%d: %v", p.ID, p.NameZh, gen, err))
 				continue
 			}
 			if len(formLearnsets) == 0 {
@@ -146,7 +146,7 @@ func (s *LearnsetSyncService) Sync(ctx context.Context, req LearnsetSyncRequest)
 				written = n
 				return nil
 			}); err != nil {
-				summary.Errors = append(summary.Errors, fmt.Sprintf("#%d %s gen=%d: %v", p.ID, p.NameZh, gen, err))
+				recordSyncError(s.logf, "LEARNSET-SYNC", &summary.Errors, fmt.Sprintf("#%d %s gen=%d: %v", p.ID, p.NameZh, gen, err))
 				continue
 			}
 			summary.RowsWritten += written

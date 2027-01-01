@@ -1,9 +1,11 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -562,5 +564,76 @@ func TestManualOnlyJobAndRunJobSyncOrchestration(t *testing.T) {
 	cancel()
 	if gotErr := <-doneCh; !errors.Is(gotErr, context.Canceled) {
 		t.Fatalf("expected context.Canceled from cancelled RunJobSync, got %v", gotErr)
+	}
+}
+
+func TestTriggerRejectionLogging(t *testing.T) {
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(origOut)
+
+	s, err := New(Config{
+		ServiceName:  "test-worker",
+		Timezone:     "Asia/Shanghai",
+		TriggerToken: "super-secret-token",
+	}, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	type strictParams struct {
+		Count int `json:"count"`
+	}
+	if err := Register(s, JobConfig[strictParams]{
+		Name:     "sample-job",
+		Defaults: func() strictParams { return strictParams{Count: 1} },
+		Fn:       func(context.Context, strictParams) (any, error) { return nil, nil },
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	h := s.Handler()
+
+	// 1. 401 unauthorized must log rejection without leaking the attempted token.
+	buf.Reset()
+	req401 := httptest.NewRequest(http.MethodPost, "/trigger/sample-job", nil)
+	req401.Header.Set("Authorization", "Bearer wrong-token-value")
+	rec401 := httptest.NewRecorder()
+	h.ServeHTTP(rec401, req401)
+	if rec401.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec401.Code)
+	}
+	got401 := buf.String()
+	if !strings.Contains(got401, "[WORKER] Trigger rejected (status=401") {
+		t.Fatalf("expected 401 rejection log, got: %q", got401)
+	}
+	if strings.Contains(got401, "wrong-token-value") || strings.Contains(got401, "super-secret-token") {
+		t.Fatalf("trigger rejection log leaked token: %q", got401)
+	}
+
+	// 2. 404 unknown job logs rejection.
+	buf.Reset()
+	req404 := httptest.NewRequest(http.MethodPost, "/trigger/no-such-job", nil)
+	req404.Header.Set("Authorization", "Bearer super-secret-token")
+	rec404 := httptest.NewRecorder()
+	h.ServeHTTP(rec404, req404)
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", rec404.Code)
+	}
+	if got := buf.String(); !strings.Contains(got, `[WORKER] Trigger rejected (status=404, job="no-such-job"): unknown job`) {
+		t.Fatalf("expected 404 rejection log, got: %q", got)
+	}
+
+	// 3. 400 invalid JSON params logs rejection.
+	buf.Reset()
+	req400 := httptest.NewRequest(http.MethodPost, "/trigger/sample-job", strings.NewReader(`{"unknown":1}`))
+	req400.Header.Set("Authorization", "Bearer super-secret-token")
+	req400.Header.Set("Content-Type", "application/json")
+	rec400 := httptest.NewRecorder()
+	h.ServeHTTP(rec400, req400)
+	if rec400.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec400.Code)
+	}
+	if got := buf.String(); !strings.Contains(got, `[WORKER] Trigger rejected (status=400, job="sample-job"):`) {
+		t.Fatalf("expected 400 rejection log, got: %q", got)
 	}
 }

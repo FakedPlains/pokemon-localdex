@@ -542,6 +542,7 @@ func (s *Scheduler) Handler() http.Handler {
 		if s.cfg.TriggerToken != "" {
 			token := extractTriggerToken(r)
 			if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.TriggerToken)) != 1 {
+				log.Printf("[WORKER] Trigger rejected (status=%d, path=%q): unauthorized", http.StatusUnauthorized, r.URL.Path)
 				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 				return
 			}
@@ -559,11 +560,13 @@ func (s *Scheduler) Handler() http.Handler {
 			s.mu.RUnlock()
 			switch len(order) {
 			case 0:
+				log.Printf("[WORKER] Trigger rejected (status=%d): no jobs registered", http.StatusNotFound)
 				writeJSON(w, http.StatusNotFound, map[string]any{"error": "no jobs registered"})
 				return
 			case 1:
 				targetJob = order[0]
 			default:
+				log.Printf("[WORKER] Trigger rejected (status=%d): job name required (%d jobs registered)", http.StatusBadRequest, len(order))
 				writeJSON(w, http.StatusBadRequest, map[string]any{
 					"error": "multiple jobs registered; specify /trigger/{job} or ?job=<name>",
 					"jobs":  order,
@@ -574,18 +577,21 @@ func (s *Scheduler) Handler() http.Handler {
 
 		rawParams, err := extractRawTriggerParams(r)
 		if err != nil {
+			log.Printf("[WORKER] Trigger rejected (status=%d, job=%q): %v", http.StatusBadRequest, targetJob, err)
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
 
 		started, err := s.triggerJobAsync(targetJob, "manual", rawParams)
 		if errors.Is(err, ErrJobNotFound) {
+			log.Printf("[WORKER] Trigger rejected (status=%d, job=%q): unknown job", http.StatusNotFound, targetJob)
 			writeJSON(w, http.StatusNotFound, map[string]any{
 				"error": fmt.Sprintf("unknown job %q", targetJob),
 			})
 			return
 		}
 		if errors.Is(err, ErrInvalidParams) {
+			log.Printf("[WORKER] Trigger rejected (status=%d, job=%q): %v", http.StatusBadRequest, targetJob, err)
 			writeJSON(w, http.StatusBadRequest, map[string]any{
 				"error": err.Error(),
 				"job":   targetJob,
@@ -593,6 +599,7 @@ func (s *Scheduler) Handler() http.Handler {
 			return
 		}
 		if errors.Is(err, ErrSchedulerClosing) {
+			log.Printf("[WORKER] Trigger rejected (status=%d, job=%q): scheduler is shutting down", http.StatusServiceUnavailable, targetJob)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "scheduler is shutting down"})
 			return
 		}
@@ -602,6 +609,7 @@ func (s *Scheduler) Handler() http.Handler {
 			return
 		}
 		if !started {
+			log.Printf("[WORKER] Trigger rejected (status=%d, job=%q): job is already running", http.StatusConflict, targetJob)
 			writeJSON(w, http.StatusConflict, map[string]any{
 				"error": fmt.Sprintf("job %q is already running", targetJob),
 				"job":   targetJob,

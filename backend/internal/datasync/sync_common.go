@@ -132,3 +132,13 @@ func nullableStringPtr(s string) *string {
 	}
 	return &trimmed
 }
+
+// recordSyncError appends a per-entry failure to summary.Errors and emits it immediately
+// so partial sync errors stay visible in container logs even when the job continues and
+// finishes with a nil top-level error.
+func recordSyncError(logf func(string, ...any), tag string, errs *[]string, msg string) {
+	*errs = append(*errs, msg)
+	if logf != nil {
+		logf("[%s] [error] %s", tag, msg)
+	}
+}

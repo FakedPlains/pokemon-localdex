@@ -112,7 +112,7 @@ func (s *FieldEffectSyncService) Sync(ctx context.Context, req EntitySyncRequest
 		}
 		detail, err := s.source.FetchFieldEffectDetail(ctx, seed)
 		if err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("%s: %v", seed.NameZh, err))
+			recordSyncError(s.logf, "FIELD-EFFECT-SYNC", &summary.Errors, fmt.Sprintf("%s: %v", seed.NameZh, err))
 			continue
 		}
 		if detail == nil || detail.Key == "" {
@@ -145,7 +145,7 @@ func (s *FieldEffectSyncService) Sync(ctx context.Context, req EntitySyncRequest
 			}
 			return tx.UpsertFieldEffectGenerationRecords(ctx, feID, genRows)
 		}); err != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("%s: %v", detail.NameZh, err))
+			recordSyncError(s.logf, "FIELD-EFFECT-SYNC", &summary.Errors, fmt.Sprintf("%s: %v", detail.NameZh, err))
 			continue
 		}
 		summary.Upserted++
