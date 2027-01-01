@@ -7,8 +7,8 @@ import { buildUsageKey } from "../../hooks/usePokemonUsage.ts";
 import { usePokemonTheme } from "../../hooks/usePokemonTheme.ts";
 import TypeChip from "../TypeChip.jsx";
 import WikiLink from "../WikiLink.jsx";
+import CustomSelect from "../CustomSelect.jsx";
 import DrawerImage, { resolveDrawerImageAsset } from "./DrawerImage.jsx";
-import MetaPill from "./MetaPill.jsx";
 import UsageRankPanel from "./UsageRankPanel";
 import SideMovesPanel, { type SideMoveEquipPayload } from "./SideMovesPanel";
 import StatsTab, {
@@ -311,6 +311,30 @@ export default function DrawerContent({
     imageUrl: activeArtworkUrl,
   });
 
+  const metaParts = useMemo(() => {
+    const parts: string[] = [];
+    if (display.category) parts.push(display.category);
+    if (display.heightM) parts.push(`${display.heightM}m`);
+    if (display.weightKg) parts.push(`${display.weightKg}kg`);
+    return parts;
+  }, [display.category, display.heightM, display.weightKg]);
+
+  const hasFormSelector = display.formOptions.length > 1;
+  const useFormDropdown = display.formOptions.length >= 6;
+  const formSelectOptions = useMemo(
+    () => display.formOptions.map((f) => ({ value: String(f.id), label: f.nameZh })),
+    [display.formOptions],
+  );
+
+  const useGenDropdown = Boolean(genSwitcher && genSwitcher.options.length >= 4);
+  const genSelectOptions = useMemo(
+    () => (genSwitcher ? genSwitcher.options.map((o) => ({ value: String(o.targetGen), label: o.label })) : []),
+    [genSwitcher],
+  );
+  const activeGenTargetValue = genSwitcher
+    ? String(genSwitcher.options[genSwitcher.activeIndex]?.targetGen ?? "")
+    : "";
+
   return (
     <div
       className={`drawer-content dex-bento${hasUsagePresets ? " has-presets" : " is-compact-stats"}`}
@@ -342,11 +366,16 @@ export default function DrawerContent({
                 <TypeChip type={display.primaryType} />
                 <TypeChip type={display.secondaryType} />
               </div>
-              <div className="drawer-meta-strip">
-                <MetaPill label="分类" value={display.category} />
-                <MetaPill label="身高" value={display.heightM ? `${display.heightM}m` : null} />
-                <MetaPill label="体重" value={display.weightKg ? `${display.weightKg}kg` : null} />
-              </div>
+              {metaParts.length > 0 && (
+                <div className="drawer-meta-inline" aria-label="基本资料">
+                  {metaParts.map((part, idx) => (
+                    <span key={idx} className="drawer-meta-inline-item">
+                      {idx > 0 && <span className="drawer-meta-dot" aria-hidden="true">·</span>}
+                      <span>{part}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="drawer-abilities">
@@ -386,46 +415,75 @@ export default function DrawerContent({
                 );
               })}
             </div>
-
-            {display.formOptions.length > 1 && (
-              <div className="drawer-form-selector">
-                <span className="drawer-ability-label">形态</span>
-                <div className="drawer-form-chips">
-                  {display.formOptions.map((form) => (
-                    <button
-                      key={form.id}
-                      type="button"
-                      className={`drawer-form-chip ${form.id === currentFormId ? "drawer-form-chip-active" : ""}`}
-                      onClick={() => handleFormChange(form.id)}
-                    >
-                      {form.nameZh}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {genSwitcher && (
-              <div className="drawer-form-selector drawer-gen-selector">
-                <span className="drawer-ability-label">世代</span>
-                <div className="drawer-form-chips">
-                  {genSwitcher.options.map((opt, idx) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      className={`drawer-form-chip ${idx === genSwitcher.activeIndex ? "drawer-form-chip-active" : ""}`}
-                      onClick={() => onDetailGenerationChange(String(opt.targetGen))}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                <span className="drawer-gen-diff-hint">
-                  {genSwitcher.changedDimensions.join("、")}跨世代有调整
-                </span>
-              </div>
-            )}
           </div>
+
+          {(hasFormSelector || genSwitcher) && (
+            <div className="dex-hero-context-bar">
+              {hasFormSelector && (
+                <div className="dex-hero-ctx-group dex-hero-ctx-forms">
+                  <span className="drawer-ability-label">形态</span>
+                  {useFormDropdown ? (
+                    <div className="dex-hero-ctx-select-wrap">
+                      <CustomSelect
+                        value={String(currentFormId ?? "")}
+                        options={formSelectOptions}
+                        onChange={(val) => handleFormChange(Number(val))}
+                        className="dex-hero-ctx-select"
+                      />
+                      <span className="dex-hero-ctx-count">共 {display.formOptions.length} 种</span>
+                    </div>
+                  ) : (
+                    <div className="drawer-form-chips">
+                      {display.formOptions.map((form) => (
+                        <button
+                          key={form.id}
+                          type="button"
+                          className={`drawer-form-chip ${form.id === currentFormId ? "drawer-form-chip-active" : ""}`}
+                          onClick={() => handleFormChange(form.id)}
+                        >
+                          {form.nameZh}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {genSwitcher && (
+                <div className="dex-hero-ctx-group dex-hero-ctx-gen">
+                  <span className="drawer-ability-label">世代</span>
+                  {useGenDropdown ? (
+                    <CustomSelect
+                      value={activeGenTargetValue}
+                      options={genSelectOptions}
+                      onChange={(val) => onDetailGenerationChange(String(val))}
+                      className="dex-hero-ctx-select"
+                      align="right"
+                    />
+                  ) : (
+                    <div className="dex-hero-gen-segmented">
+                      {genSwitcher.options.map((opt, idx) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className={`dex-hero-gen-btn${idx === genSwitcher.activeIndex ? " is-active" : ""}`}
+                          onClick={() => onDetailGenerationChange(String(opt.targetGen))}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <span
+                    className="dex-hero-gen-dims"
+                    title={`${genSwitcher.changedDimensions.join("、")}在不同世代有所调整`}
+                  >
+                    {genSwitcher.changedDimensions.join("·")}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {hasSeason && (
