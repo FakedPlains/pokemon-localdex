@@ -5,7 +5,12 @@
 --   2. Normalize game_version_code NOT NULL DEFAULT '' and UNIQUE(..., generation, game_version_code)
 --      on ability_generation_records, item_generation_records, and field_effect_generation_records.
 --   3. Add UNIQUE(name_zh) natural key on items.
---   4. Add comprehensive PostgreSQL COMMENT ON TABLE / COLUMN for all 34 tables.
+--   4. Add nullable structured_data JSONB column to all four *_generation_records tables
+--      for native table/stat-card/collapsible rendering on Web.
+--   5. Add form-level metadata columns (category, height_m, weight_kg, introduced_generation)
+--      to pokemon_forms, repair legacy boundary pokemon.introduced_generation (#1..#1025),
+--      and backfill default forms + unambiguous regional/mechanic forms.
+--   6. Add comprehensive PostgreSQL COMMENT ON TABLE / COLUMN for all 34 tables.
 --
 -- Idempotent upgrade script for existing PostgreSQL 16+ instances.
 -- Run with: psql "$DATABASE_URL" -f backend/schema/migrations/003_generation_version_and_comments.sql
@@ -341,6 +346,95 @@ END $$;
 CREATE INDEX IF NOT EXISTS idx_form_abilities_form_ver_gen ON pokemon_form_abilities(form_id, game_version_code, generation, slot);
 
 -- ============================================================
+-- 5.1 Add nullable structured_data JSONB to *_generation_records (idempotent)
+-- ============================================================
+ALTER TABLE move_generation_records
+  ADD COLUMN IF NOT EXISTS structured_data JSONB;
+
+ALTER TABLE ability_generation_records
+  ADD COLUMN IF NOT EXISTS structured_data JSONB;
+
+ALTER TABLE item_generation_records
+  ADD COLUMN IF NOT EXISTS structured_data JSONB;
+
+ALTER TABLE field_effect_generation_records
+  ADD COLUMN IF NOT EXISTS structured_data JSONB;
+
+-- ============================================================
+-- 5.2 Add form-level metadata to pokemon_forms, repair legacy boundary
+--     pokemon.introduced_generation (#1..#1025), and backfill forms (idempotent)
+-- ============================================================
+ALTER TABLE pokemon_forms
+  ADD COLUMN IF NOT EXISTS category TEXT,
+  ADD COLUMN IF NOT EXISTS height_m DOUBLE PRECISION,
+  ADD COLUMN IF NOT EXISTS weight_kg DOUBLE PRECISION,
+  ADD COLUMN IF NOT EXISTS introduced_generation INTEGER;
+
+-- Repair legacy off-by-one boundary species introduced_generation (#1..#1025,
+-- e.g. #903-#905 misclassified as Gen 9 by the retired Python crawler's +/-120 char window).
+UPDATE pokemon
+SET introduced_generation = CASE
+  WHEN id <= 151 THEN 1
+  WHEN id <= 251 THEN 2
+  WHEN id <= 386 THEN 3
+  WHEN id <= 493 THEN 4
+  WHEN id <= 649 THEN 5
+  WHEN id <= 721 THEN 6
+  WHEN id <= 809 THEN 7
+  WHEN id <= 905 THEN 8
+  ELSE 9
+END
+WHERE id BETWEEN 1 AND 1025
+  AND introduced_generation IS DISTINCT FROM (
+    CASE
+      WHEN id <= 151 THEN 1
+      WHEN id <= 251 THEN 2
+      WHEN id <= 386 THEN 3
+      WHEN id <= 493 THEN 4
+      WHEN id <= 649 THEN 5
+      WHEN id <= 721 THEN 6
+      WHEN id <= 809 THEN 7
+      WHEN id <= 905 THEN 8
+      ELSE 9
+    END
+  );
+
+-- Backfill default forms from species-level pokemon metadata (always sync canonical introduced_generation).
+UPDATE pokemon_forms pf
+SET
+  category              = COALESCE(pf.category, p.category),
+  height_m              = COALESCE(pf.height_m, p.height_m),
+  weight_kg             = COALESCE(pf.weight_kg, p.weight_kg),
+  introduced_generation = COALESCE(p.introduced_generation, pf.introduced_generation)
+FROM pokemon p
+WHERE pf.pokemon_id = p.id
+  AND pf.is_default = 1;
+
+-- Backfill unambiguous form-level introduced_generation for regional/mechanic forms.
+UPDATE pokemon_forms pf
+SET introduced_generation = GREATEST(
+  COALESCE(p.introduced_generation, 1),
+  CASE pf.form_category
+    WHEN 'primal'           THEN 6
+    WHEN 'regional-alola'   THEN 7
+    WHEN 'regional-galar'   THEN 8
+    WHEN 'regional-hisui'   THEN 8
+    WHEN 'gigantamax'       THEN 8
+    WHEN 'regional-paldea'  THEN 9
+    WHEN 'terastal'         THEN 9
+    ELSE COALESCE(p.introduced_generation, 1)
+  END
+)
+FROM pokemon p
+WHERE pf.pokemon_id = p.id
+  AND pf.is_default = 0
+  AND pf.introduced_generation IS NULL
+  AND pf.form_category IN (
+    'primal', 'regional-alola', 'regional-galar', 'regional-hisui',
+    'gigantamax', 'regional-paldea', 'terastal'
+  );
+
+-- ============================================================
 -- 6. Apply PostgreSQL COMMENT ON TABLE / COLUMN for all 34 tables (idempotent)
 -- ============================================================
 
@@ -382,6 +476,7 @@ COMMENT ON COLUMN move_generation_records.game_version_code IS '游戏版本代�
 COMMENT ON COLUMN move_generation_records.description IS '该世代/版本的招式变更描述文本';
 COMMENT ON COLUMN move_generation_records.notes IS '来源说明或补充备注';
 COMMENT ON COLUMN move_generation_records.version_exclusive IS '是否仅限该版本生效（0=否，1=是）';
+COMMENT ON COLUMN move_generation_records.structured_data IS '可选结构化变更内容块 JSON（表格/属性卡/折叠历史，纯文字记录为 NULL）';
 
 COMMENT ON TABLE abilities IS '特性主表（主键 id = 官方特性编号；未公布编号的临时特性 >= 10001）';
 COMMENT ON COLUMN abilities.id IS '特性主键（官方特性编号 1..N；临时未编号特性 >= 10001）';
@@ -403,6 +498,7 @@ COMMENT ON COLUMN ability_generation_records.game_version_code IS '游戏版本�
 COMMENT ON COLUMN ability_generation_records.description IS '该世代/版本的特性变更描述文本';
 COMMENT ON COLUMN ability_generation_records.notes IS '来源说明或补充备注';
 COMMENT ON COLUMN ability_generation_records.version_exclusive IS '是否仅限该版本生效（0=否，1=是）';
+COMMENT ON COLUMN ability_generation_records.structured_data IS '可选结构化变更内容块 JSON（表格/属性卡/折叠历史，纯文字记录为 NULL）';
 
 COMMENT ON TABLE items IS '对战道具主表（携带物品、树果、超级石、Z纯晶等）';
 COMMENT ON COLUMN items.id IS '自增主键';
@@ -426,6 +522,7 @@ COMMENT ON COLUMN item_generation_records.game_version_code IS '游戏版本代�
 COMMENT ON COLUMN item_generation_records.description IS '该世代/版本的道具变更描述文本';
 COMMENT ON COLUMN item_generation_records.notes IS '来源说明或补充备注';
 COMMENT ON COLUMN item_generation_records.version_exclusive IS '是否仅限该版本生效（0=否，1=是）';
+COMMENT ON COLUMN item_generation_records.structured_data IS '可选结构化变更内容块 JSON（表格/属性卡/折叠历史，纯文字记录为 NULL）';
 
 COMMENT ON TABLE pokemon_forms IS '宝可梦形态主表（形态优先核心锚点，每物种至少含 1 个 form_type=default 的默认形态）';
 COMMENT ON COLUMN pokemon_forms.id IS '形态自增主键（全站 API/缓存首选形态标识 formId）';
@@ -438,6 +535,10 @@ COMMENT ON COLUMN pokemon_forms.name_en IS '英文形态名（与 @fakedplains/s
 COMMENT ON COLUMN pokemon_forms.is_default IS '是否为该物种默认形态（1=是，0=否）';
 COMMENT ON COLUMN pokemon_forms.sort_order IS '同物种内形态展示排序值（升序）';
 COMMENT ON COLUMN pokemon_forms.required_item_id IS '触发该形态所需携带道具 ID（如超级石/朱红色宝珠，逻辑 FK -> items.id）';
+COMMENT ON COLUMN pokemon_forms.category IS '形态分类（如火焰宝可梦；未单独区分时与默认形态一致）';
+COMMENT ON COLUMN pokemon_forms.height_m IS '形态身高（单位：米）';
+COMMENT ON COLUMN pokemon_forms.weight_kg IS '形态体重（单位：千克；超极巨化等未知体重为 NULL）';
+COMMENT ON COLUMN pokemon_forms.introduced_generation IS '该形态初登场世代（1..N，99=Champions）';
 
 COMMENT ON TABLE pokemon_form_stats IS '形态六维种族值快照表（生效起点 + 版本覆盖模型：同形态按 generation 升序生效，非空 game_version_code 或 generation=99 表示专属覆盖）';
 COMMENT ON COLUMN pokemon_form_stats.id IS '自增主键';
@@ -608,6 +709,7 @@ COMMENT ON COLUMN field_effect_generation_records.game_version_code IS '游戏�
 COMMENT ON COLUMN field_effect_generation_records.description IS '该世代/版本的变更描述文本';
 COMMENT ON COLUMN field_effect_generation_records.notes IS '来源说明或补充备注';
 COMMENT ON COLUMN field_effect_generation_records.version_exclusive IS '是否仅限该版本生效（0=否，1=是）';
+COMMENT ON COLUMN field_effect_generation_records.structured_data IS '可选结构化变更内容块 JSON（表格/属性卡/折叠历史，纯文字记录为 NULL）';
 
 COMMENT ON TABLE field_effect_sources IS '场地效果触发/维持/延长/移除来源关联表（多态关联特性/招式/道具）';
 COMMENT ON COLUMN field_effect_sources.id IS '自增主键';
