@@ -403,3 +403,121 @@ export function resolvePokemonDisplayVariant(
     weightKg,
   };
 }
+
+export interface FormGenerationOption {
+  key: string;
+  generation: number;
+  gameVersionCode?: string;
+  targetGen: number;
+  label: string;
+}
+
+export interface FormGenerationSwitcher {
+  changedDimensions: Array<"属性" | "特性" | "种族值">;
+  options: FormGenerationOption[];
+  activeIndex: number;
+}
+
+/**
+ * 汇总当前形态在属性 / 特性 / 种族值三个维度上的全部跨世代断点，
+ * 生成供 Hero 卡片统一展示的世代切换选项（一处切换同时联动属性、特性、种族值与克制速览）。
+ * 若当前形态在三类维度上均无多世代变体，返回 null。
+ */
+export function buildFormGenerationSwitcher(
+  form: FormOption | null | undefined,
+  activeGeneration?: number,
+): FormGenerationSwitcher | null {
+  if (!form) return null;
+
+  const changedDimensions: Array<"属性" | "特性" | "种族值"> = [];
+  const rawPoints: Array<{ generation: number; gameVersionCode: string }> = [];
+
+  const collect = (dim: "属性" | "特性" | "种族值", variants?: GenerationVariant[]) => {
+    if (!variants || variants.length <= 1) return;
+    changedDimensions.push(dim);
+    for (const v of variants) {
+      rawPoints.push({
+        generation: Number(v.generation ?? 0),
+        gameVersionCode: (v.gameVersionCode || "").trim(),
+      });
+    }
+  };
+
+  collect("属性", form.typeVariants);
+  collect("特性", form.abilityVariants);
+  collect("种族值", form.statVariants);
+
+  if (changedDimensions.length === 0) return null;
+
+  const dedup = new Map<string, { generation: number; gameVersionCode: string }>();
+  for (const pt of rawPoints) {
+    const key = `${pt.generation}|${pt.gameVersionCode}`;
+    if (!dedup.has(key)) dedup.set(key, pt);
+  }
+
+  const mainline = Array.from(dedup.values())
+    .filter((pt) => !pt.gameVersionCode && pt.generation < CHAMPIONS_GENERATION)
+    .sort((a, b) => a.generation - b.generation);
+
+  const special = Array.from(dedup.values())
+    .filter((pt) => pt.generation === CHAMPIONS_GENERATION || Boolean(pt.gameVersionCode))
+    .sort((a, b) => {
+      if (a.generation === CHAMPIONS_GENERATION && b.generation !== CHAMPIONS_GENERATION) return -1;
+      if (b.generation === CHAMPIONS_GENERATION && a.generation !== CHAMPIONS_GENERATION) return 1;
+      return a.gameVersionCode.localeCompare(b.gameVersionCode);
+    });
+
+  if (mainline.length + special.length <= 1) return null;
+
+  const options: FormGenerationOption[] = [];
+  for (let i = 0; i < mainline.length; i++) {
+    const v = mainline[i];
+    const nextGen = mainline[i + 1]?.generation;
+    let label: string;
+    if (nextGen === undefined) {
+      label = v.generation > 0 ? `第 ${v.generation} 世代起` : "主系列";
+    } else if (v.generation <= 0) {
+      label = nextGen === 2 ? "第 1 世代" : `第 ${nextGen - 1} 世代及之前`;
+    } else if (v.generation === nextGen - 1) {
+      label = `第 ${v.generation} 世代`;
+    } else {
+      label = `第 ${v.generation}–${nextGen - 1} 世代`;
+    }
+    options.push({
+      key: `${v.generation}|`,
+      generation: v.generation,
+      targetGen: v.generation > 0 ? v.generation : 1,
+      label,
+    });
+  }
+
+  for (const v of special) {
+    const isChamp = v.generation === CHAMPIONS_GENERATION || v.gameVersionCode === "CHAMP";
+    options.push({
+      key: `${v.generation}|${v.gameVersionCode}`,
+      generation: v.generation,
+      gameVersionCode: v.gameVersionCode || undefined,
+      targetGen: isChamp ? CHAMPIONS_GENERATION : (v.generation > 0 ? v.generation : CHAMPIONS_GENERATION),
+      label: isChamp ? "Champions" : v.gameVersionCode,
+    });
+  }
+
+  const latestMainlineIdx = mainline.length > 0 ? mainline.length - 1 : options.length - 1;
+  let activeIndex = latestMainlineIdx;
+  if (activeGeneration !== undefined) {
+    if (activeGeneration === CHAMPIONS_GENERATION) {
+      const champIdx = options.findIndex((o) => o.generation === CHAMPIONS_GENERATION);
+      activeIndex = champIdx >= 0 ? champIdx : latestMainlineIdx;
+    } else {
+      let bestIdx = -1;
+      for (let i = 0; i < mainline.length; i++) {
+        if (options[i].generation <= activeGeneration) {
+          bestIdx = i;
+        }
+      }
+      activeIndex = bestIdx >= 0 ? bestIdx : latestMainlineIdx;
+    }
+  }
+
+  return { changedDimensions, options, activeIndex };
+}

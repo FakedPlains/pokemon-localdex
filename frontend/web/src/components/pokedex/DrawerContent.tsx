@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { resolvePokemonDisplayVariant } from "../../utils/helpers.js";
+import { buildFormGenerationSwitcher, resolvePokemonDisplayVariant } from "../../utils/helpers.js";
 import { getCachedApiData, unifiedApi, type ListData } from "../../utils/api.js";
 import { proxyImageUrl } from "../../utils/imageProxy.ts";
 import { formatUsagePercent, pickDamagingUsageMoves } from "../../utils/usageLearnset.ts";
@@ -112,6 +112,11 @@ export default function DrawerContent({
   const display: DisplayVariant = useMemo(
     () => resolvePokemonDisplayVariant(detail, detailGeneration, detailForm, ""),
     [detail, detailGeneration, detailForm],
+  );
+
+  const genSwitcher = useMemo(
+    () => buildFormGenerationSwitcher(display.form, display.generation),
+    [display.form, display.generation],
   );
 
   const currentFormId = display.form?.id ?? null;
@@ -399,6 +404,27 @@ export default function DrawerContent({
                 </div>
               </div>
             )}
+
+            {genSwitcher && (
+              <div className="drawer-form-selector drawer-gen-selector">
+                <span className="drawer-ability-label">世代</span>
+                <div className="drawer-form-chips">
+                  {genSwitcher.options.map((opt, idx) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={`drawer-form-chip ${idx === genSwitcher.activeIndex ? "drawer-form-chip-active" : ""}`}
+                      onClick={() => onDetailGenerationChange(String(opt.targetGen))}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="drawer-gen-diff-hint">
+                  {genSwitcher.changedDimensions.join("、")}跨世代有调整
+                </span>
+              </div>
+            )}
           </div>
         </section>
 
@@ -422,7 +448,6 @@ export default function DrawerContent({
             <StatsTab
               detail={detail}
               display={display}
-              onDetailGenerationChange={onDetailGenerationChange}
               championsSeasonId={championsSeasonId}
               battleFormat={battleFormat}
               usageData={effectiveUsage}

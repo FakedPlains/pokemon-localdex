@@ -1328,6 +1328,12 @@ display: block;
   color: var(--accent-strong) !important;
 }
 
+.drawer-gen-diff-hint {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 /* ── Drawer Tabs ── */
 .drawer-tabs {
   display: flex;

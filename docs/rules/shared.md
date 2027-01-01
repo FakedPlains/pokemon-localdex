@@ -230,7 +230,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
-| `resolvePokemonDisplayVariant` | `utils/helpers.ts` | 按形态和世代选出属性、种族值、特性、图片。页面不要自己挑 variant |
+| `resolvePokemonDisplayVariant` | `utils/helpers.ts` | 按形态和世代选出属性、种族值、特性、图片与形态级分类/身高/体重。页面不要自己挑 variant |
+| `buildFormGenerationSwitcher` | `utils/helpers.ts` | 汇总当前形态在属性/特性/种族值上的跨世代断点与变化维度，供 Hero 卡片统一渲染世代切换条 |
 | `buildPokemonFormOptions` / `buildPokemonGenerationOptions` | `utils/helpers.ts` | 详情页形态、世代下拉选项 |
 | `formatGenerationLabel` / `formatIntroducedGeneration` | `utils/helpers.ts` | 世代数字 →「第×世代」；99 为 Champions |
 | `parseExpandParam` | `utils/helpers.ts` | 读当前路由 query string 中的 `expand` 参数（转调 `utils/router.ts`，兼容历史 `#/...`） |

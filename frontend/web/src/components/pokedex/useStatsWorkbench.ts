@@ -47,7 +47,6 @@ export interface StatApplyPreset {
 interface UseStatsWorkbenchOptions {
   detail: PokemonDetail;
   display: DisplayVariant;
-  onDetailGenerationChange: (gen: string) => void;
   championsSeasonId: string;
   battleFormat: "double" | "single";
   usageData: PokemonUsageData | null;
@@ -58,7 +57,6 @@ interface UseStatsWorkbenchOptions {
 export function useStatsWorkbench({
   detail,
   display,
-  onDetailGenerationChange,
   championsSeasonId,
   battleFormat,
   usageData,
@@ -306,36 +304,7 @@ export function useStatsWorkbench({
   const statVariants = useMemo(() => display.form?.statVariants || [], [display.form?.statVariants]);
   const hasStatVariants = statVariants.length > 1;
 
-  const variantButtons = useMemo(() => {
-    if (!hasStatVariants) return [];
-    const mainlineGens = statVariants
-      .filter((v) => !v.gameVersionCode && v.generation < 99)
-      .map((v) => v.generation)
-      .sort((a, b) => a - b);
-
-    return statVariants.map((v, i) => {
-      let label: string;
-      if (v.generation === 99 || v.gameVersionCode === "CHAMP") {
-        label = "Champions";
-      } else if (v.gameVersionCode) {
-        label = v.gameVersionCode;
-      } else {
-        const nextGen = mainlineGens.find((g) => g > v.generation);
-        if (nextGen === undefined) {
-          label = v.generation > 0 ? `第 ${v.generation} 世代起` : "默认";
-        } else if (v.generation <= 0) {
-          label = `第 ${nextGen - 1} 世代及之前`;
-        } else if (v.generation === nextGen - 1) {
-          label = `第 ${v.generation} 世代`;
-        } else {
-          label = `第 ${v.generation}–${nextGen - 1} 世代`;
-        }
-      }
-      return { ...v, label, index: i };
-    });
-  }, [statVariants, hasStatVariants]);
-
-  const activeVariantIndex = useMemo(() => {
+  const activeStatVariantIndex = useMemo(() => {
     if (!hasStatVariants) return -1;
     const gen = display.generation;
     const latestMainlineIdx = (() => {
@@ -367,18 +336,13 @@ export function useStatsWorkbench({
     return bestIdx >= 0 ? bestIdx : latestMainlineIdx;
   }, [statVariants, hasStatVariants, display.generation]);
 
-  const handleVariantClick = useCallback((variant: { generation: number }) => {
-    const targetGen = variant.generation > 0 ? variant.generation : 1;
-    onDetailGenerationChange(String(targetGen));
-  }, [onDetailGenerationChange]);
-
   const diffStats = useMemo(() => {
-    if (!hasStatVariants || activeVariantIndex < 0) return null;
-    const otherIndex = activeVariantIndex === statVariants.length - 1
-      ? activeVariantIndex - 1
-      : activeVariantIndex + 1;
+    if (!hasStatVariants || activeStatVariantIndex < 0) return null;
+    const otherIndex = activeStatVariantIndex === statVariants.length - 1
+      ? activeStatVariantIndex - 1
+      : activeStatVariantIndex + 1;
     if (otherIndex < 0 || otherIndex >= statVariants.length) return null;
-    const current = statVariants[activeVariantIndex]?.baseStats;
+    const current = statVariants[activeStatVariantIndex]?.baseStats;
     const other = statVariants[otherIndex]?.baseStats;
     if (!current || !other) return null;
     const diff: Record<string, number> = {};
@@ -389,7 +353,7 @@ export function useStatsWorkbench({
       if (d !== 0) hasDiff = true;
     }
     return hasDiff ? diff : null;
-  }, [statVariants, activeVariantIndex, hasStatVariants]);
+  }, [statVariants, activeStatVariantIndex, hasStatVariants]);
 
   return {
     stats,
@@ -409,10 +373,6 @@ export function useStatsWorkbench({
     openFullCalculator,
     handleAddToBox,
     handleAddToTeam,
-    hasStatVariants,
-    variantButtons,
-    activeVariantIndex,
-    handleVariantClick,
     diffStats,
   };
 }

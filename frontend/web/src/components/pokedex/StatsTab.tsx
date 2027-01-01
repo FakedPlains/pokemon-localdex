@@ -13,7 +13,6 @@ export type { BattleLoadout, BattleLoadoutMove, StatApplyPreset } from "./useSta
 interface StatsTabProps {
   detail: PokemonDetail;
   display: DisplayVariant;
-  onDetailGenerationChange: (gen: string) => void;
   championsSeasonId?: string;
   battleFormat?: "double" | "single";
   usageData?: PokemonUsageData | null;
@@ -32,7 +31,6 @@ interface StatsTabProps {
 export default function StatsTab({
   detail,
   display,
-  onDetailGenerationChange,
   championsSeasonId = "",
   battleFormat = "double",
   usageData = null,
@@ -65,15 +63,10 @@ export default function StatsTab({
     openFullCalculator,
     handleAddToBox,
     handleAddToTeam,
-    hasStatVariants,
-    variantButtons,
-    activeVariantIndex,
-    handleVariantClick,
     diffStats,
   } = useStatsWorkbench({
     detail,
     display,
-    onDetailGenerationChange,
     championsSeasonId,
     battleFormat,
     usageData,
@@ -87,24 +80,6 @@ export default function StatsTab({
 
   return (
     <div className="tab-stats dex-stats-workbench">
-      {hasStatVariants && (
-        <div className="stat-variant-switcher">
-          <span className="stat-variant-hint">该宝可梦的种族值在不同世代有所调整</span>
-          <div className="stat-variant-chips">
-            {variantButtons.map((v, i) => (
-              <button
-                key={i}
-                type="button"
-                className={`stat-variant-chip ${i === activeVariantIndex ? "stat-variant-chip-active" : ""}`}
-                onClick={() => handleVariantClick(v)}
-              >
-                {v.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* 种族值与能力值计算 */}
       <div className="ov-section">
         <div className="isc-heading-row">

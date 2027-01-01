@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   buildPokemonFormOptions,
   buildPokemonGenerationOptions,
+  buildFormGenerationSwitcher,
   resolvePokemonDisplayVariant,
   normalizeTypeName,
   splitTypeNames,
@@ -177,6 +178,48 @@ test("resolves generation-specific form data for display", () => {
   assert.equal(displayChamp.primaryType, "火");
   assert.equal(displayChamp.abilityText, "冠军专属特性");
   assert.equal(displayChamp.abilitiesDetailed[0].abilityId, 315);
+});
+
+test("buildFormGenerationSwitcher merges type, ability, and stat breakpoints cleanly", () => {
+  // Pure type change (Magnemite: Gen 1 Electric -> Gen 2+ Electric/Steel)
+  const magnemite = buildFormGenerationSwitcher({
+    id: 81,
+    typeVariants: [
+      { generation: 0, primaryType: "电" },
+      { generation: 2, primaryType: "电", secondaryType: "钢" },
+    ],
+  }, 9);
+  assert.deepEqual(magnemite.changedDimensions, ["属性"]);
+  assert.deepEqual(magnemite.options.map((o) => [o.label, o.targetGen]), [
+    ["第 1 世代", 1],
+    ["第 2 世代起", 2],
+  ]);
+  assert.equal(magnemite.activeIndex, 1);
+
+  // Combined type (Gen 6) + ability (Gen 7 + Champions) breakpoints
+  const multi = buildFormGenerationSwitcher({
+    id: 36,
+    typeVariants: [
+      { generation: 0, primaryType: "一般" },
+      { generation: 6, primaryType: "妖精" },
+    ],
+    abilityVariants: [
+      { generation: 0, abilities: [{ nameZh: "飘浮", isHidden: false }] },
+      { generation: 7, abilities: [{ nameZh: "咒术之躯", isHidden: false }] },
+      { generation: 99, gameVersionCode: "CHAMP", abilities: [{ nameZh: "冠军特性", isHidden: false }] },
+    ],
+  }, 6);
+  assert.deepEqual(multi.changedDimensions, ["属性", "特性"]);
+  assert.deepEqual(multi.options.map((o) => o.label), [
+    "第 5 世代及之前",
+    "第 6 世代",
+    "第 7 世代起",
+    "Champions",
+  ]);
+  assert.equal(multi.activeIndex, 1);
+
+  // Single-variant form returns null
+  assert.equal(buildFormGenerationSwitcher({ id: 25, typeVariants: [{ generation: 0, primaryType: "电" }] }, 9), null);
 });
 
 test("rewrites 52Poke image URLs through backend image proxy", () => {
