@@ -24,9 +24,13 @@ type Service struct {
 	metaOpponentsCache    *ttlCache[[]metaOpponentPreset]
 	speedMetaCache        *ttlCache[[]ChampionsSpeedMetaEntry]
 	selfQuickDefaultCache *ttlCache[selfQuickDefaultSnapshot]
+	seasonsCache          *ttlCache[[]ChampionsSeasonSummary]
+	usageListCache        *ttlCache[[]pokemonListRow]
 	resolveIndexCache     *ttlCache[any]
 	metaOpponentsGroup    singleflight.Group
 	speedMetaGroup        singleflight.Group
+	seasonsGroup          singleflight.Group
+	usageListGroup        singleflight.Group
 }
 
 func New(st *store.Store) *Service {
@@ -41,6 +45,8 @@ func New(st *store.Store) *Service {
 		metaOpponentsCache:    newTTLCache[[]metaOpponentPreset](5*time.Minute, 64),
 		speedMetaCache:        newTTLCache[[]ChampionsSpeedMetaEntry](5*time.Minute, 32),
 		selfQuickDefaultCache: newTTLCache[selfQuickDefaultSnapshot](5*time.Minute, 256),
+		seasonsCache:          newTTLCache[[]ChampionsSeasonSummary](5*time.Minute, 2),
+		usageListCache:        newTTLCache[[]pokemonListRow](5*time.Minute, 16),
 		resolveIndexCache:     newTTLCache[any](10*time.Minute, 8),
 	}
 }

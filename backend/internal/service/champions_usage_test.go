@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -140,5 +141,127 @@ func TestBuildBaseDetailAndFormMetadata(t *testing.T) {
 	detail := buildBaseDetail(&store.PokemonModel{ID: 103, NameZh: "椰蛋树"}, forms)
 	if detail.Category != "椰子宝可梦" || detail.HeightM == nil || *detail.HeightM != 2.0 || detail.WeightKg == nil || *detail.WeightKg != 120.0 {
 		t.Fatalf("expected top-level detail to fall back cleanly to default form meta, got %+v", detail)
+	}
+}
+
+func TestPickDefaultChampionsSeasonID(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, utils.ShanghaiLocation)
+	seasons := []ChampionsSeasonSummary{
+		{
+			ID:      3,
+			StartAt: "2027-01-01T10:00:00+08:00",
+			EndAt:   "2027-02-01T09:59:59+08:00",
+		},
+		{
+			ID:      2,
+			StartAt: "2026-12-01T10:00:00+08:00",
+			EndAt:   "2026-12-31T23:59:59+08:00",
+		},
+		{
+			ID:      1,
+			StartAt: "2026-11-01T10:00:00+08:00",
+			EndAt:   "2026-11-30T23:59:59+08:00",
+		},
+	}
+
+	if id, ok := pickDefaultChampionsSeasonID(seasons, now); !ok || id != 2 {
+		t.Fatalf("active season = (%d, %v), want (2, true)", id, ok)
+	}
+
+	offSeason := time.Date(2027, 1, 1, 2, 0, 0, 0, utils.ShanghaiLocation)
+	if id, ok := pickDefaultChampionsSeasonID(seasons, offSeason); !ok || id != 2 {
+		t.Fatalf("off-season fallback = (%d, %v), want (2, true)", id, ok)
+	}
+
+	allFuture := time.Date(2026, 10, 1, 0, 0, 0, 0, utils.ShanghaiLocation)
+	if id, ok := pickDefaultChampionsSeasonID(seasons, allFuture); !ok || id != 3 {
+		t.Fatalf("all-future fallback = (%d, %v), want (3, true)", id, ok)
+	}
+
+	if id, ok := pickDefaultChampionsSeasonID(nil, now); ok || id != 0 {
+		t.Fatalf("empty seasons = (%d, %v), want (0, false)", id, ok)
+	}
+}
+
+func TestListPokemon_LatestSeasonCacheHit(t *testing.T) {
+	// Using New(nil) proves warm-cache hits execute zero DB queries.
+	svc := New(nil)
+	ctx := context.Background()
+
+	svc.seasonsCache.Set(seasonsCacheKey, []ChampionsSeasonSummary{
+		{
+			ID:      2,
+			StartAt: "2026-01-01T00:00:00+08:00",
+			EndAt:   "2099-01-01T00:00:00+08:00",
+		},
+	})
+	svc.usageListCache.Set("usage-roster:2:double", []pokemonListRow{
+		{
+			poke:            pokemonBasicRow{ID: 727, DexNumber: 727, NameZh: "炽焰咆哮虎", NameEn: "Incineroar"},
+			formID:          7270,
+			formType:        "default",
+			formName:        "炽焰咆哮虎",
+			isDefault:       true,
+			usageRank:       intPtr(1),
+			usageRankChange: intPtr(2),
+			primaryType:     "火",
+			secondaryType:   "恶",
+			image:           &ImageAsset{URL: "https://example.test/incineroar.png"},
+			hasCardMeta:     true,
+		},
+		{
+			poke:          pokemonBasicRow{ID: 6, DexNumber: 6, NameZh: "喷火龙", NameEn: "Charizard"},
+			formID:        602,
+			formType:      "mega-y",
+			formName:      "超级喷火龙Y",
+			isDefault:     false,
+			usageRank:     intPtr(2),
+			primaryType:   "火",
+			secondaryType: "飞行",
+			image:         &ImageAsset{URL: "https://example.test/charizard-y.png"},
+			hasCardMeta:   true,
+		},
+	})
+
+	lim := 1
+	page, err := svc.ListPokemon(ctx, PokemonListFilters{
+		UseLatestSeason: true,
+		BattleFormat:    "double",
+		Sort:            "usage",
+		Order:           "asc",
+		View:            "card",
+		Limit:           &lim,
+		Offset:          0,
+	})
+	if err != nil {
+		t.Fatalf("ListPokemon(latest) error: %v", err)
+	}
+	if len(page.Items) != 1 || !page.HasMore {
+		t.Fatalf("unexpected page: len=%d hasMore=%v", len(page.Items), page.HasMore)
+	}
+	if page.Items[0].ID != 727 || page.Items[0].PrimaryType != "火" || page.Items[0].SecondaryType != "恶" || page.Items[0].UsageRank == nil || *page.Items[0].UsageRank != 1 {
+		t.Fatalf("unexpected first usage item: %+v", page.Items[0])
+	}
+
+	pos, err := svc.GetPokemonCardPosition(ctx, 6, PokemonListFilters{
+		UseLatestSeason: true,
+		BattleFormat:    "double",
+		Sort:            "usage",
+		Order:           "asc",
+	}, intPtr(602))
+	if err != nil || pos == nil || *pos != 1 {
+		t.Fatalf("GetPokemonCardPosition(latest) = (%v, %v), want (1, nil)", pos, err)
+	}
+
+	// Query + desc ordering over cached roster without mutating cache order.
+	descRes, err := svc.ListPokemon(ctx, PokemonListFilters{
+		UseLatestSeason: true,
+		BattleFormat:    "double",
+		Sort:            "usage",
+		Order:           "desc",
+		View:            "card",
+	})
+	if err != nil || len(descRes.Items) != 2 || descRes.Items[0].ID != 6 {
+		t.Fatalf("ListPokemon(latest, desc) = (%+v, %v), want ID=6 first", descRes.Items, err)
 	}
 }

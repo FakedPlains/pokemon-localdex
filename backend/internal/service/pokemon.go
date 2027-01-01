@@ -120,6 +120,7 @@ type PokemonListFilters struct {
 	Types             []string
 	Generation        *int
 	ChampionsSeasonID *int
+	UseLatestSeason   bool
 	BattleFormat      string
 	Sort              string
 	Order             string

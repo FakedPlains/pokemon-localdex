@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { getBox, getTeams } from "../utils/teamStorage.js";
 import { BOX_CHANGED_EVENT, TEAMS_CHANGED_EVENT } from "../utils/boxFly.ts";
-import { useHydratedConfigs, type HydratedPokemonConfig, type StoredLikeConfig } from "../utils/entityHydration.ts";
+import {
+  useHydratedConfigs,
+  type HydratedPokemonConfig,
+  type StoredLikeConfig,
+  type UseHydratedConfigsOptions,
+} from "../utils/entityHydration.ts";
 
 export type BoxConfigItem = HydratedPokemonConfig;
 
@@ -33,9 +38,9 @@ export function useRawBoxStore(): { box: StoredLikeConfig[]; count: number } {
   return { box, count: box.length };
 }
 
-export function useBoxStore(): { box: BoxConfigItem[]; count: number; loading: boolean } {
+export function useBoxStore(options?: UseHydratedConfigsOptions): { box: BoxConfigItem[]; count: number; loading: boolean } {
   const { box: rawBox, count } = useRawBoxStore();
-  const { items, loading } = useHydratedConfigs(rawBox);
+  const { items, loading } = useHydratedConfigs(rawBox, options);
   return { box: items, count, loading };
 }
 

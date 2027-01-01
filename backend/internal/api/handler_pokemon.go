@@ -12,7 +12,7 @@ type pokemonListQuery struct {
 	Q          string `form:"q"`
 	Type       string `form:"type"`
 	Generation *int   `form:"generation"`
-	SeasonID   *int   `form:"seasonId"`
+	SeasonID   string `form:"seasonId"`
 	Format     string `form:"format"`
 	Sort       string `form:"sort"`
 	Order      string `form:"order"`
@@ -21,7 +21,21 @@ type pokemonListQuery struct {
 	Offset     int    `form:"offset"`
 }
 
-func (q pokemonListQuery) toFilters() service.PokemonListFilters {
+func (q pokemonListQuery) toFilters() (service.PokemonListFilters, string) {
+	var seasonID *int
+	useLatestSeason := false
+	if rawSeason := strings.TrimSpace(q.SeasonID); rawSeason != "" {
+		if strings.EqualFold(rawSeason, "latest") {
+			useLatestSeason = true
+		} else {
+			n, err := strconv.Atoi(rawSeason)
+			if err != nil || n <= 0 {
+				return service.PokemonListFilters{}, "seasonId 须为正整数或 latest"
+			}
+			seasonID = &n
+		}
+	}
+
 	var types []string
 	if q.Type != "" {
 		if strings.Contains(q.Type, ",") {
@@ -74,24 +88,33 @@ func (q pokemonListQuery) toFilters() service.PokemonListFilters {
 		Query:             q.Q,
 		Types:             types,
 		Generation:        q.Generation,
-		ChampionsSeasonID: q.SeasonID,
+		ChampionsSeasonID: seasonID,
+		UseLatestSeason:   useLatestSeason,
 		BattleFormat:      battleFormat,
 		Sort:              sortKey,
 		Order:             sortOrder,
 		View:              view,
 		Limit:             clampListLimit(q.Limit),
 		Offset:            clampOffset(q.Offset),
-	}
+	}, ""
 }
 
-func parsePokemonListQuery(c *gin.Context) service.PokemonListFilters {
+func parsePokemonListQuery(c *gin.Context) (service.PokemonListFilters, bool) {
 	var q pokemonListQuery
 	_ = c.ShouldBindQuery(&q)
-	return q.toFilters()
+	filters, errMsg := q.toFilters()
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return service.PokemonListFilters{}, false
+	}
+	return filters, true
 }
 
 func (s *Server) handleListPokemon(c *gin.Context) {
-	filters := parsePokemonListQuery(c)
+	filters, ok := parsePokemonListQuery(c)
+	if !ok {
+		return
+	}
 	res, err := s.svc.ListPokemon(c.Request.Context(), filters)
 	if err != nil {
 		respondInternalError(c, "ListPokemon", err)
@@ -147,7 +170,10 @@ func (s *Server) handlePokemonTailDispatch(c *gin.Context) {
 }
 
 func (s *Server) handleListPokemonCards(c *gin.Context) {
-	filters := parsePokemonListQuery(c)
+	filters, ok := parsePokemonListQuery(c)
+	if !ok {
+		return
+	}
 	filters.View = "card"
 	res, err := s.svc.ListPokemon(c.Request.Context(), filters)
 	if err != nil {
@@ -158,7 +184,10 @@ func (s *Server) handleListPokemonCards(c *gin.Context) {
 }
 
 func (s *Server) handleListPokemonTable(c *gin.Context) {
-	filters := parsePokemonListQuery(c)
+	filters, ok := parsePokemonListQuery(c)
+	if !ok {
+		return
+	}
 	filters.View = "table"
 	res, err := s.svc.ListPokemon(c.Request.Context(), filters)
 	if err != nil {
@@ -174,7 +203,10 @@ func (s *Server) handlePokemonCardPosition(c *gin.Context, idStr string) {
 		respondFail(c, CodeInvalidParam, "无效的宝可梦 ID")
 		return
 	}
-	filters := parsePokemonListQuery(c)
+	filters, ok := parsePokemonListQuery(c)
+	if !ok {
+		return
+	}
 	formID := queryInt(c, "formId")
 	pos, err := s.svc.GetPokemonCardPosition(c.Request.Context(), id, filters, formID)
 	if err != nil {

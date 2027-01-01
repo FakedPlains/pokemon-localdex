@@ -217,7 +217,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `useInfiniteApi` | `hooks/useInfiniteApi.js` | `offset`/`limit` 双向无限滚动（上下方向并发互不阻塞、首屏同步命中缓存、默认 `keepPreviousData` 保留旧列表防塌陷并返回 `isRefreshing`）；`initialOffset == null` 时先不请求 |
 | `useDelayedLoading` | `hooks/useDelayedLoading.ts` | 延迟暴露瞬时 loading/pending 标记（默认 `120ms`），避免快速缓存/接口响应触发闪屏 |
 | `useIsNarrow` / `useCanDockBox` | `hooks/useIsNarrow.ts` | 视口断点：`useIsNarrow`（≤ 900px 窄屏折叠）与 `useCanDockBox`（≥ 1180px 允许队伍页三栏停靠盒子） |
-| `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
+| `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合，支持 `{ enabled?: boolean }` 按需延迟水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
 | `usePokemonUsage` / `prefetchPokemonUsage` / `getCachedPokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取/预取并同步读取缓存的 Champions 使用率（支持 `fallbackFormId` 无缝回退默认形态、后台静默校验与 `settledKey` 竞态校验） |
 | `useSpeedTierPool` | `hooks/useSpeedTierPool.ts` | 按当前赛季调用 `/champions/seasons/:id/speed-meta` 加载真实热门速度画像（无赛季自动回退最新活跃赛季，或切换全图鉴前 100 兜底；复用 `unifiedApi` 缓存与取消保护） |
 | `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 通过收口接口 `POST /battle/damage/quick` 一次拉取并展示当前宝可梦对赛季主流对手的攻/守速算结果（含 `AbortController` 取消保护） |
@@ -255,7 +255,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `formatPokemonToShowdown` / `formatTeamToShowdown` | `utils/showdownFormat.ts` | 单只或整队导出 |
 | `createLocalBackupPayload` / `parseLocalBackupPayload` | `utils/showdownFormat.ts` | 盒子与队伍的 JSON 备份 |
 | `getBox` / `saveBoxConfig` / `getTeams` / `saveTeam` / `resolveTeamMembers` / `normalizeConfigForStorage` / `createTeamMemberSnapshot` / `syncMemberToBox` / `replaceAllLocalData` | `utils/teamStorage.js` | 浏览器 `localStorage` 中的纯 ID 盒子与独立快照队伍；写入后派发 `localdex-box-changed` / `localdex-teams-changed` |
-| `hydrateConfigs` / `hydrateConfigSync` / `primeEntityCache` / `useHydratedConfigs` | `utils/entityHydration.ts` | 全局内存缓存 + 单次 `POST /api/resolve-names` 批量按 ID 水合宝可梦形态、道具、特性与招式元数据 |
+| `hydrateConfigs` / `hydrateConfigSync` / `primeEntityCache` / `useHydratedConfigs` | `utils/entityHydration.ts` | 全局内存缓存 + 单次 `POST /api/resolve-names` 批量按 ID 水合宝可梦形态、道具、特性与招式元数据（`useHydratedConfigs` 支持 `{ enabled?: boolean }` 按需延迟水合） |
 | `notifyBoxChanged` / `notifyTeamsChanged` / `flyPokemonToBox` / `flyPokemonToTarget` | `utils/boxFly.ts` | 通知盒子/队伍变更；支持双向抛物线飞入动画（飞向右下角盒子或目标队伍槽位） |
 | `runMigrationIfNeeded` / `migrateRawLocalData` | `utils/migrateStorage.js` | 启动时与旧备份导入时单次批量解析并归一化为 v7 纯 ID 独立快照结构 |
 | `analyzeTeamDefense` / `analyzeTeamOffense` / `analyzeTeamSpeed` | `utils/teamAnalysis.ts` | 队伍联防、打击面、速度轴 |

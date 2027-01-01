@@ -447,7 +447,10 @@ func TestPokemonListQuerySortAndOrder(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := tc.query.toFilters()
+			f, errMsg := tc.query.toFilters()
+			if errMsg != "" {
+				t.Fatalf("toFilters() unexpected errMsg=%q", errMsg)
+			}
 			if f.Sort != tc.wantSort || f.Order != tc.wantOrder {
 				t.Fatalf("toFilters() = (sort=%q, order=%q), want (%q, %q)", f.Sort, f.Order, tc.wantSort, tc.wantOrder)
 			}

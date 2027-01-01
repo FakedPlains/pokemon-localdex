@@ -154,7 +154,7 @@
 | `q` | string | | 名称模糊搜索 |
 | `type` | string | | 属性，逗号分隔，如 `火,飞行` |
 | `generation` | number | | 初登场世代 |
-| `seasonId` | number | | Champions 赛季主键，筛选该赛季可用池 |
+| `seasonId` | number / `"latest"` | | Champions 赛季主键或 `"latest"`（自动解析当前活跃赛季；库中无赛季时平滑降级为 `sort=dex`）；非法非空值返回 `code: 40000` |
 | `format` | string | | 仅 `single` / `double` 生效，配合 `seasonId` |
 | `sort` | string | `dex` | `dex`（图鉴编号）、`usage`（须有 `seasonId`）或 `speed` / `spe` |
 | `order` | string | 依 `sort` 而定 | `asc` 或 `desc`。`dex` / `usage` 默认 `asc`，`speed` 默认 `desc` |

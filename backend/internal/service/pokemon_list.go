@@ -2,12 +2,17 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
+	"golang.org/x/sync/errgroup"
 )
+
+const usageRosterFlightTimeout = 10 * time.Second
 
 type pokemonListRow struct {
 	poke            pokemonBasicRow
@@ -17,6 +22,10 @@ type pokemonListRow struct {
 	isDefault       bool
 	usageRank       *int
 	usageRankChange *int
+	primaryType     string
+	secondaryType   string
+	image           *ImageAsset
+	hasCardMeta     bool
 	stats           *StatBlock
 }
 
@@ -163,21 +172,73 @@ func (s *Service) queryFilteredPokemon(ctx context.Context, filters PokemonListF
 	return Paginated[pokemonListRow]{Items: matched, HasMore: false}, nil
 }
 
-func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters PokemonListFilters) ([]pokemonListRow, error) {
-	format := filters.BattleFormat
-	if format == "" {
-		format = "double"
+func (s *Service) resolveSeasonFilter(ctx context.Context, filters PokemonListFilters) (PokemonListFilters, error) {
+	if !filters.UseLatestSeason || filters.ChampionsSeasonID != nil {
+		return filters, nil
+	}
+	seasons, err := s.ListChampionsSeasons(ctx)
+	if err != nil {
+		return filters, err
+	}
+	if id, ok := pickDefaultChampionsSeasonID(seasons, utils.NowShanghai()); ok {
+		filters.ChampionsSeasonID = &id
+		return filters, nil
+	}
+	// No Champions seasons exist yet: fall back cleanly to full-dex ordering.
+	if filters.Sort == "usage" {
+		filters.Sort = "dex"
+	}
+	return filters, nil
+}
+
+// loadUsageRoster fetches and caches the base season/format usage ranking roster
+// (including daily rank delta, current types, and official images) behind singleflight.
+// Why: Homepage defaults to Champions doubles usage ranking; caching the small (~200-400 row)
+// roster avoids repeating 7 full-season SQL queries on every page load, scroll, or filter change.
+func (s *Service) loadUsageRoster(ctx context.Context, seasonID int, format string) ([]pokemonListRow, error) {
+	cacheKey := fmt.Sprintf("usage-roster:%d:%s", seasonID, format)
+	if cached, ok := s.usageListCache.Get(cacheKey); ok {
+		return cached, nil
 	}
 
-	usageRows, err := s.store.ListChampionsUsagePokemon(ctx, *filters.ChampionsSeasonID, format)
+	ch := s.usageListGroup.DoChan(cacheKey, func() (any, error) {
+		if cached, ok := s.usageListCache.Get(cacheKey); ok {
+			return cached, nil
+		}
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageRosterFlightTimeout)
+		defer cancel()
+		rows, err := s.fetchUsageRosterUncached(flightCtx, seasonID, format)
+		if err != nil {
+			return nil, err
+		}
+		s.usageListCache.Set(cacheKey, rows)
+		return rows, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		rows, _ := res.Val.([]pokemonListRow)
+		return rows, nil
+	}
+}
+
+func (s *Service) fetchUsageRosterUncached(ctx context.Context, seasonID int, format string) ([]pokemonListRow, error) {
+	usageRows, err := s.store.ListChampionsUsagePokemon(ctx, seasonID, format)
 	if err != nil {
 		return nil, err
 	}
 	if len(usageRows) == 0 {
-		return nil, nil
+		return make([]pokemonListRow, 0), nil
 	}
 
-	var pids, fids, usageIDs []int
+	pids := make([]int, 0, len(usageRows))
+	fids := make([]int, 0, len(usageRows))
+	usageIDs := make([]int, 0, len(usageRows))
 	for _, r := range usageRows {
 		if r.ID > 0 {
 			usageIDs = append(usageIDs, r.ID)
@@ -190,18 +251,104 @@ func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters Pokemon
 		}
 	}
 
-	rankChangeMap, err := s.usageRankChangeMap(ctx, usageIDs)
-	if err != nil {
+	// Execute the 5 independent read-only batch lookups concurrently to cut cold-start DB wall time.
+	var (
+		rankChangeMap map[int]int
+		pokeMap       map[int]pokemonBasicRow
+		formMap       map[int]formBasicRow
+		typeMap       map[int][]string
+		imgMap        map[int]*ImageAsset
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		var err error
+		rankChangeMap, err = s.usageRankChangeMap(gctx, usageIDs)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		pokeMap, err = s.pokemonMapByID(gctx, pids)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		formMap, err = s.formMapByID(gctx, fids)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		typeMap, err = s.currentFormTypesMap(gctx, fids)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		imgMap, err = s.officialImagesMap(gctx, fids)
+		return err
+	})
+	if err := g.Wait(); err != nil {
 		return nil, err
 	}
 
-	pokeMap, err := s.pokemonMapByID(ctx, pids)
+	roster := make([]pokemonListRow, 0, len(usageRows))
+	for _, r := range usageRows {
+		if r.PokemonID <= 0 || r.FormID <= 0 {
+			continue
+		}
+		p, okP := pokeMap[r.PokemonID]
+		f, okF := formMap[r.FormID]
+		if !okP || !okF {
+			continue
+		}
+		rank := r.Rank
+		var rankChange *int
+		if delta, ok := rankChangeMap[r.ID]; ok {
+			d := delta
+			rankChange = &d
+		}
+		types := typeMap[f.ID]
+		var primary, secondary string
+		if len(types) > 0 {
+			primary = types[0]
+		}
+		if len(types) > 1 {
+			secondary = types[1]
+		}
+		roster = append(roster, pokemonListRow{
+			poke:            p,
+			formID:          f.ID,
+			formType:        f.FormType,
+			formName:        f.NameZh,
+			isDefault:       f.IsDefault,
+			usageRank:       &rank,
+			usageRankChange: rankChange,
+			primaryType:     primary,
+			secondaryType:   secondary,
+			image:           imgMap[f.ID],
+			hasCardMeta:     true,
+		})
+	}
+
+	sort.Slice(roster, func(i, j int) bool {
+		if *roster[i].usageRank != *roster[j].usageRank {
+			return *roster[i].usageRank < *roster[j].usageRank
+		}
+		return roster[i].poke.DexNumber < roster[j].poke.DexNumber
+	})
+	return roster, nil
+}
+
+func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters PokemonListFilters) ([]pokemonListRow, error) {
+	format := filters.BattleFormat
+	if format == "" {
+		format = "double"
+	}
+
+	roster, err := s.loadUsageRoster(ctx, *filters.ChampionsSeasonID, format)
 	if err != nil {
 		return nil, err
 	}
-	formMap, err := s.formMapByID(ctx, fids)
-	if err != nil {
-		return nil, err
+	if len(roster) == 0 {
+		return nil, nil
 	}
 
 	var typeFormSet map[int]bool
@@ -215,61 +362,43 @@ func (s *Service) queryFilteredUsagePokemon(ctx context.Context, filters Pokemon
 		}
 	}
 
-	matched := make([]pokemonListRow, 0, len(usageRows))
-	for _, r := range usageRows {
-		if r.PokemonID <= 0 || r.FormID <= 0 {
-			continue
-		}
-		p, okP := pokeMap[r.PokemonID]
-		f, okF := formMap[r.FormID]
-		if !okP || !okF {
-			continue
-		}
+	hasFilters := filters.Query != "" || len(filters.Types) > 0 || (filters.Generation != nil && *filters.Generation > 0)
+	if !hasFilters && filters.Order != "desc" {
+		// Cached roster is already sorted by usageRank ASC, dexNumber ASC; safe to read without copying.
+		return roster, nil
+	}
+
+	matched := make([]pokemonListRow, 0, len(roster))
+	for _, row := range roster {
 		if filters.Generation != nil && *filters.Generation > 0 {
-			if p.IntroducedGeneration == nil || *p.IntroducedGeneration != *filters.Generation {
+			if row.poke.IntroducedGeneration == nil || *row.poke.IntroducedGeneration != *filters.Generation {
 				continue
 			}
 		}
-		if typeFormSet != nil && !typeFormSet[f.ID] {
+		if typeFormSet != nil && !typeFormSet[row.formID] {
 			continue
 		}
 		if filters.Query != "" {
 			q := filters.Query
-			if !containsCaseFold(p.NameZh, q) &&
-				!containsCaseFold(p.NameJa, q) &&
-				!containsCaseFold(p.NameEn, q) &&
-				!containsCaseFold(f.NameZh, q) &&
-				!containsCaseFold(strconv.Itoa(p.DexNumber), q) {
+			if !containsCaseFold(row.poke.NameZh, q) &&
+				!containsCaseFold(row.poke.NameJa, q) &&
+				!containsCaseFold(row.poke.NameEn, q) &&
+				!containsCaseFold(row.formName, q) &&
+				!containsCaseFold(strconv.Itoa(row.poke.DexNumber), q) {
 				continue
 			}
 		}
-		rank := r.Rank
-		var rankChange *int
-		if delta, ok := rankChangeMap[r.ID]; ok {
-			d := delta
-			rankChange = &d
-		}
-		matched = append(matched, pokemonListRow{
-			poke:            p,
-			formID:          f.ID,
-			formType:        f.FormType,
-			formName:        f.NameZh,
-			isDefault:       f.IsDefault,
-			usageRank:       &rank,
-			usageRankChange: rankChange,
-		})
+		matched = append(matched, row)
 	}
 
-	desc := filters.Order == "desc"
-	sort.Slice(matched, func(i, j int) bool {
-		if *matched[i].usageRank != *matched[j].usageRank {
-			if desc {
+	if filters.Order == "desc" {
+		sort.Slice(matched, func(i, j int) bool {
+			if *matched[i].usageRank != *matched[j].usageRank {
 				return *matched[i].usageRank > *matched[j].usageRank
 			}
-			return *matched[i].usageRank < *matched[j].usageRank
-		}
-		return matched[i].poke.DexNumber < matched[j].poke.DexNumber
-	})
+			return matched[i].poke.DexNumber < matched[j].poke.DexNumber
+		})
+	}
 	return matched, nil
 }
 
@@ -316,6 +445,11 @@ func (s *Service) usageRankChangeMap(ctx context.Context, usageIDs []int) (map[i
 // In "card" view (default), only current types and official images are loaded;
 // in "table" view, current base stats and abilities are also attached.
 func (s *Service) ListPokemon(ctx context.Context, filters PokemonListFilters) (Paginated[PokemonListItem], error) {
+	filters, err := s.resolveSeasonFilter(ctx, filters)
+	if err != nil {
+		return Paginated[PokemonListItem]{}, err
+	}
+
 	var paged Paginated[pokemonListRow]
 	if filters.Sort == "usage" && filters.ChampionsSeasonID != nil {
 		all, err := s.queryFilteredUsagePokemon(ctx, filters)
@@ -346,31 +480,42 @@ func (s *Service) ListPokemon(ctx context.Context, filters PokemonListFilters) (
 func (s *Service) assemblePokemonListItems(ctx context.Context, rows []pokemonListRow, includeTable bool) ([]PokemonListItem, error) {
 	formIDs := make([]int, len(rows))
 	needStats := false
+	needCardMeta := false
 	for i, r := range rows {
 		formIDs[i] = r.formID
 		if includeTable && r.stats == nil {
 			needStats = true
 		}
+		if !r.hasCardMeta {
+			needCardMeta = true
+		}
 	}
 
-	typeMap, err := s.currentFormTypesMap(ctx, formIDs)
-	if err != nil {
-		return nil, err
-	}
-	imgMap, err := s.officialImagesMap(ctx, formIDs)
-	if err != nil {
-		return nil, err
+	var typeMap map[int][]string
+	var imgMap map[int]*ImageAsset
+	if needCardMeta {
+		var err error
+		typeMap, err = s.currentFormTypesMap(ctx, formIDs)
+		if err != nil {
+			return nil, err
+		}
+		imgMap, err = s.officialImagesMap(ctx, formIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var statsMap map[int]*StatBlock
 	var abMap map[int]*formAbilityAgg
 	if includeTable {
 		if needStats {
+			var err error
 			statsMap, err = s.currentFormStatsMap(ctx, formIDs)
 			if err != nil {
 				return nil, err
 			}
 		}
+		var err error
 		abMap, err = s.currentFormAbilitiesMap(ctx, formIDs)
 		if err != nil {
 			return nil, err
@@ -379,13 +524,21 @@ func (s *Service) assemblePokemonListItems(ctx context.Context, rows []pokemonLi
 
 	items := make([]PokemonListItem, 0, len(rows))
 	for _, r := range rows {
-		types := typeMap[r.formID]
 		var primary, secondary string
-		if len(types) > 0 {
-			primary = types[0]
-		}
-		if len(types) > 1 {
-			secondary = types[1]
+		var img *ImageAsset
+		if r.hasCardMeta {
+			primary = r.primaryType
+			secondary = r.secondaryType
+			img = r.image
+		} else {
+			types := typeMap[r.formID]
+			if len(types) > 0 {
+				primary = types[0]
+			}
+			if len(types) > 1 {
+				secondary = types[1]
+			}
+			img = imgMap[r.formID]
 		}
 
 		item := PokemonListItem{
@@ -395,7 +548,7 @@ func (s *Service) assemblePokemonListItems(ctx context.Context, rows []pokemonLi
 			NameEn:        r.poke.NameEn,
 			PrimaryType:   primary,
 			SecondaryType: secondary,
-			Image:         imgMap[r.formID],
+			Image:         img,
 		}
 		if r.usageRank != nil {
 			rank := *r.usageRank
@@ -453,6 +606,11 @@ func (s *Service) getPokemonCardPositionByUsage(ctx context.Context, pokemonID i
 }
 
 func (s *Service) GetPokemonCardPosition(ctx context.Context, pokemonID int, filters PokemonListFilters, formID *int) (*int, error) {
+	filters, err := s.resolveSeasonFilter(ctx, filters)
+	if err != nil {
+		return nil, err
+	}
+
 	if filters.Sort == "usage" && filters.ChampionsSeasonID != nil {
 		return s.getPokemonCardPositionByUsage(ctx, pokemonID, filters, formID)
 	}

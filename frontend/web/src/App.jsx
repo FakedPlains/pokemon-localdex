@@ -16,8 +16,9 @@ import {
   subscribeRouteChange,
 } from "./utils/router.ts";
 
+import PokedexPage from "./pages/PokedexPage.tsx";
+
 const PAGE_LOADERS = {
-  pokedex: () => import("./pages/PokedexPage.tsx"),
   items: () => import("./pages/ItemsPage.jsx"),
   moves: () => import("./pages/MovesPage.jsx"),
   abilities: () => import("./pages/AbilitiesPage.jsx"),
@@ -37,7 +38,6 @@ function prefetchRoute(routeKey) {
   });
 }
 
-const PokedexPage = lazy(PAGE_LOADERS.pokedex);
 const ItemsPage = lazy(PAGE_LOADERS.items);
 const MovesPage = lazy(PAGE_LOADERS.moves);
 const AbilitiesPage = lazy(PAGE_LOADERS.abilities);

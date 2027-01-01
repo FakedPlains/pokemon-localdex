@@ -82,12 +82,12 @@ export default function PokedexToolbar({
 
   const sortOptions = useMemo(() => {
     const opts = [{ value: "dex", label: "按图鉴编号" }];
-    if (hasSeason) {
+    if (hasSeason || isUsageRanking) {
       opts.push({ value: "usage", label: "按使用率" });
     }
     opts.push({ value: "speed", label: "按速度" });
     return opts;
-  }, [hasSeason]);
+  }, [hasSeason, isUsageRanking]);
 
   const sortOrderLabel = sortOrder === "asc" ? "正序" : "倒序";
 
