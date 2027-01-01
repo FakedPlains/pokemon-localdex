@@ -343,7 +343,7 @@ export default function DrawerContent({
     >
       {/* ── Bento Two-Column Split: Row 1 (Hero | Rank), Row 2 (Stats+Coverage | Moves) ── */}
       <div className={`dex-bento-columns${hasSeason ? " has-rank" : ""}`}>
-        <section className="dex-bento-card dex-bento-hero">
+        <section className={`dex-bento-card dex-bento-hero${hasFormSelector || genSwitcher ? " has-context-bar" : ""}`}>
           <div className="drawer-img-box">
             <DrawerImage
               images={display.images}
@@ -357,7 +357,13 @@ export default function DrawerContent({
             <div className="drawer-title-row">
               <span className="drawer-dex">#{String(detail.dexNumber).padStart(4, "0")}</span>
               <h3 className="drawer-name">{displayNameZh}</h3>
-              <span className="drawer-en">{displayNameEn}</span>
+              {(displayNameEn || detail.nameJa) && (
+                <span className="drawer-subnames">
+                  {displayNameEn && <span className="drawer-en">{displayNameEn}</span>}
+                  {displayNameEn && detail.nameJa && <span className="drawer-subname-sep" aria-hidden="true">/</span>}
+                  {detail.nameJa && <span className="drawer-ja">{detail.nameJa}</span>}
+                </span>
+              )}
               <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} className="drawer-wiki-link" />
             </div>
 

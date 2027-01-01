@@ -83,11 +83,12 @@
   grid-column: 1;
   grid-row: 1;
   display: grid;
-  grid-template-columns: 152px minmax(0, 1fr);
-  column-gap: 18px;
-  row-gap: 12px;
+  grid-template-columns: 176px minmax(0, 1fr);
+  column-gap: 22px;
+  row-gap: 14px;
   align-items: center;
   align-content: center;
+  padding: 18px 20px;
   background:
     radial-gradient(ellipse 68% 95% at 14% 48%, rgba(var(--dex-theme-glow-1), 0.2) 0%, transparent 66%),
     radial-gradient(ellipse 62% 85% at 92% 14%, rgba(var(--dex-theme-glow-2), 0.15) 0%, transparent 64%),
@@ -98,6 +99,12 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     inset 0 0 0 1px rgba(var(--dex-theme-glow-1), 0.06);
   transition: background 280ms ease, border-color 280ms ease, box-shadow 280ms ease;
+}
+
+.dex-bento-hero.has-context-bar {
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-content: stretch;
+  padding: 16px 20px 14px;
 }
 
 .dex-bento-columns {
@@ -172,8 +179,14 @@
 
 .dex-bento-hero .drawer-img-inner img,
 .dex-bento-hero .drawer-img-empty {
-  width: 136px;
-  height: 136px;
+  width: 164px;
+  height: 164px;
+}
+
+.dex-bento-hero.has-context-bar .drawer-img-inner img,
+.dex-bento-hero.has-context-bar .drawer-img-empty {
+  width: 152px;
+  height: 152px;
 }
 
 .dex-bento-hero .drawer-img-inner img {
@@ -214,8 +227,13 @@
 }
 
 .dex-bento-hero .drawer-intro {
-  gap: 9px;
+  gap: 14px;
+  padding: 4px 0;
   min-width: 0;
+}
+
+.dex-bento-hero.has-context-bar .drawer-intro {
+  gap: 13px;
 }
 
 .dex-bento-hero .drawer-name {
@@ -223,8 +241,27 @@
 }
 
 .dex-bento-hero .drawer-dex,
-.dex-bento-hero .drawer-en {
+.dex-bento-hero .drawer-en,
+.dex-bento-hero .drawer-ja {
   font-size: var(--dex-fs-lg);
+}
+
+.dex-bento-hero .drawer-subnames {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dex-bento-hero .drawer-ja {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.dex-bento-hero .drawer-subname-sep {
+  color: var(--muted);
+  opacity: 0.45;
+  font-size: var(--dex-fs-sm);
 }
 
 .dex-bento-hero .drawer-meta-pill {
@@ -271,12 +308,13 @@
 /* ── Hero Full-Width Context Bar (Form & Generation Switchers) ── */
 .dex-hero-context-bar {
   grid-column: 1 / -1;
+  align-self: end;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid rgba(var(--dex-theme-rgb), 0.14);
 }
 
@@ -2355,9 +2393,20 @@
     padding: 14px;
   }
 
-  .dex-bento-hero {
+  .dex-bento-hero,
+  .dex-bento-hero.has-context-bar {
     grid-template-columns: minmax(0, 1fr);
-    padding-right: 14px;
+    grid-template-rows: auto;
+    align-content: start;
+    padding: 14px;
+  }
+
+  .dex-bento-hero .drawer-img-inner img,
+  .dex-bento-hero .drawer-img-empty,
+  .dex-bento-hero.has-context-bar .drawer-img-inner img,
+  .dex-bento-hero.has-context-bar .drawer-img-empty {
+    width: 128px;
+    height: 128px;
   }
 
   .dex-bento-rank .dex-hero-rank-top {
