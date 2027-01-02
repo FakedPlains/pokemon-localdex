@@ -637,3 +637,233 @@ func TestTriggerRejectionLogging(t *testing.T) {
 		t.Fatalf("expected 400 rejection log, got: %q", got)
 	}
 }
+
+func TestRegisterDefaultsDeepCloneIsolation(t *testing.T) {
+	s, err := New(Config{Timezone: "Asia/Shanghai"}, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	type nestedParams struct {
+		Generations  []int               `json:"generations,omitempty"`
+		AutoBackfill *bool               `json:"autoBackfill,omitempty"`
+		Tags         map[string][]string `json:"tags,omitempty"`
+		CreatedAt    time.Time           `json:"-"`
+	}
+
+	trueVal := true
+	fixedTime := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	defaults := nestedParams{
+		Generations:  []int{99},
+		AutoBackfill: &trueVal,
+		Tags:         map[string][]string{"k": {"a"}},
+		CreatedAt:    fixedTime,
+	}
+
+	var mu sync.Mutex
+	var got nestedParams
+	if err := Register(s, JobConfig[nestedParams]{
+		Name:     "iso-job",
+		Defaults: func() nestedParams { return defaults }, // intentionally shallow-copy closure
+		Validate: func(p nestedParams) error {
+			for _, g := range p.Generations {
+				if g <= 0 {
+					return errors.New("generations must contain positive integers")
+				}
+			}
+			return nil
+		},
+		Fn: func(_ context.Context, p nestedParams) (any, error) {
+			mu.Lock()
+			got = nestedParams{
+				Generations: append([]int(nil), p.Generations...),
+				Tags:        map[string][]string{"k": append([]string(nil), p.Tags["k"]...)},
+				CreatedAt:   p.CreatedAt,
+			}
+			if p.AutoBackfill != nil {
+				v := *p.AutoBackfill
+				got.AutoBackfill = &v
+			}
+			mu.Unlock()
+
+			// Intentionally mutate received params inside Fn to ensure defaults remain isolated.
+			if len(p.Generations) > 0 {
+				p.Generations[0] = 777
+			}
+			if p.AutoBackfill != nil {
+				*p.AutoBackfill = false
+			}
+			if len(p.Tags["k"]) > 0 {
+				p.Tags["k"][0] = "mutated"
+			}
+			return nil, nil
+		},
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	h := s.Handler()
+
+	// 1. Invalid HTTP trigger must be rejected with 400 and must NOT corrupt captured defaults.
+	reqBad := httptest.NewRequest(http.MethodPost, "/trigger/iso-job", strings.NewReader(`{"generations":[0],"autoBackfill":false}`))
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid generations, got %d (%s)", recBad.Code, recBad.Body.String())
+	}
+
+	// 2. Valid override with same-length slice and pointer flip must NOT mutate defaults.
+	started, err := s.RunJobWithParams("iso-job", "manual", `{"generations":[10],"autoBackfill":false,"tags":{"k":["b"]}}`)
+	if err != nil || !started {
+		t.Fatalf("RunJobWithParams override = (%v, %v)", started, err)
+	}
+	if len(got.Generations) != 1 || got.Generations[0] != 10 {
+		t.Fatalf("expected override generations [10], got %v", got.Generations)
+	}
+	if got.AutoBackfill == nil || *got.AutoBackfill {
+		t.Fatalf("expected override autoBackfill=false, got %v", got.AutoBackfill)
+	}
+	if len(got.Tags["k"]) != 1 || got.Tags["k"][0] != "b" {
+		t.Fatalf("expected override tags [b], got %v", got.Tags)
+	}
+
+	// 3. Subsequent default trigger ({}) must still see pristine defaults and unexported time.Time fields.
+	started, err = s.RunJobWithParams("iso-job", "manual", `{}`)
+	if err != nil || !started {
+		t.Fatalf("RunJobWithParams default = (%v, %v)", started, err)
+	}
+	if len(got.Generations) != 1 || got.Generations[0] != 99 {
+		t.Fatalf("default generations corrupted: got %v, want [99]", got.Generations)
+	}
+	if got.AutoBackfill == nil || !*got.AutoBackfill {
+		t.Fatalf("default autoBackfill corrupted: got %v, want true", got.AutoBackfill)
+	}
+	if len(got.Tags["k"]) != 1 || got.Tags["k"][0] != "a" {
+		t.Fatalf("default tags corrupted: got %v, want [a]", got.Tags)
+	}
+	if !got.CreatedAt.Equal(fixedTime) {
+		t.Fatalf("unexported time.Time field lost: got %v, want %v", got.CreatedAt, fixedTime)
+	}
+
+	// 4. Captured defaults itself must remain untouched.
+	if defaults.Generations[0] != 99 || !*defaults.AutoBackfill || defaults.Tags["k"][0] != "a" {
+		t.Fatalf("captured defaults mutated in-place: %+v (autoBackfill=%v)", defaults, *defaults.AutoBackfill)
+	}
+}
+
+func TestRegisterDefaultsConcurrentTriggerRace(t *testing.T) {
+	s, err := New(Config{Timezone: "Asia/Shanghai"}, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	type raceParams struct {
+		Generations  []int `json:"generations,omitempty"`
+		AutoBackfill *bool `json:"autoBackfill,omitempty"`
+	}
+
+	trueVal := true
+	defaults := raceParams{
+		Generations:  []int{99},
+		AutoBackfill: &trueVal,
+	}
+
+	startedCh := make(chan struct{})
+	releaseCh := make(chan struct{})
+	var firstRun atomic.Bool
+	var fnErrCh = make(chan error, 1)
+
+	if err := Register(s, JobConfig[raceParams]{
+		Name:     "race-job",
+		Defaults: func() raceParams { return defaults },
+		Validate: func(p raceParams) error {
+			for _, g := range p.Generations {
+				if g <= 0 {
+					return errors.New("invalid generation")
+				}
+			}
+			return nil
+		},
+		Fn: func(_ context.Context, p raceParams) (any, error) {
+			if firstRun.CompareAndSwap(false, true) {
+				close(startedCh)
+				// Continuously read slice and pointer fields while concurrent HTTP triggers
+				// hit prepareJobParams outside the single-flight lock.
+				for {
+					select {
+					case <-releaseCh:
+						return nil, nil
+					default:
+						if len(p.Generations) != 1 || p.Generations[0] != 99 {
+							fnErrCh <- errors.New("concurrently mutated Generations observed in running job")
+							return nil, nil
+						}
+						if p.AutoBackfill == nil || !*p.AutoBackfill {
+							fnErrCh <- errors.New("concurrently mutated AutoBackfill observed in running job")
+							return nil, nil
+						}
+						time.Sleep(time.Millisecond)
+					}
+				}
+			}
+			if len(p.Generations) != 1 || p.Generations[0] != 99 || p.AutoBackfill == nil || !*p.AutoBackfill {
+				return nil, errors.New("post-race defaults corrupted")
+			}
+			return nil, nil
+		},
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	runDone := make(chan error, 1)
+	go func() {
+		_, runErr := s.RunJob("race-job", "cron")
+		runDone <- runErr
+	}()
+	<-startedCh
+
+	h := s.Handler()
+	payloads := []struct {
+		body       string
+		wantStatus int
+	}{
+		{`{"generations":[0],"autoBackfill":false}`, http.StatusBadRequest},
+		{`{"generations":[10],"autoBackfill":false}`, http.StatusConflict},
+		{`{}`, http.StatusConflict},
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		tc := payloads[i%len(payloads)]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 15; j++ {
+				req := httptest.NewRequest(http.MethodPost, "/trigger/race-job", strings.NewReader(tc.body))
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if rec.Code != tc.wantStatus {
+					t.Errorf("body=%s: expected %d, got %d (%s)", tc.body, tc.wantStatus, rec.Code, rec.Body.String())
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(releaseCh)
+
+	if err := <-runDone; err != nil {
+		t.Fatalf("initial RunJob error: %v", err)
+	}
+	select {
+	case err := <-fnErrCh:
+		t.Fatal(err)
+	default:
+	}
+
+	// Final default run must still succeed with uncorrupted defaults.
+	rec, ran, err := s.RunJobSync(context.Background(), "race-job", "manual", `{}`)
+	if err != nil || !ran || rec == nil || !rec.Success {
+		t.Fatalf("post-race RunJobSync failed: rec=%+v ran=%v err=%v", rec, ran, err)
+	}
+}

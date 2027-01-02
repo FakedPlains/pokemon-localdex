@@ -2,12 +2,14 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -636,4 +638,115 @@ func TestBinaryDependencyBoundaries(t *testing.T) {
 		"github.com/fakedplains/pokemon-localdex/internal/battle",
 		"github.com/dop251/goja",
 	})
+}
+
+func TestWorkerDefaultsNotPollutedByInvalidTriggers(t *testing.T) {
+	// Enable champions-regulation-sync with explicit *bool params mirroring deploy/worker/jobs.json.
+	cfg := Config{
+		Timezone: "Asia/Shanghai",
+		JobsConfigJSON: `{
+			"jobs": {
+				"champions-regulation-sync": {
+					"enabled": true,
+					"params": {
+						"leadDays": 3,
+						"autoBackfill": true,
+						"syncLearnsets": true,
+						"interval": 1.5,
+						"refreshRaw": true
+					}
+				}
+			}
+		}`,
+	}
+	w, err := New(nil, cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("worker.New: %v", err)
+	}
+	h := w.Handler()
+
+	// Scenario 1: invalid {"generations":[0]} on learnset-sync and dex-sync-pipeline must not
+	// overwrite defaults.Generations[0]=99 in-place. Because Validate() checks Generations before
+	// Interval, a subsequent {"interval":0} must report the interval error rather than generations(0).
+	for _, jobName := range []string{"learnset-sync", "dex-sync-pipeline"} {
+		reqBadGen := httptest.NewRequest(http.MethodPost, "/trigger/"+jobName, strings.NewReader(`{"generations":[0]}`))
+		recBadGen := httptest.NewRecorder()
+		h.ServeHTTP(recBadGen, reqBadGen)
+		if recBadGen.Code != http.StatusBadRequest || !strings.Contains(recBadGen.Body.String(), "generations must contain positive integers") {
+			t.Fatalf("%s invalid generations response: status=%d body=%s", jobName, recBadGen.Code, recBadGen.Body.String())
+		}
+
+		reqBadInterval := httptest.NewRequest(http.MethodPost, "/trigger/"+jobName, strings.NewReader(`{"interval":0}`))
+		recBadInterval := httptest.NewRecorder()
+		h.ServeHTTP(recBadInterval, reqBadInterval)
+		var errBody struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(recBadInterval.Body.Bytes(), &errBody); err != nil {
+			t.Fatalf("%s decode error body: %v (%s)", jobName, err, recBadInterval.Body.String())
+		}
+		if recBadInterval.Code != http.StatusBadRequest || !strings.Contains(errBody.Error, "interval must be > 0") {
+			t.Fatalf("%s defaults polluted after invalid generations trigger: status=%d error=%q", jobName, recBadInterval.Code, errBody.Error)
+		}
+	}
+
+	// Scenario 2: concurrent invalid triggers flipping *bool fields on champions-regulation-sync
+	// must be race-free and leave resolved defaults untouched.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				req := httptest.NewRequest(http.MethodPost, "/trigger/champions-regulation-sync", strings.NewReader(`{"autoBackfill":false,"syncLearnsets":false,"leadDays":999}`))
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if rec.Code != http.StatusBadRequest {
+					t.Errorf("expected 400 for invalid leadDays, got %d (%s)", rec.Code, rec.Body.String())
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Verify championsRegulationSyncParams registered via ResolveJobParams preserves *bool defaults
+	// after flipping overrides.
+	sched, err := scheduler.New(scheduler.Config{Timezone: "Asia/Shanghai"}, nil)
+	if err != nil {
+		t.Fatalf("scheduler.New: %v", err)
+	}
+	ov := &JobOverride{Params: json.RawMessage(`{"autoBackfill":true,"syncLearnsets":true}`)}
+	resolvedDefaults, err := ResolveJobParams(defaultChampionsRegulationSyncParams(), ov, nil, nil)
+	if err != nil {
+		t.Fatalf("ResolveJobParams: %v", err)
+	}
+	var observed championsRegulationSyncParams
+	if err := scheduler.Register(sched, scheduler.JobConfig[championsRegulationSyncParams]{
+		Name:     "champions-regulation-sync",
+		Defaults: func() championsRegulationSyncParams { return resolvedDefaults },
+		Validate: championsRegulationSyncParams.Validate,
+		Fn: func(_ context.Context, p championsRegulationSyncParams) (any, error) {
+			observed = p
+			return nil, nil
+		},
+	}); err != nil {
+		t.Fatalf("scheduler.Register: %v", err)
+	}
+
+	if _, err := sched.RunJobWithParams("champions-regulation-sync", "manual", `{"autoBackfill":false,"syncLearnsets":false,"leadDays":999}`); err == nil {
+		t.Fatal("expected validation error for leadDays=999")
+	}
+	if _, err := sched.RunJobWithParams("champions-regulation-sync", "manual", `{"autoBackfill":false,"syncLearnsets":false}`); err != nil {
+		t.Fatalf("valid override failed: %v", err)
+	}
+	if observed.AutoBackfill == nil || *observed.AutoBackfill || observed.SyncLearnsets == nil || *observed.SyncLearnsets {
+		t.Fatalf("expected override false/false, got autoBackfill=%v syncLearnsets=%v", observed.AutoBackfill, observed.SyncLearnsets)
+	}
+	if _, err := sched.RunJobWithParams("champions-regulation-sync", "manual", `{}`); err != nil {
+		t.Fatalf("default run failed: %v", err)
+	}
+	if observed.AutoBackfill == nil || !*observed.AutoBackfill || observed.SyncLearnsets == nil || !*observed.SyncLearnsets {
+		t.Fatalf("default *bool fields were flipped: autoBackfill=%v syncLearnsets=%v", observed.AutoBackfill, observed.SyncLearnsets)
+	}
 }

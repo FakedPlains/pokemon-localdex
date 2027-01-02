@@ -54,8 +54,9 @@ type NoParams struct{}
 
 // JobConfig describes one periodic job registered with the Scheduler.
 // P is the strongly-typed JSON parameter struct for manual triggers (use NoParams if none).
-// Defaults returns a fresh P populated with default values; manual triggers unmarshal
-// their JSON object string onto that default struct, overriding only provided fields.
+// Defaults returns P populated with default values; Register defensively deep-clones the
+// returned value before unmarshaling trigger JSON onto it, preventing shared slice/pointer
+// mutation or data races across concurrent triggers.
 type JobConfig[P any] struct {
 	Name        string
 	Description string
@@ -68,12 +69,12 @@ type JobConfig[P any] struct {
 
 // jobSpec is the internal type-erased job definition stored inside Scheduler.
 type jobSpec struct {
-	name           string
-	description    string
-	schedule       string
-	runOnStart     bool
-	validateParams func(rawParams string) error
-	fn             func(ctx context.Context, rawParams string) (any, error)
+	name         string
+	description  string
+	schedule     string
+	runOnStart   bool
+	decodeParams func(rawParams string) (any, error)
+	fn           func(ctx context.Context, decodedParams any) (any, error)
 }
 
 // Config configures the Scheduler runtime and optional HTTP admin probe server.
@@ -188,7 +189,10 @@ func Register[P any](s *Scheduler, cfg JobConfig[P]) error {
 	decodeAndValidate := func(raw string) (P, error) {
 		var p P
 		if cfg.Defaults != nil {
-			p = cfg.Defaults()
+			// Deep-clone Defaults() before JSON unmarshaling or job execution so callers
+			// returning a captured defaults struct cannot suffer in-place slice/pointer
+			// corruption or data races across concurrent triggers.
+			p = cloneParams(cfg.Defaults())
 		}
 		if err := DecodeParams(raw, &p); err != nil {
 			return p, err
@@ -206,14 +210,13 @@ func Register[P any](s *Scheduler, cfg JobConfig[P]) error {
 		description: cfg.Description,
 		schedule:    schedule,
 		runOnStart:  cfg.RunOnStart,
-		validateParams: func(raw string) error {
-			_, err := decodeAndValidate(raw)
-			return err
+		decodeParams: func(raw string) (any, error) {
+			return decodeAndValidate(raw)
 		},
-		fn: func(ctx context.Context, raw string) (any, error) {
-			p, err := decodeAndValidate(raw)
-			if err != nil {
-				return nil, err
+		fn: func(ctx context.Context, decoded any) (any, error) {
+			var p P
+			if decoded != nil {
+				p = decoded.(P)
 			}
 			return cfg.Fn(ctx, p)
 		},
@@ -261,14 +264,15 @@ func (s *Scheduler) RunJob(name, trigger string) (bool, error) {
 // RunJobWithParams validates rawParams (a JSON object string, or empty for defaults)
 // and executes one single-flight run of the named job synchronously.
 func (s *Scheduler) RunJobWithParams(name, trigger, rawParams string) (bool, error) {
-	if err := s.validateJobParams(name, rawParams); err != nil {
+	decoded, err := s.prepareJobParams(name, rawParams)
+	if err != nil {
 		return false, err
 	}
 	rj, ctx, ok, err := s.acquireJob(name)
 	if err != nil || !ok {
 		return false, err
 	}
-	_, _ = s.executeAcquired(rj, ctx, trigger, rawParams)
+	_, _ = s.executeAcquired(rj, ctx, trigger, rawParams, decoded)
 	return true, nil
 }
 
@@ -277,7 +281,8 @@ func (s *Scheduler) RunJobWithParams(name, trigger, rawParams string) (bool, err
 // the completed RunRecord. Intended for pipeline orchestrators invoking registered atomic jobs.
 // Returns (nil, false, nil) if the target job is already running.
 func (s *Scheduler) RunJobSync(ctx context.Context, name, trigger, rawParams string) (*RunRecord, bool, error) {
-	if err := s.validateJobParams(name, rawParams); err != nil {
+	decoded, err := s.prepareJobParams(name, rawParams)
+	if err != nil {
 		return nil, false, err
 	}
 	rj, schedCtx, ok, err := s.acquireJob(name)
@@ -294,14 +299,15 @@ func (s *Scheduler) RunJobSync(ctx context.Context, name, trigger, rawParams str
 			cancel()
 		}()
 	}
-	rec, runErr := s.executeAcquired(rj, effCtx, trigger, rawParams)
+	rec, runErr := s.executeAcquired(rj, effCtx, trigger, rawParams, decoded)
 	return rec, true, runErr
 }
 
 // triggerJobAsync validates rawParams, atomically acquires single-flight ownership,
 // and launches the job in a goroutine.
 func (s *Scheduler) triggerJobAsync(name, trigger, rawParams string) (bool, error) {
-	if err := s.validateJobParams(name, rawParams); err != nil {
+	decoded, err := s.prepareJobParams(name, rawParams)
+	if err != nil {
 		return false, err
 	}
 	rj, ctx, ok, err := s.acquireJob(name)
@@ -309,24 +315,26 @@ func (s *Scheduler) triggerJobAsync(name, trigger, rawParams string) (bool, erro
 		return false, err
 	}
 	go func() {
-		_, _ = s.executeAcquired(rj, ctx, trigger, rawParams)
+		_, _ = s.executeAcquired(rj, ctx, trigger, rawParams, decoded)
 	}()
 	return true, nil
 }
 
-func (s *Scheduler) validateJobParams(name, rawParams string) error {
+func (s *Scheduler) prepareJobParams(name, rawParams string) (any, error) {
 	s.mu.RLock()
 	rj, exists := s.jobs[name]
 	s.mu.RUnlock()
 	if !exists {
-		return fmt.Errorf("%w: %s", ErrJobNotFound, name)
+		return nil, fmt.Errorf("%w: %s", ErrJobNotFound, name)
 	}
-	if rj.spec.validateParams != nil {
-		if err := rj.spec.validateParams(rawParams); err != nil {
-			return fmt.Errorf("%w: %v", ErrInvalidParams, err)
+	if rj.spec.decodeParams != nil {
+		decoded, err := rj.spec.decodeParams(rawParams)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidParams, err)
 		}
+		return decoded, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func (s *Scheduler) acquireJob(name string) (*registeredJob, context.Context, bool, error) {
@@ -359,7 +367,7 @@ func (s *Scheduler) acquireJob(name string) (*registeredJob, context.Context, bo
 	return rj, ctx, true, nil
 }
 
-func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trigger, rawParams string) (*RunRecord, error) {
+func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trigger, rawParams string, decodedParams any) (*RunRecord, error) {
 	defer s.wg.Done()
 
 	started := time.Now().In(s.loc)
@@ -387,7 +395,7 @@ func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trig
 				fnErr = fmt.Errorf("panic: %v", r)
 			}
 		}()
-		return rj.spec.fn(jobCtx, rawParams)
+		return rj.spec.fn(jobCtx, decodedParams)
 	}()
 	finished := time.Now().In(s.loc)
 
