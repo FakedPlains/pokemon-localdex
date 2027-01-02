@@ -1,8 +1,8 @@
-import { formatIntroducedGeneration } from "../../utils/helpers.js";
+import { formatIntroducedGeneration } from "../../utils/helpers.ts";
 import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import PokemonGrid from "../PokemonGrid.jsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
-import WikiLink from "../WikiLink.jsx";
+import WikiLink from "../WikiLink.tsx";
 
 export default function AbilityDetailContent({ detail, error, onRetry, abilityId, pokemonExpanded, onTogglePokemon }) {
   if (error && !detail) {

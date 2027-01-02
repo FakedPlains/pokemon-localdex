@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { getCachedApiData, unifiedApi } from "../utils/api.js";
+import { getCachedApiData, unifiedApi } from "../utils/api.ts";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { useDelayedLoading } from "../hooks/useDelayedLoading.ts";
 import { TYPE_BG_COLORS_CARD } from "@pokemon-localdex/store-types/constants";

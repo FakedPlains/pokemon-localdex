@@ -44,7 +44,10 @@ func ParsePokemonAbilities(html string) ParsedPokemonAbilities {
 	if err != nil {
 		return ParsedPokemonAbilities{}
 	}
+	return parsePokemonAbilitiesFromDoc(doc, html)
+}
 
+func parsePokemonAbilitiesFromDoc(doc *goquery.Document, html string) ParsedPokemonAbilities {
 	var result ParsedPokemonAbilities
 	if abTable := findDefaultAbilityTable(doc); abTable != nil {
 		result.Abilities, result.HiddenAbility = extractAbilitiesFromTable(abTable)
@@ -71,17 +74,17 @@ func ParsePokemonAbilities(html string) ParsedPokemonAbilities {
 		})
 	}
 
-	result.Changes = ExtractAbilityChanges(html)
+	result.Changes = extractAbilityChangesFromDoc(doc, html)
 	return result
 }
 
 // ParsePokemonFormAbilities extracts default-form AND per-form abilities from a 52Poké detail page.
 func ParsePokemonFormAbilities(html, baseNameZh string) ParsedAllPokemonAbilities {
-	def := ParsePokemonAbilities(html)
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
-		return ParsedAllPokemonAbilities{Default: def}
+		return ParsedAllPokemonAbilities{}
 	}
+	def := parsePokemonAbilitiesFromDoc(doc, html)
 
 	formMap := extractToggleFormHeaders(doc)
 	formAbilities := extractToggleFormAbilities(doc)

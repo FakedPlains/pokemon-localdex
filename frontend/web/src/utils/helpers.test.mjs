@@ -5,6 +5,7 @@ import {
   buildPokemonFormOptions,
   buildPokemonGenerationOptions,
   buildFormGenerationSwitcher,
+  computeStatVariantDiff,
   resolvePokemonDisplayVariant,
   normalizeTypeName,
   splitTypeNames,
@@ -178,6 +179,37 @@ test("resolves generation-specific form data for display", () => {
   assert.equal(displayChamp.primaryType, "火");
   assert.equal(displayChamp.abilityText, "冠军专属特性");
   assert.equal(displayChamp.abilitiesDetailed[0].abilityId, 315);
+
+  // When no generation is specified, default to the latest mainline generation instead of Champions (99).
+  const displayDefault = resolvePokemonDisplayVariant(detail, "", 10, "");
+  assert.equal(displayDefault.generation, 9);
+  assert.equal(displayDefault.primaryType, "火");
+  assert.equal(displayDefault.secondaryType, "飞行");
+  assert.equal(displayDefault.abilityText, "新特性");
+  assert.equal(displayDefault.abilitiesDetailed[0].abilityId, 99);
+  const switcherDefault = buildFormGenerationSwitcher(displayDefault.form, displayDefault.generation);
+  assert.equal(switcherDefault?.options[switcherDefault.activeIndex]?.label, "第 2 世代起");
+
+  // Champions-only variants (no mainline options) still fall back cleanly to 99.
+  const champOnlyDetail = {
+    nameZh: "冠军专属兽",
+    forms: [
+      {
+        id: 20,
+        formKey: "default",
+        nameZh: "普通形态",
+        isDefault: true,
+        primaryType: "龙",
+        abilityVariants: [
+          { generation: 99, gameVersionCode: "CHAMP", abilities: [{ nameZh: "冠军专属特性", isHidden: false, abilityId: 315 }] },
+        ],
+      },
+    ],
+  };
+  const displayChampOnly = resolvePokemonDisplayVariant(champOnlyDetail, "", 20, "");
+  assert.deepEqual(displayChampOnly.generationOptions, [99]);
+  assert.equal(displayChampOnly.generation, 99);
+  assert.equal(displayChampOnly.abilityText, "冠军专属特性");
 });
 
 test("buildFormGenerationSwitcher merges type, ability, and stat breakpoints cleanly", () => {
@@ -220,6 +252,43 @@ test("buildFormGenerationSwitcher merges type, ability, and stat breakpoints cle
 
   // Single-variant form returns null
   assert.equal(buildFormGenerationSwitcher({ id: 25, typeVariants: [{ generation: 0, primaryType: "电" }] }, 9), null);
+
+  // Non-Champions gameVersionCode override (e.g. LA / ZA) produces unique values and resolves accurately
+  const versionDetail = {
+    nameZh: "测试兽",
+    forms: [
+      {
+        id: 50,
+        formKey: "default",
+        nameZh: "普通形态",
+        isDefault: true,
+        primaryType: "格斗",
+        statVariants: [
+          { generation: 0, gameVersionCode: "", baseStats: { hp: 80, atk: 100, def: 80, spa: 60, spd: 80, spe: 90 } },
+          { generation: 8, gameVersionCode: "", baseStats: { hp: 80, atk: 110, def: 80, spa: 60, spd: 80, spe: 95 } },
+          { generation: 8, gameVersionCode: "LA", baseStats: { hp: 90, atk: 120, def: 85, spa: 60, spd: 85, spe: 105 } },
+          { generation: 99, gameVersionCode: "CHAMP", baseStats: { hp: 85, atk: 115, def: 80, spa: 60, spd: 80, spe: 100 } },
+        ],
+      },
+    ],
+  };
+  const dispLA = resolvePokemonDisplayVariant(versionDetail, "8|LA", 50, "");
+  assert.equal(dispLA.generation, 8);
+  assert.equal(dispLA.gameVersionCode, "LA");
+  assert.equal(dispLA.stats.spe, 105);
+
+  const switcherLA = buildFormGenerationSwitcher(dispLA.form, dispLA.generation, dispLA.gameVersionCode);
+  assert.ok(switcherLA);
+  const values = switcherLA.options.map((o) => o.value);
+  assert.equal(new Set(values).size, values.length, "switcher option values must be unique");
+  assert.equal(switcherLA.options[switcherLA.activeIndex]?.value, "8|LA");
+  assert.equal(switcherLA.options[switcherLA.activeIndex]?.label, "LA");
+
+  // Plain numeric generation selection remains backward compatible and selects mainline Gen 8
+  const dispGen8 = resolvePokemonDisplayVariant(versionDetail, 8, 50, "");
+  assert.equal(dispGen8.generation, 8);
+  assert.equal(dispGen8.gameVersionCode, undefined);
+  assert.equal(dispGen8.stats.spe, 95);
 });
 
 test("rewrites 52Poke image URLs through backend image proxy", () => {
@@ -279,4 +348,49 @@ test("formats generation 99 as Champions for generation and introduced labels", 
   assert.equal(formatIntroducedGeneration("99"), "Champions 引入");
   assert.equal(formatIntroducedGeneration(3), "第 3 世代引入");
   assert.equal(formatIntroducedGeneration(undefined), "");
+});
+
+test("computeStatVariantDiff isolates mainline diffs from Champions (Gen 99) and version overrides", () => {
+  const mkStats = (spe, spa = 100) => ({ hp: 80, atk: 80, def: 80, spa, spd: 80, spe });
+
+  // Case 1: Only baseline mainline (Gen 0) + Champions override (Gen 99)
+  const mainlinePlusChamp = [
+    { generation: 0, baseStats: mkStats(90, 100) },
+    { generation: 99, gameVersionCode: "CHAMP", baseStats: mkStats(110, 100) },
+  ];
+  // Mainline view must NOT diff against Champions Gen 99
+  assert.equal(computeStatVariantDiff(mainlinePlusChamp, 0), null);
+  // Champions view diffs against latest mainline (+20 spe)
+  assert.deepEqual(computeStatVariantDiff(mainlinePlusChamp, 1), {
+    hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 20,
+  });
+
+  // Case 2: Multiple mainline gens (Gen 0 -> Gen 6) + Champions override (Gen 99)
+  const multiMainlinePlusChamp = [
+    { generation: 0, baseStats: mkStats(90, 95) },
+    { generation: 6, baseStats: mkStats(90, 105) },
+    { generation: 99, gameVersionCode: "CHAMP", baseStats: mkStats(100, 105) },
+  ];
+  // Earliest mainline compares against next mainline (Gen 0 - Gen 6 = -10 spa)
+  assert.deepEqual(computeStatVariantDiff(multiMainlinePlusChamp, 0), {
+    hp: 0, atk: 0, def: 0, spa: -10, spd: 0, spe: 0,
+  });
+  // Latest mainline compares against previous mainline (Gen 6 - Gen 0 = +10 spa), NOT Gen 99
+  assert.deepEqual(computeStatVariantDiff(multiMainlinePlusChamp, 1), {
+    hp: 0, atk: 0, def: 0, spa: 10, spd: 0, spe: 0,
+  });
+  // Champions compares against latest mainline (Gen 99 - Gen 6 = +10 spe)
+  assert.deepEqual(computeStatVariantDiff(multiMainlinePlusChamp, 2), {
+    hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 10,
+  });
+
+  // Case 3: Version-specific override diffs against latest mainline without polluting mainline view
+  const withVersionOverride = [
+    { generation: 0, baseStats: mkStats(85, 100) },
+    { generation: 8, gameVersionCode: "LA", baseStats: mkStats(95, 100) },
+  ];
+  assert.equal(computeStatVariantDiff(withVersionOverride, 0), null);
+  assert.deepEqual(computeStatVariantDiff(withVersionOverride, 1), {
+    hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 10,
+  });
 });

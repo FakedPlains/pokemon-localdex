@@ -1,6 +1,6 @@
 # Pokemon LocalDex 文档中心
 
-> 本文档目录将项目知识明确划分为 **架构参考（`architecture/`）**、**开发规则（`rules/`）**、**待办与路线图（`backlog/`）** 与 **历史归档（`archive/`）** 四个正交板块，便于人类开发者与 AI Agent 按任务精准定位唯一权威来源（SSOT）。
+> 本文档目录将项目知识明确划分为 **架构参考（`architecture/`）**、**开发规则（`rules/`）**、**技术方案留痕（`plans/`）**、**待办与路线图（`backlog/`）** 与 **历史归档（`archive/`）** 五个正交板块，便于人类开发者与 AI Agent 按任务精准定位唯一权威来源（SSOT）。
 
 ---
 
@@ -47,7 +47,14 @@
 | [`rules/shared.md`](./rules/shared.md) | **公共方法登记**：实现前先查；新增跨调用方复用的通用方法时同一改动内补一行 |
 | [`../.claude/mvp/design-guide.md`](../.claude/mvp/design-guide.md) | **小程序 UI 设计指南**：色彩体系、圆角、毛玻璃规范、TabBar 与各页面规格 |
 
-### 3. 待办事项与演进路线（`docs/backlog/`）
+### 3. 技术方案留痕（`docs/plans/`）
+
+描述每次功能开发、Bug 修复与架构重构“**为什么这样设计、改了什么、如何验证**”：
+
+- 统一按 `docs/plans/YYYY-MM-DD-<topic-slug>.md` 命名，在编码前随方案确认一并落盘，并在设计调整或实施完成后同步更新状态，便于自查与追溯（规则见 [`AGENTS.md`](../AGENTS.md) 第三节第 0 条）。
+- 注意：已实施方案仅用于历史决策追溯；系统当前态架构仍以 `docs/architecture/` 为唯一权威来源。
+
+### 4. 待办事项与演进路线（`docs/backlog/`）
 
 描述项目“**接下来要做什么**”：
 
@@ -59,7 +66,7 @@
 | [`backlog/effects-extraction-plan.md`](./backlog/effects-extraction-plan.md) | 战斗与场地效果 6 张表的自动化提取演进方案（规则优先 + AI Structured Output 兜底） |
 | [`backlog/wechat-mp-integration-plan.md`](./backlog/wechat-mp-integration-plan.md) | 微信公众号打通与日更专栏调研方案（个人号权限边界、快照表、带图日报流水线、资讯合刊与聊天咨询） |
 
-### 4. 历史归档（`docs/archive/`）
+### 5. 历史归档（`docs/archive/`）
 
 > **⚠️ 仅供历史背景追溯，不可作为当前实现或开发约束依据。**
 

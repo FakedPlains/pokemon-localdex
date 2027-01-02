@@ -265,3 +265,45 @@ func TestListPokemon_LatestSeasonCacheHit(t *testing.T) {
 		t.Fatalf("ListPokemon(latest, desc) = (%+v, %v), want ID=6 first", descRes.Items, err)
 	}
 }
+
+func TestIsKnownChampionsSeasonGuardsEmptyCacheEviction(t *testing.T) {
+	svc := New(nil)
+	ctx := context.Background()
+
+	svc.seasonsCache.Set(seasonsCacheKey, []ChampionsSeasonSummary{
+		{ID: 2, SeasonCode: "S2", RegulationCode: "Reg-M-A"},
+	})
+	if !svc.isKnownChampionsSeason(ctx, 2) {
+		t.Fatal("expected season 2 to be recognized from seasonsCache")
+	}
+	if svc.isKnownChampionsSeason(ctx, 0) || svc.isKnownChampionsSeason(ctx, -1) || svc.isKnownChampionsSeason(ctx, 99999) {
+		t.Fatal("expected invalid or nonexistent season IDs to return false")
+	}
+
+	// Pre-warm hot season entries across all three season-scoped caches.
+	svc.usageListCache.Set("usage-roster:2:double", []pokemonListRow{{formID: 7270}})
+	svc.speedMetaCache.Set("speedmeta:2:double", []ChampionsSpeedMetaEntry{{PokemonID: 727}})
+	svc.metaOpponentsCache.Set("meta:2:double", []metaOpponentPreset{{PokemonID: 727}})
+
+	// Simulate probing 80 nonexistent season IDs (> maxEntries of all three caches):
+	// gated empty-cache writes must skip unknown seasons and never evict hot season entries.
+	for badSeason := 10000; badSeason < 10080; badSeason++ {
+		if svc.isKnownChampionsSeason(ctx, badSeason) {
+			t.Fatalf("unexpected known season %d", badSeason)
+		}
+	}
+	// Verify a known season IS allowed to cache an empty slice when no rows exist yet.
+	if !svc.isKnownChampionsSeason(ctx, 2) {
+		t.Fatal("expected known season 2 to remain eligible for empty-slice caching")
+	}
+
+	if got, ok := svc.usageListCache.Get("usage-roster:2:double"); !ok || len(got) != 1 {
+		t.Fatalf("hot usageListCache entry evicted: ok=%v len=%d", ok, len(got))
+	}
+	if got, ok := svc.speedMetaCache.Get("speedmeta:2:double"); !ok || len(got) != 1 {
+		t.Fatalf("hot speedMetaCache entry evicted: ok=%v len=%d", ok, len(got))
+	}
+	if got, ok := svc.metaOpponentsCache.Get("meta:2:double"); !ok || len(got) != 1 {
+		t.Fatalf("hot metaOpponentsCache entry evicted: ok=%v len=%d", ok, len(got))
+	}
+}

@@ -4,7 +4,7 @@ import { GENERATION_OPTIONS, TYPE_OPTIONS } from "@pokemon-localdex/store-types/
 import CustomSelect from "../CustomSelect.jsx";
 import PageSearchInput from "../PageSearchInput.tsx";
 import ViewToggle from "../ViewToggle.jsx";
-import { formatGenerationLabel } from "../../utils/helpers.js";
+import { formatGenerationLabel } from "../../utils/helpers.ts";
 
 interface SeasonOption {
   value: string;

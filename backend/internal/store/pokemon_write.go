@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -142,6 +143,7 @@ func (s *Store) UpsertPokemonFormStats(ctx context.Context, rows []PokemonFormSt
 	deduped := make([]PokemonFormStatModel, 0, len(rows))
 	for _, r := range rows {
 		r.ID = 0
+		r.GameVersionCode = utils.NormalizeGameVersionCode(r.GameVersionCode)
 		k := statKey{formID: r.FormID, gen: r.Generation, gv: r.GameVersionCode}
 		if idx, exists := dedupIdx[k]; exists {
 			deduped[idx] = r
@@ -170,42 +172,6 @@ func (s *Store) UpsertPokemonFormStats(ctx context.Context, rows []PokemonFormSt
 	return nil
 }
 
-// UpsertPokemonFormTypes upserts type slots for a single (formID, generation, gameVersionCode)
-// snapshot and prunes stale higher slots (e.g. dual-type -> mono-type) within that slice only.
-func (s *Store) UpsertPokemonFormTypes(ctx context.Context, formID, generation int, gameVersionCode string, rows []PokemonFormTypeModel) error {
-	if formID <= 0 || len(rows) == 0 {
-		return nil
-	}
-	maxSlot := 0
-	prepared := make([]PokemonFormTypeModel, 0, len(rows))
-	for _, r := range rows {
-		r.ID = 0
-		r.FormID = formID
-		r.Generation = generation
-		r.GameVersionCode = gameVersionCode
-		if r.Slot > maxSlot {
-			maxSlot = r.Slot
-		}
-		prepared = append(prepared, r)
-	}
-	db := s.gdb.WithContext(ctx)
-	if err := db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "form_id"}, {Name: "generation"}, {Name: "game_version_code"}, {Name: "slot"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"type_name": gorm.Expr("EXCLUDED.type_name"),
-		}),
-	}).Create(&prepared).Error; err != nil {
-		return err
-	}
-	if maxSlot > 0 {
-		return db.Where(
-			"form_id = ? AND generation = ? AND game_version_code = ? AND slot > ?",
-			formID, generation, gameVersionCode, maxSlot,
-		).Delete(&PokemonFormTypeModel{}).Error
-	}
-	return nil
-}
-
 // ReplacePokemonFormMainlineTypes replaces mainline (game_version_code = '' AND generation < 99)
 // type rows for formID while preserving Champions (gen=99) and version-specific override rows.
 func (s *Store) ReplacePokemonFormMainlineTypes(ctx context.Context, formID int, rows []PokemonFormTypeModel) error {
@@ -227,6 +193,7 @@ func (s *Store) ReplacePokemonFormMainlineTypes(ctx context.Context, formID int,
 	for _, r := range rows {
 		r.ID = 0
 		r.FormID = formID
+		r.GameVersionCode = utils.NormalizeGameVersionCode(r.GameVersionCode)
 		k := typeKey{gen: r.Generation, gv: r.GameVersionCode, slot: r.Slot}
 		if idx, exists := dedupIdx[k]; exists {
 			deduped[idx] = r
@@ -262,26 +229,6 @@ func (s *Store) ReplacePokemonFormMainlineAbilities(ctx context.Context, formID 
 	return s.upsertFormAbilityBatch(db, formID, rows)
 }
 
-// ReplacePokemonFormScopedAbilities replaces ability rows strictly within one
-// (formID, generation, gameVersionCode) slice (e.g. Champions gen=99 ability overrides).
-func (s *Store) ReplacePokemonFormScopedAbilities(ctx context.Context, formID, generation int, gameVersionCode string, rows []PokemonFormAbilityModel) error {
-	if formID <= 0 || len(rows) == 0 {
-		return nil
-	}
-	db := s.gdb.WithContext(ctx)
-	if err := db.Where("form_id = ? AND generation = ? AND game_version_code = ?", formID, generation, gameVersionCode).
-		Delete(&PokemonFormAbilityModel{}).Error; err != nil {
-		return err
-	}
-	prepared := make([]PokemonFormAbilityModel, len(rows))
-	for i, r := range rows {
-		r.Generation = generation
-		r.GameVersionCode = gameVersionCode
-		prepared[i] = r
-	}
-	return s.upsertFormAbilityBatch(db, formID, prepared)
-}
-
 func (s *Store) upsertFormAbilityBatch(db *gorm.DB, formID int, rows []PokemonFormAbilityModel) error {
 	type abKey struct {
 		gen  int
@@ -293,6 +240,7 @@ func (s *Store) upsertFormAbilityBatch(db *gorm.DB, formID int, rows []PokemonFo
 	for _, r := range rows {
 		r.ID = 0
 		r.FormID = formID
+		r.GameVersionCode = utils.NormalizeGameVersionCode(r.GameVersionCode)
 		k := abKey{gen: r.Generation, gv: r.GameVersionCode, slot: r.Slot}
 		if idx, exists := dedupIdx[k]; exists {
 			deduped[idx] = r

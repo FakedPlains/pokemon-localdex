@@ -4,14 +4,14 @@ import {
   createDefaultStats,
   createDraftMember,
   getPokemonPreviewImage,
-} from "../../utils/helpers.js";
+} from "../../utils/helpers.ts";
 import { calculateFinalStat, convertEvsToSps, convertSpsToEvs } from "../../utils/statCalcModel";
-import { unifiedApi } from "../../utils/api.js";
+import { unifiedApi } from "../../utils/api.ts";
 import { isAbortError } from "../../utils/latestRequest.ts";
 import CustomSelect from "../CustomSelect.jsx";
 import ExternalImage from "../ExternalImage.tsx";
-import SearchSelect from "../SearchSelect.jsx";
-import TypeChip from "../TypeChip.jsx";
+import SearchSelect from "../SearchSelect.tsx";
+import TypeChip from "../TypeChip.tsx";
 import { useToast } from "../Toast.jsx";
 import { resolveTeamMembers } from "../../utils/teamStorage.js";
 import { useBoxStore, useTeamsStore } from "../../hooks/useBoxStore.ts";

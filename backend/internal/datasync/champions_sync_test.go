@@ -947,3 +947,72 @@ func TestChampionsBackfillPlanAndCalcDataGaps(t *testing.T) {
 		t.Fatalf("expected missing name_en reported for form and item, got %+v", gaps)
 	}
 }
+
+func TestChampionsSyncRegionalSubformDoesNotMisbind(t *testing.T) {
+	repo := newMockChampionsRepo()
+	// Add Darmanitan with only plain Galarian form (missing galar-zen) and a second species
+	// with only galar-zen (missing plain galar) plus legacy-typed Alolan Raichu variant check.
+	repo.pokes = append(repo.pokes,
+		store.PokemonModel{ID: 555, NameZh: "达摩狒狒"},
+		store.PokemonModel{ID: 556, NameZh: "测试伽勒尔"},
+	)
+	repo.forms = append(repo.forms,
+		store.PokemonFormModel{ID: 55501, PokemonID: 555, FormType: "default", NameZh: "达摩狒狒", IsDefault: 1},
+		store.PokemonFormModel{ID: 55502, PokemonID: 555, FormType: "galar", NameZh: "达摩狒狒（伽勒尔的样子）", DisplayNameZh: strPtr("伽勒尔的样子"), IsDefault: 0},
+		store.PokemonFormModel{ID: 55601, PokemonID: 556, FormType: "default", NameZh: "测试伽勒尔", IsDefault: 1},
+		store.PokemonFormModel{ID: 55602, PokemonID: 556, FormType: "galar-zen", NameZh: "测试伽勒尔（伽勒尔达摩模式）", DisplayNameZh: strPtr("伽勒尔达摩模式"), IsDefault: 0},
+	)
+
+	resolver := buildChampionsSyncResolver(repo.pokes, repo.forms, repo.items)
+
+	// 1. Tauros DB only has paldea-combat (12802): missing paldea-blaze must NOT mis-bind to 12802.
+	if got := resolver.LookupFormID(intPtr(128), "肯泰罗（帕底亚火炽种）", "PB", "paldea-blaze"); got != nil {
+		t.Fatalf("missing paldea-blaze mis-bound to form %d", *got)
+	}
+	if got := resolver.LookupFormID(intPtr(128), "肯泰罗（帕底亚火炽种）", "", ""); got != nil {
+		t.Fatalf("missing paldea-blaze (inferred from label) mis-bound to form %d", *got)
+	}
+	if got := resolver.LookupFormID(intPtr(128), "肯泰罗（帕底亚斗战种）", "PC", "paldea-combat"); got == nil || *got != 12802 {
+		t.Fatalf("existing paldea-combat should resolve to 12802, got %v", got)
+	}
+
+	// 2. Darmanitan DB only has galar (55502): missing galar-zen must NOT mis-bind to 55502.
+	if got := resolver.LookupFormID(intPtr(555), "达摩狒狒（伽勒尔达摩模式）", "GZ", "galar-zen"); got != nil {
+		t.Fatalf("missing galar-zen mis-bound to form %d", *got)
+	}
+	if got := resolver.LookupFormID(intPtr(555), "达摩狒狒（伽勒尔达摩模式）", "", ""); got != nil {
+		t.Fatalf("missing galar-zen (inferred from label) mis-bound to form %d", *got)
+	}
+
+	// 3. Reverse case: DB only has galar-zen (55602): missing plain galar must NOT mis-bind to 55602.
+	if got := resolver.LookupFormID(intPtr(556), "测试伽勒尔（伽勒尔的样子）", "G", "galar"); got != nil {
+		t.Fatalf("missing plain galar mis-bound to galar-zen form %d", *got)
+	}
+
+	// 4. Verify InspectBackfillPlan picks up missing regional subforms for pokemon-sync backfill.
+	src := &mockChampionsSource{
+		regsSnap: &wiki52poke.ChampionsRegulationsSnapshot{
+			Regulations: []wiki52poke.ChampionsRegulation{
+				{
+					RegulationCode: "M-F",
+					Name:           "赛制M-F",
+					StartAt:        shanghaiTime(2027, 4, 1, 10, 0, 0),
+					EndAt:          shanghaiTime(2027, 7, 1, 9, 59, 59),
+					Pokemon: []wiki52poke.ChampionsPokemonEntry{
+						{DexNumber: intPtr(128), MSPCode: "0128PB", FormCode: "PB", InferredFormType: "paldea-blaze", NameZh: "肯泰罗（帕底亚火炽种）", SortOrder: 1},
+						{DexNumber: intPtr(555), MSPCode: "0555GZ", FormCode: "GZ", InferredFormType: "galar-zen", NameZh: "达摩狒狒（伽勒尔达摩模式）", SortOrder: 2},
+					},
+				},
+			},
+		},
+	}
+	svc := NewChampionsSyncWithRepo(repo, src)
+	svc.nowFn = func() time.Time { return *shanghaiTime(2027, 4, 2, 12, 0, 0) }
+	plan, err := svc.InspectBackfillPlan(context.Background(), ChampionsSyncRequest{IgnoreWindow: true})
+	if err != nil {
+		t.Fatalf("InspectBackfillPlan: %v", err)
+	}
+	if len(plan.RefreshPokemonDex) != 2 || plan.RefreshPokemonDex[0] != 128 || plan.RefreshPokemonDex[1] != 555 {
+		t.Fatalf("expected missing regional subforms to schedule backfill for [128, 555], got %v", plan.RefreshPokemonDex)
+	}
+}

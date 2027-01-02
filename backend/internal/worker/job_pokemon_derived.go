@@ -105,15 +105,14 @@ func (m *formItemSyncJobModule) Register(
 // ── evolution-sync ──
 
 type evolutionSyncJobParams struct {
-	DexNumbers         []int    `json:"dexNumbers,omitempty"`
-	Names              []string `json:"names,omitempty"`
-	StartDex           int      `json:"startDex,omitempty"`
-	EndDex             int      `json:"endDex,omitempty"`
-	Limit              int      `json:"limit,omitempty"`
-	IncludeFormChanges *bool    `json:"includeFormChanges,omitempty"`
-	DryRun             bool     `json:"dryRun"`
-	RefreshRaw         bool     `json:"refreshRaw"`
-	Interval           float64  `json:"interval"`
+	DexNumbers []int    `json:"dexNumbers,omitempty"`
+	Names      []string `json:"names,omitempty"`
+	StartDex   int      `json:"startDex,omitempty"`
+	EndDex     int      `json:"endDex,omitempty"`
+	Limit      int      `json:"limit,omitempty"`
+	DryRun     bool     `json:"dryRun"`
+	RefreshRaw bool     `json:"refreshRaw"`
+	Interval   float64  `json:"interval"`
 }
 
 func defaultEvolutionSyncJobParams() evolutionSyncJobParams {
@@ -124,6 +123,9 @@ func defaultEvolutionSyncJobParams() evolutionSyncJobParams {
 }
 
 func (p evolutionSyncJobParams) Validate() error {
+	if err := validateDexNumbers(p.DexNumbers); err != nil {
+		return err
+	}
 	if p.StartDex < 0 || p.EndDex < 0 || p.Limit < 0 {
 		return fmt.Errorf("startDex, endDex, and limit must be >= 0")
 	}
@@ -181,7 +183,7 @@ func (m *evolutionSyncJobModule) Register(
 	rawDir := filepath.Join(cfg.RawDir, "wiki52poke")
 	return scheduler.Register(sched, scheduler.JobConfig[evolutionSyncJobParams]{
 		Name:        m.Name(),
-		Description: "Sync evolution_chains and synthetic form-change rows from 52Poké Wiki (manual/pipeline triggered by default)",
+		Description: "Sync canonical species evolution_chains from 52Poké Wiki (manual/pipeline triggered by default)",
 		Schedule:    schedCfg.Schedule,
 		RunOnStart:  schedCfg.RunOnStart,
 		Defaults:    func() evolutionSyncJobParams { return defaults },
@@ -189,13 +191,12 @@ func (m *evolutionSyncJobModule) Register(
 		Fn: func(ctx context.Context, p evolutionSyncJobParams) (any, error) {
 			client := wiki52poke.NewClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
 			return datasync.NewEvolutionSync(st, client).Sync(ctx, datasync.EvolutionSyncRequest{
-				DexNumbers:         p.DexNumbers,
-				Names:              p.Names,
-				StartDex:           p.StartDex,
-				EndDex:             p.EndDex,
-				Limit:              p.Limit,
-				IncludeFormChanges: p.IncludeFormChanges,
-				DryRun:             p.DryRun,
+				DexNumbers: p.DexNumbers,
+				Names:      p.Names,
+				StartDex:   p.StartDex,
+				EndDex:     p.EndDex,
+				Limit:      p.Limit,
+				DryRun:     p.DryRun,
 			})
 		},
 	})
@@ -224,6 +225,9 @@ func defaultLearnsetSyncJobParams() learnsetSyncJobParams {
 }
 
 func (p learnsetSyncJobParams) Validate() error {
+	if err := validateDexNumbers(p.DexNumbers); err != nil {
+		return err
+	}
 	if p.StartDex < 0 || p.EndDex < 0 || p.Limit < 0 {
 		return fmt.Errorf("startDex, endDex, and limit must be >= 0")
 	}

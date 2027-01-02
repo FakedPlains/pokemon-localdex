@@ -65,6 +65,7 @@ func TestClientFetchAndParseNarrowSources(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(t.TempDir(), true, time.Millisecond)
+	client.AllowedHosts = nil // allow local httptest.NewServer loopback
 	client.HTTPClient = srv.Client()
 	client.AbilityListURL = srv.URL + "/abilities"
 	client.ItemListURL = srv.URL + "/items"

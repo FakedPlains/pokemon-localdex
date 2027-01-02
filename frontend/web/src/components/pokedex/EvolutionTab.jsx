@@ -1,4 +1,4 @@
-import TypeChip from "../TypeChip.jsx";
+import TypeChip from "../TypeChip.tsx";
 import { EvolutionSkeleton } from "../Skeleton.tsx";
 import ExternalImage from "../ExternalImage.tsx";
 

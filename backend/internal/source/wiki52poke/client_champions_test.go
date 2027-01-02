@@ -56,6 +56,7 @@ func TestChampionsClientFetchAndCache(t *testing.T) {
 
 	rawDir := t.TempDir()
 	client := NewChampionsClient(rawDir, true, time.Millisecond)
+	client.AllowedHosts = nil // allow local httptest.NewServer loopback
 	client.HTTPClient = srv.Client()
 	client.SeasonsURL = srv.URL + "/seasons"
 	client.RegulationsURL = srv.URL + "/regulations"
@@ -109,6 +110,7 @@ func TestChampionsClientFetchAndCache(t *testing.T) {
 
 	// New client with RefreshRaw=false reads persisted snapshot from disk
 	cachedClient := NewChampionsClient(rawDir, false, time.Millisecond)
+	cachedClient.AllowedHosts = nil // allow local httptest.NewServer loopback
 	cachedClient.HTTPClient = srv.Client()
 	cachedClient.SeasonsURL = srv.URL + "/seasons"
 	if _, err := cachedClient.FetchSeasons(ctx); err != nil {

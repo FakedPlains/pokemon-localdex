@@ -260,20 +260,33 @@ func (r *championsSyncResolver) resolveFormFuzzy(pokemonID int, speciesName, sou
 		}
 	}
 
+	// Only attempt regional fallback when no specific sub-form type (e.g. paldea-blaze,
+	// galar-zen) was inferred, and never bind a plain regional label to a regional sub-form
+	// (e.g. galar -> galar-zen or paldea -> paldea-combat) so missing forms stay nil for backfill.
+	normExplicit := normalizeFormIdent(explicitFormType)
 	for _, pair := range [][2]string{
 		{"阿罗拉", "alola"}, {"伽勒尔", "galar"}, {"洗翠", "hisui"}, {"帕底亚", "paldea"},
 	} {
-		if strings.Contains(label, pair[0]) {
-			for _, f := range forms {
-				if requireNonDefault && f.isDefault {
-					continue
-				}
-				if strings.HasPrefix(normalizeFormIdent(f.formType), pair[1]) ||
-					strings.Contains(f.nameZh, pair[0]) ||
-					strings.Contains(f.displayNameZh, pair[0]) {
-					id := f.id
-					return &id
-				}
+		if !strings.Contains(label, pair[0]) {
+			continue
+		}
+		if normExplicit != "" && normExplicit != pair[1] {
+			continue
+		}
+		subPrefix := pair[1] + "-"
+		for _, f := range forms {
+			if requireNonDefault && f.isDefault {
+				continue
+			}
+			candType := normalizeFormIdent(f.formType)
+			if strings.HasPrefix(candType, subPrefix) {
+				continue
+			}
+			if candType == pair[1] ||
+				strings.Contains(f.nameZh, pair[0]) ||
+				strings.Contains(f.displayNameZh, pair[0]) {
+				id := f.id
+				return &id
 			}
 		}
 	}

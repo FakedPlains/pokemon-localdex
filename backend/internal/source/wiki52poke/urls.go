@@ -6,13 +6,75 @@ import (
 	"strings"
 )
 
+func is52PokeHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == "52poke.com" || strings.HasSuffix(h, ".52poke.com")
+}
+
+func isAllowed52PokeURL(raw string, wikiOnly bool) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	if parsed.User != nil {
+		return false
+	}
+	port := parsed.Port()
+	if port != "" && !((scheme == "http" && port == "80") || (scheme == "https" && port == "443")) {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if wikiOnly {
+		return host == "wiki.52poke.com"
+	}
+	return is52PokeHost(host)
+}
+
+func resolveAllowedHref(href string, wikiOnly bool) string {
+	href = strings.TrimSpace(href)
+	if href == "" || strings.HasPrefix(href, "#") {
+		return ""
+	}
+	lower := strings.ToLower(href)
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "mailto:") {
+		return ""
+	}
+	var candidate string
+	switch {
+	case strings.HasPrefix(href, "//"):
+		candidate = "https:" + href
+	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
+		candidate = href
+	case strings.HasPrefix(href, "/"):
+		candidate = BaseWikiURL + href
+	default:
+		if strings.Contains(href, "://") {
+			return ""
+		}
+		candidate = BaseWikiURL + "/wiki/" + href
+	}
+	if !isAllowed52PokeURL(candidate, wikiOnly) {
+		return ""
+	}
+	return candidate
+}
+
 // BuildWikiURL constructs a 52Poké Wiki URL for a page title.
+// Full http(s) URLs are accepted only if they point to wiki.52poke.com.
 func BuildWikiURL(title string) string {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return ""
 	}
-	if strings.HasPrefix(title, "http://") || strings.HasPrefix(title, "https://") {
+	lower := strings.ToLower(title)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		if !isAllowed52PokeURL(title, true) {
+			return ""
+		}
 		return title
 	}
 	title = strings.TrimPrefix(title, "/wiki/")
@@ -25,21 +87,9 @@ func BuildWikiURL(title string) string {
 }
 
 // ResolveWikiHref resolves a relative or absolute href from a 52Poké page.
+// Absolute URLs are restricted to wiki.52poke.com to prevent SSRF via untrusted HTML links.
 func ResolveWikiHref(href string) string {
-	href = strings.TrimSpace(href)
-	if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "javascript:") {
-		return ""
-	}
-	if strings.HasPrefix(href, "//") {
-		return "https:" + href
-	}
-	if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
-		return href
-	}
-	if strings.HasPrefix(href, "/") {
-		return BaseWikiURL + href
-	}
-	return BaseWikiURL + "/wiki/" + href
+	return resolveAllowedHref(href, true)
 }
 
 // BuildMovePageURL builds the 52Poké detail page URL for a move.
@@ -75,8 +125,9 @@ func BuildLearnsetPageURL(pokemonNameZh string, generation int) string {
 }
 
 // NormalizeMediaURL converts MediaWiki /thumb/ URLs to full-resolution media URLs.
+// Absolute URLs are restricted to 52poke.com and its subdomains (e.g. media/s1/s2.52poke.com).
 func NormalizeMediaURL(rawURL string) string {
-	absolute := ResolveWikiHref(rawURL)
+	absolute := resolveAllowedHref(rawURL, false)
 	if absolute == "" || !strings.Contains(absolute, "/thumb/") {
 		return absolute
 	}
@@ -96,7 +147,7 @@ func WithZhHansVariant(rawURL string) string {
 	if err != nil {
 		return rawURL
 	}
-	if !strings.Contains(parsed.Host, "52poke.com") {
+	if !is52PokeHost(parsed.Hostname()) {
 		return rawURL
 	}
 	q := parsed.Query()

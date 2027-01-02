@@ -107,6 +107,39 @@ func TestUsageResolverRulesAndBUG05Aliases(t *testing.T) {
 	}
 }
 
+func TestUsageResolverDeterminism(t *testing.T) {
+	// Even when placeholder/higher-ID duplicate moves appear after official rows,
+	// indexCatalog must deterministically keep the lowest canonical ID.
+	resolver := buildUsageResolver(
+		[]store.PokemonModel{
+			{ID: 479, NameZh: "洛托姆"},
+		},
+		[]store.PokemonFormModel{
+			{ID: 505, PokemonID: 479, FormType: "wash", NameZh: "清洗洛托姆", NameEn: strPtr("Rotom-Wash"), IsDefault: 0},
+			{ID: 502, PokemonID: 479, FormType: "heat", NameZh: "加热洛托姆", NameEn: strPtr("Rotom-Heat"), IsDefault: 0},
+		},
+		[]store.MoveModel{
+			{ID: 85, NameZh: "十万伏特", NameJa: strPtr("１０まんボルト")},
+			{ID: 900012, NameZh: "十万伏特", NameJa: strPtr("１０まんボルト")},
+		},
+		nil,
+		nil,
+	)
+
+	// Official move ID 85 must win over placeholder 900012.
+	if id, _ := resolver.ResolveCatalogName("moves", "十万伏特"); id == nil || *id != 85 {
+		t.Fatalf("ResolveCatalogName(十万伏特) = %v, want canonical id 85", id)
+	}
+
+	// Prefix fallback across multiple non-default forms must always pick the lowest formID (502).
+	for i := 0; i < 30; i++ {
+		pid, fid := resolver.LookupBySlug("rotom")
+		if pid == nil || *pid != 479 || fid == nil || *fid != 502 {
+			t.Fatalf("iter %d: LookupBySlug(rotom) = (%v, %v), want deterministic (479, 502)", i, pid, fid)
+		}
+	}
+}
+
 // ── In-Memory Mock Repo & Source for UsageSyncService Tests ──
 
 type mockUsageRepo struct {

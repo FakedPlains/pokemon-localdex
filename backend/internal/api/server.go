@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +19,11 @@ import (
 
 const (
 	maxJSONRequestBodyBytes = 2 << 20 // 2 MiB
+	defaultListLimit        = 40
 	maxListLimit            = 200
+	maxLearnsetLimit        = 500
+	maxQueryTextRunes       = 100
+	maxCategoryTextRunes    = 50
 	maxResolveArrayItems    = 200
 	maxLogURIBytes          = 256
 )
@@ -28,18 +31,22 @@ const (
 var setGinModeOnce sync.Once
 
 type Server struct {
-	svc                *service.Service
-	imgProxy           *imageproxy.Proxy
-	imgProxyLimiter    *ipRateLimiter // strict per-IP budget for cold upstream misses
-	imgProxyHitLimiter *ipRateLimiter // wider per-IP budget for disk/negative cache hits
-	engine             *gin.Engine
+	svc                 *service.Service
+	imgProxy            *imageproxy.Proxy
+	imgProxyLimiter     *ipRateLimiter // strict per-IP budget for cold upstream misses
+	imgProxyHitLimiter  *ipRateLimiter // wider per-IP budget for disk/negative cache hits
+	battleDamageLimiter *ipRateLimiter // per-IP budget for POST /battle/damage
+	battleQuickLimiter  *ipRateLimiter // stricter per-IP budget for POST /battle/damage/quick (up to 64 evals)
+	engine              *gin.Engine
 }
 
 type Config struct {
-	ImageProxy          *imageproxy.Proxy // optional; nil creates a default env-configured proxy
-	ImageProxyRateLimit int               // requests/sec per IP; 0 uses env/default, <0 disables
-	AllowedOrigins      []string
-	TrustedProxies      []string // CIDR/IP list for Gin SetTrustedProxies; empty disables proxy header trust
+	ImageProxy            *imageproxy.Proxy // optional; nil creates a default env-configured proxy
+	ImageProxyRateLimit   int               // requests/sec per IP; 0 uses env/default, <0 disables
+	BattleDamageRateLimit int               // requests/sec per IP for /battle/damage; 0 uses env/default, <0 disables
+	BattleQuickRateLimit  int               // requests/sec per IP for /battle/damage/quick; 0 uses env/default, <0 disables
+	AllowedOrigins        []string
+	TrustedProxies        []string // CIDR/IP list for Gin SetTrustedProxies; empty disables proxy header trust
 }
 
 func normalizeTrustedProxies(raw []string) []string {
@@ -137,12 +144,16 @@ func NewServer(svc *service.Service, cfg Config) *Server {
 	if missRate > 0 {
 		hitRate = missRate * imageProxyHitRateMultiplier
 	}
+	battleDamageRate := resolveBattleDamageRateLimit(cfg.BattleDamageRateLimit)
+	battleQuickRate := resolveBattleQuickRateLimit(cfg.BattleQuickRateLimit)
 	s := &Server{
-		svc:                svc,
-		imgProxy:           imgProxy,
-		imgProxyLimiter:    newIPRateLimiter(missRate),
-		imgProxyHitLimiter: newIPRateLimiter(hitRate),
-		engine:             engine,
+		svc:                 svc,
+		imgProxy:            imgProxy,
+		imgProxyLimiter:     newIPRateLimiter(missRate),
+		imgProxyHitLimiter:  newIPRateLimiter(hitRate),
+		battleDamageLimiter: newIPRateLimiter(battleDamageRate),
+		battleQuickLimiter:  newIPRateLimiter(battleQuickRate),
+		engine:              engine,
 	}
 	s.registerRoutes()
 	return s
@@ -255,6 +266,29 @@ func clampListLimit(limit *int) *int {
 	return &v
 }
 
+// clampDefaultListLimit bounds catalog and reverse-lookup list endpoints so omitting
+// limit falls back to defaultListLimit (40) instead of scanning and serializing the full table.
+func clampDefaultListLimit(limit *int) *int {
+	if limit == nil {
+		v := defaultListLimit
+		return &v
+	}
+	return clampListLimit(limit)
+}
+
+func clampLearnsetLimit(limit *int) *int {
+	if limit == nil {
+		return nil
+	}
+	v := *limit
+	if v <= 0 {
+		v = 1
+	} else if v > maxLearnsetLimit {
+		v = maxLearnsetLimit
+	}
+	return &v
+}
+
 func clampOffset(offset int) int {
 	if offset < 0 {
 		return 0
@@ -306,23 +340,4 @@ func requestLoggerMiddleware() gin.HandlerFunc {
 			)
 		}
 	}
-}
-
-func queryInt(c *gin.Context, key string) *int {
-	v := c.Query(key)
-	if v == "" {
-		return nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return nil
-	}
-	return &n
-}
-
-func queryIntDefault(c *gin.Context, key string, def int) int {
-	if p := queryInt(c, key); p != nil {
-		return *p
-	}
-	return def
 }

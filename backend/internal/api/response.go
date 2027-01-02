@@ -15,6 +15,7 @@ const (
 	CodeNotFound           = 40400
 	CodePayloadTooLarge    = 41300
 	CodeBusinessError      = 42200
+	CodeTooManyRequests    = 42900
 	CodeInternalError      = 50000
 	CodeServiceUnavailable = 50300
 )

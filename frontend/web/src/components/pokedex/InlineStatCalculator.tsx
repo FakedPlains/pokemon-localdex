@@ -13,9 +13,10 @@ import {
 import {
   EV_MAX, EV_TOTAL_MAX, SP_MAX, SP_TOTAL_MAX,
   clamp, calcClassicStat, calcChampionsStat,
-  getNatureMultiplier, convertEvsToSps, convertSpsToEvs,
+  getNatureMultiplier, getPresetModeSwitchSkip, convertStatsForModeSwitch,
+  type StatModeSwitchSkip,
 } from "../../utils/statCalcModel";
-import SearchSelect from "../SearchSelect.jsx";
+import SearchSelect from "../SearchSelect.tsx";
 
 /* ── Types ── */
 interface CalcValues {
@@ -44,8 +45,10 @@ interface InlineStatCalculatorProps {
   mode: "classic" | "champions";
   onChange?: (values: CalcValues) => void;
   controlsPortal?: HTMLElement | null;
-  /** 从对战 Tab 或速度联动注入的预设，消费后由父组件清空 */
+  /** 从对战 Tab 或速度联动注入的预设，消费后通知父组件清空 */
   applyPreset?: ApplyPreset | null;
+  /** 预设消费完成后的回调，用于清空父组件中的 applyPreset */
+  onPresetConsumed?: (nonce?: number) => void;
   /** 速度线联动面板是否展开 */
   speedPanelOpen?: boolean;
   /** 点击速度行快捷联动按钮 */
@@ -76,6 +79,7 @@ export default function InlineStatCalculator({
   onChange,
   controlsPortal,
   applyPreset,
+  onPresetConsumed,
   speedPanelOpen = false,
   onToggleSpeedPanel,
 }: InlineStatCalculatorProps) {
@@ -97,25 +101,40 @@ export default function InlineStatCalculator({
 
   /* ── Mode switch conversion ── */
   const prevModeRef = useRef(mode);
+  const lastConsumedPresetRef = useRef<ApplyPreset | null>(null);
+  const pendingPresetModeSwitchRef = useRef<StatModeSwitchSkip | null>(null);
+  const onPresetConsumedRef = useRef(onPresetConsumed);
+  onPresetConsumedRef.current = onPresetConsumed;
+
   useEffect(() => {
     if (prevModeRef.current === mode) return;
     prevModeRef.current = mode;
-    // 如果有 applyPreset 正在注入，跳过自动转换，由 applyPreset effect 负责填充
-    if (applyPreset) return;
-    if (mode === "champions") {
-      setSps(convertEvsToSps(evs));
-      setChampNature(nature);
-    } else {
-      setEvs(convertSpsToEvs(sps));
-      setIvs(Object.fromEntries(STAT_KEYS.map((k) => [k, 31])));
-      setLevel(50);
-      setNature(champNature);
-    }
-  }, [mode, applyPreset]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Consume any one-shot skip flags recorded when a Champions preset triggered
+    // a `classic -> champions` switch so preset fields are preserved, while all
+    // subsequent manual `classic <-> champions` toggles always auto-convert.
+    const pendingSkip = pendingPresetModeSwitchRef.current;
+    pendingPresetModeSwitchRef.current = null;
+    const converted = convertStatsForModeSwitch({
+      targetMode: mode,
+      evs,
+      nature,
+      sps,
+      champNature,
+      skip: pendingSkip,
+    });
+    if (converted.sps) setSps(converted.sps);
+    if (converted.champNature !== undefined) setChampNature(converted.champNature);
+    if (converted.evs) setEvs(converted.evs);
+    if (converted.ivs) setIvs(converted.ivs);
+    if (converted.level !== undefined) setLevel(converted.level);
+    if (converted.nature !== undefined) setNature(converted.nature);
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── Apply preset from usage linkage or one-click speed tuning ── */
   useEffect(() => {
-    if (!applyPreset) return;
+    if (!applyPreset || applyPreset === lastConsumedPresetRef.current) return;
+    lastConsumedPresetRef.current = applyPreset;
+    pendingPresetModeSwitchRef.current = getPresetModeSwitchSkip(applyPreset, mode);
     if (applyPreset.nature) {
       if (applyPreset.preserveMode && mode === "classic") {
         setNature(applyPreset.nature);
@@ -182,6 +201,7 @@ export default function InlineStatCalculator({
         return next;
       });
     }
+    onPresetConsumedRef.current?.(applyPreset.nonce);
   }, [applyPreset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── onChange callback ── */

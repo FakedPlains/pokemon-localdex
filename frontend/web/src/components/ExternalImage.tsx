@@ -1,5 +1,5 @@
 import { useState, type ImgHTMLAttributes } from "react";
-import { proxyImageUrl } from "../utils/imageProxy.js";
+import { proxyImageUrl } from "../utils/imageProxy.ts";
 import { isCorsSafeImageUrl } from "../utils/pokemonTheme.ts";
 
 interface ExternalImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "onError"> {
@@ -27,6 +27,7 @@ export default function ExternalImage({
   className,
   loading = "lazy",
   decoding = "async",
+  referrerPolicy = "no-referrer",
   crossOrigin,
   fetchPriority,
   ...rest
@@ -73,6 +74,7 @@ export default function ExternalImage({
       alt={alt}
       loading={loading}
       decoding={decoding}
+      referrerPolicy={referrerPolicy}
       crossOrigin={effectiveCrossOrigin}
       className={className}
       onError={handleError}

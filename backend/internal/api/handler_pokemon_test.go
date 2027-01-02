@@ -78,3 +78,38 @@ func TestHandleListPokemon_InvalidSeasonID(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleListPokemon_StrictQueryValidation(t *testing.T) {
+	h := NewServer(nil, Config{}).Handler()
+
+	invalidURLs := []string{
+		"/api/pokemon?generation=abc&seasonId=bad&limit=20",
+		"/api/pokemon?generation=0&limit=20",
+		"/api/pokemon?generation=50",
+		"/api/pokemon?limit=abc",
+		"/api/pokemon?offset=xyz",
+		"/api/pokemon?sort=unknown",
+		"/api/pokemon?order=sideways",
+		"/api/pokemon?format=triple",
+		"/api/pokemon?view=grid",
+		"/api/pokemon/cards?generation=abc&limit=10",
+		"/api/pokemon/table?sort=invalid",
+	}
+
+	for _, u := range invalidURLs {
+		req := httptest.NewRequest(http.MethodGet, u, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s => HTTP %d, want 200", u, rec.Code)
+		}
+		var env Envelope
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+			t.Fatalf("GET %s invalid JSON: %v", u, err)
+		}
+		if env.Code != CodeInvalidParam {
+			t.Fatalf("GET %s code=%d, want %d (msg=%q)", u, env.Code, CodeInvalidParam, env.Msg)
+		}
+	}
+}

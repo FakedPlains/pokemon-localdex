@@ -119,6 +119,24 @@ func TestFormRulesAndStatTabMatching(t *testing.T) {
 	if scoreFormStatTabMatch("伽勒尔的样子达摩模式", "伽勒尔的样子(达摩模式)") <= 0 {
 		t.Errorf("expected Galarian Zen Mode match")
 	}
+	for _, tc := range []struct {
+		code  string
+		label string
+		want  string
+	}{
+		{"GZ", "达摩狒狒", "galar-zen"},
+		{"G", "达摩狒狒（达摩模式）", "galar-zen"},
+		{"", "达摩狒狒（伽勒尔达摩模式）", "galar-zen"},
+		{"G", "达摩狒狒", "galar"},
+		{"PC", "肯泰罗", "paldea-combat"},
+		{"PB", "肯泰罗", "paldea-blaze"},
+		{"PA", "肯泰罗", "paldea-aqua"},
+		{"P", "乌波", "paldea"},
+	} {
+		if got := ChampionsFormCodeToFormType(tc.code, tc.label); got != tc.want {
+			t.Errorf("ChampionsFormCodeToFormType(%q, %q) = %q, want %q", tc.code, tc.label, got, tc.want)
+		}
+	}
 }
 
 func TestGeneration10PlusAndUnnumberedAbilityParsing(t *testing.T) {
@@ -324,6 +342,61 @@ func TestExtractTypeAndAbilityChanges(t *testing.T) {
 	if len(ac) != 1 || ac[0].BeforeGeneration != 6 || ac[0].Ability != "避雷针" || !ac[0].IsHidden {
 		t.Fatalf("Zapdos ExtractAbilityChanges unexpected: %+v", ac)
 	}
+
+	// 5. Combined "第X世代前..., 第X世代起..." sentence (no <a> around generation so legacy fallback cannot mask it)
+	gengarCombinedHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p>耿鬼在第七世代前特性为<a title="飘浮（特性）">飘浮</a>，第七世代起变为<a title="咒术之躯（特性）">咒术之躯</a>。</p>
+	</div></div>`
+	ac = ExtractAbilityChanges(gengarCombinedHTML)
+	if len(ac) != 1 || ac[0].BeforeGeneration != 7 || ac[0].Ability != "飘浮" || ac[0].IsHidden {
+		t.Fatalf("Gengar combined before/from-gen ExtractAbilityChanges unexpected: %+v", ac)
+	}
+
+	// 6. Current ability anchor appears earlier in DOM than historical ability inside same <p>
+	domOrderHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p>耿鬼现在的特性是<a title="咒术之躯（特性）">咒术之躯</a>。在第七世代前特性为<a title="飘浮（特性）">飘浮</a>，第七世代起变为<a title="咒术之躯（特性）">咒术之躯</a>。</p>
+	</div></div>`
+	ac = ExtractAbilityChanges(domOrderHTML)
+	if len(ac) != 1 || ac[0].BeforeGeneration != 7 || ac[0].Ability != "飘浮" || ac[0].IsHidden {
+		t.Fatalf("DOM-order current-ability-first ExtractAbilityChanges unexpected: %+v", ac)
+	}
+
+	// 7. Leading current "特性为" in same sentence before "在第七世代前特性为"
+	leadingCurrentHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p>耿鬼的特性为<a title="咒术之躯（特性）">咒术之躯</a>，在第七世代前特性为<a title="飘浮（特性）">飘浮</a>。</p>
+	</div></div>`
+	ac = ExtractAbilityChanges(leadingCurrentHTML)
+	if len(ac) != 1 || ac[0].BeforeGeneration != 7 || ac[0].Ability != "飘浮" || ac[0].IsHidden {
+		t.Fatalf("Leading current ability clause ExtractAbilityChanges unexpected: %+v", ac)
+	}
+
+	// 8. Real 52Poké Zapdos phrasing: subject "隐藏特性" precedes "在第五世代是..."
+	zapdosRealHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<ul><li>闪电鸟的<a title="特性">隐藏特性</a>在<a title="第五世代">第五世代</a>是<a title="避雷针（特性）">避雷针</a>，但没有任何正常途径可以获得；
+		<ul><li>直到<a title="第六世代">第六世代</a>才有获得隐藏特性的途径，但隐藏特性被改为<a title="静电（特性）">静电</a>。</li></ul></li></ul>
+	</div></div>`
+	ac = ExtractAbilityChanges(zapdosRealHTML)
+	if len(ac) != 1 || ac[0].BeforeGeneration != 6 || ac[0].Ability != "避雷针" || !ac[0].IsHidden {
+		t.Fatalf("Zapdos real 52Poke phrasing ExtractAbilityChanges unexpected: %+v", ac)
+	}
+
+	// 9. Subject-first with "第X世代前为..." + "第X世代起..."
+	subjectBeforeGenHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p>耿鬼的特性在第七世代前为<a title="飘浮（特性）">飘浮</a>，第七世代起变为<a title="咒术之躯（特性）">咒术之躯</a>。</p>
+	</div></div>`
+	ac = ExtractAbilityChanges(subjectBeforeGenHTML)
+	if len(ac) != 1 || ac[0].BeforeGeneration != 7 || ac[0].Ability != "飘浮" || ac[0].IsHidden {
+		t.Fatalf("Subject-first before-gen ExtractAbilityChanges unexpected: %+v", ac)
+	}
+
+	// 10. Guard: must NOT cross into "第X世代起特性为..." when pre-gen clause states no ability
+	noChangeBeforeGenHTML := `<div id="mw-content-text"><div class="mw-parser-output">
+		<p>在第七世代前没有变化，第七世代起特性为<a title="咒术之躯（特性）">咒术之躯</a>。</p>
+	</div></div>`
+	ac = ExtractAbilityChanges(noChangeBeforeGenHTML)
+	if len(ac) != 0 {
+		t.Fatalf("Expected no ability change when predicate only appears after 世代起, got: %+v", ac)
+	}
 }
 
 func TestLearnsetAndCatalogParsers(t *testing.T) {
@@ -468,5 +541,166 @@ func TestSourceLayerHasNoDatabaseImports(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk source dir: %v", err)
+	}
+}
+
+func TestParserBugFixesLearnsetStatMarkerMegaHeaderAndDexSuffix(t *testing.T) {
+	// 1. Toggle learnset page with <h4> learn method + non-leaking gameVersion + 蓝之圆盘 -> SVT (not Gen 1 B).
+	toggleHTML := `
+	<div id="mw-content-text">
+	  <span class="toggle-p-1">普通形态</span>
+	  <h4>《蓝之圆盘》</h4>
+	  <h5>可学会的招式</h5>
+	  <div class="toggle-content toggle-1">
+	    <table><tr><th>等级</th><th>招式</th><th>PP</th></tr>
+	      <tr><td>1</td><td><a title="电球（招式）">电球</a></td><td>10</td></tr>
+	    </table>
+	  </div>
+	  <h4>招式学习器</h4>
+	  <div class="toggle-content toggle-1">
+	    <table><tr><th>招式学习器</th><th>招式</th><th>PP</th></tr>
+	      <tr><td>TM024</td><td><a title="十万伏特（招式）">十万伏特</a></td><td>15</td></tr>
+	    </table>
+	  </div>
+	</div>`
+	parsed := ParseLearnsetPage(&snapshot.RawPage{HTML: toggleHTML}, 9)
+	entries := parsed["普通形态"]
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 entries from toggle page (including h4 method), got %+v", entries)
+	}
+	if entries[0].GameVersionCode != "SVT" {
+		t.Fatalf("蓝之圆盘 must map to SVT (not Gen 1 B), got %q", entries[0].GameVersionCode)
+	}
+	if entries[1].LearnMethod != "tm" || entries[1].GameVersionCode != "" {
+		t.Fatalf("h4 learn method must parse and not inherit previous h4 gameVersion, got %+v", entries[1])
+	}
+	if got := extractLearnsetGameVersion("《蓝》"); got != "B" {
+		t.Fatalf("exact 《蓝》 should still map to B, got %q", got)
+	}
+
+	// 2. reStatGenMarker handles "第六世代前" (without 之/以) as pre-change baseline (generation = 0).
+	statHTML := `
+	<div id="mw-content-text">
+	  <span class="toggle-pbase toggle-p-1base">第六世代前</span>
+	  <span class="toggle-pbase toggle-p-2base">第六世代起</span>
+	  <div class="toggle-cbase toggle-1base">HP：35 攻击：55 防御：30 特攻：50 特防：40 速度：90</div>
+	  <div class="toggle-cbase toggle-2base">HP：35 攻击：55 防御：40 特攻：50 特防：50 速度：90</div>
+	</div>`
+	payload := NormalizePokemonDetailPage(&snapshot.RawPage{HTML: statHTML}, PokemonSeed{DexNumber: 25, NameZh: "皮卡丘", NameEn: "Pikachu"})
+	if len(payload.Forms) == 0 || len(payload.Forms[0].StatVariants) != 2 {
+		t.Fatalf("expected 2 stat variants for 第六世代前/第六世代起, got %+v", payload.Forms)
+	}
+	gotGen0, gotGen6 := false, false
+	for _, sv := range payload.Forms[0].StatVariants {
+		if sv.Generation == 0 && sv.Def == 30 {
+			gotGen0 = true
+		}
+		if sv.Generation == 6 && sv.Def == 40 {
+			gotGen6 = true
+		}
+	}
+	if !gotGen0 || !gotGen6 {
+		t.Fatalf("expected gen=0 (Def=30) and gen=6 (Def=40), got %+v", payload.Forms[0].StatVariants)
+	}
+
+	// 3. ExtractMegaBindings must skip header row tr[0].
+	megaHTML := `
+	<table class="Pokemon">
+	  <tr><th>宝可梦</th><th>超级进化</th><th>进化石</th></tr>
+	  <tr><td>喷火龙</td><td>超级喷火龙X</td><td>喷火龙进化石X</td></tr>
+	</table>`
+	bindings := ExtractMegaBindings(megaHTML, "https://wiki.52poke.com/wiki/超级进化")
+	if len(bindings) != 1 || bindings[0].PokemonNameZh != "喷火龙" || bindings[0].ItemNameZh != "喷火龙进化石X" {
+		t.Fatalf("ExtractMegaBindings should skip header row, got %+v", bindings)
+	}
+
+	// 4. Zero-regex extractDexSuffix matches dex4/dex3 form codes and skips px/4+ char words.
+	if got := extractDexSuffix("0025mx_home.png", "025", "0025"); got != "mx" {
+		t.Fatalf("extractDexSuffix(0025mx_home.png) = %q, want mx", got)
+	}
+	if got := extractDexSuffix("300px-025a.png", "025", "0025"); got != "a" {
+		t.Fatalf("extractDexSuffix(300px-025a.png) = %q, want a", got)
+	}
+	if got := extractDexSuffix("0025mega_home.png", "025", "0025"); got != "" {
+		t.Fatalf("extractDexSuffix(0025mega_home.png) = %q, want empty (4 letters)", got)
+	}
+}
+
+func TestEmbeddedFormRulesAndVarformLearnset(t *testing.T) {
+	rules := getFormRules()
+	if len(rules.FormSuffixRules) == 0 {
+		t.Fatal("expected non-empty embedded FormSuffixRules")
+	}
+	for i, r := range rules.FormSuffixRules {
+		if r.re == nil {
+			t.Fatalf("FormSuffixRules[%d] (%q) has nil compiled regex", i, r.Pattern)
+		}
+	}
+
+	varformHTML := `
+	<div id="mw-content-text">
+	  <span class="_toggle varform1 textblack"><b>普通</b></span>
+	  <span class="_toggle varform2 textblack"><b>骑白马的样子</b></span>
+	  <h4>可学会的招式</h4>
+	  <div class="_toggle varform1">
+	    <table><tr><th>等级</th><th>招式</th><th>PP</th></tr>
+	      <tr><td>1</td><td><a title="拍击（招式）">拍击</a></td><td>35</td></tr>
+	    </table>
+	  </div>
+	  <div class="_toggle varform2">
+	    <table><tr><th>等级</th><th>招式</th><th>PP</th></tr>
+	      <tr><td>1</td><td><a title="雪矛（招式）">雪矛</a></td><td>5</td></tr>
+	    </table>
+	  </div>
+	</div>`
+	parsed := ParseLearnsetPage(&snapshot.RawPage{HTML: varformHTML}, 9)
+	if len(parsed["普通"]) != 1 || parsed["普通"][0].MoveNameZh != "拍击" {
+		t.Fatalf("unexpected varform1 entries: %+v", parsed["普通"])
+	}
+	if len(parsed["骑白马的样子"]) != 1 || parsed["骑白马的样子"][0].MoveNameZh != "雪矛" {
+		t.Fatalf("unexpected varform2 entries: %+v", parsed["骑白马的样子"])
+	}
+}
+
+func TestWalkLearnsetHeadingsPropagatesVersionedH4ToChildH5WithoutLeakingToSiblingH4(t *testing.T) {
+	html := `
+	<div id="mw-content-text">
+	  <h4>《朱／紫》可学会的招式</h4>
+	  <table><tr><th>等级</th><th>招式</th><th>PP</th></tr>
+	    <tr><td>1</td><td><a title="电击（招式）">电击</a></td><td>30</td></tr>
+	  </table>
+	  <h5>形态变化</h5>
+	  <table><tr><th>形态</th><th>招式</th><th>PP</th></tr>
+	    <tr><td>冲洗洛托姆</td><td><a title="水炮（招式）">水炮</a></td><td>5</td></tr>
+	  </table>
+	  <h4>招式学习器</h4>
+	  <table><tr><th>招式学习器</th><th>招式</th><th>PP</th></tr>
+	    <tr><td>TM024</td><td><a title="十万伏特（招式）">十万伏特</a></td><td>15</td></tr>
+	  </table>
+	  <h5>形态变化</h5>
+	  <table><tr><th>形态</th><th>招式</th><th>PP</th></tr>
+	    <tr><td>加热洛托姆</td><td><a title="过热（招式）">过热</a></td><td>5</td></tr>
+	  </table>
+	</div>`
+	parsed := ParseLearnsetPage(&snapshot.RawPage{HTML: html}, 9)
+	entries := parsed["default"]
+	if len(entries) != 4 {
+		t.Fatalf("expected 4 entries, got %+v", entries)
+	}
+	byMove := make(map[string]LearnsetEntry, len(entries))
+	for _, e := range entries {
+		byMove[e.MoveNameZh] = e
+	}
+	if byMove["电击"].GameVersionCode != "SV" {
+		t.Fatalf("expected 电击 under versioned h4 to have GameVersionCode=SV, got %+v", byMove["电击"])
+	}
+	if byMove["水炮"].GameVersionCode != "SV" {
+		t.Fatalf("expected child h5 水炮 under versioned h4 to inherit GameVersionCode=SV, got %+v", byMove["水炮"])
+	}
+	if byMove["十万伏特"].GameVersionCode != "" {
+		t.Fatalf("expected sibling unversioned h4 十万伏特 not to inherit SV, got %+v", byMove["十万伏特"])
+	}
+	if byMove["过热"].GameVersionCode != "" {
+		t.Fatalf("expected child h5 过热 under sibling unversioned h4 to reset to empty version, got %+v", byMove["过热"])
 	}
 }

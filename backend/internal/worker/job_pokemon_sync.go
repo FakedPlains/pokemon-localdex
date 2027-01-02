@@ -41,6 +41,9 @@ func (p pokemonSyncJobParams) Validate() error {
 	if m := strings.TrimSpace(strings.ToLower(p.Mode)); m != "" && m != "missing" && m != "all" && m != "targeted" {
 		return fmt.Errorf("invalid mode %q (allowed: missing, targeted, all)", p.Mode)
 	}
+	if err := validateDexNumbers(p.DexNumbers); err != nil {
+		return err
+	}
 	if p.StartDex < 0 || p.EndDex < 0 {
 		return fmt.Errorf("startDex and endDex must be >= 0")
 	}

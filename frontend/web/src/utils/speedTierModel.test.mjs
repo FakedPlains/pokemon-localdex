@@ -7,8 +7,12 @@ import {
   compareSpeeds,
   computeAllTabCounts,
   computeScenarioMatrix,
+  computeScenarioMatrixFromBenchmarks,
+  computeTabCountsFromBenchmarks,
   detectSpeedAbilities,
+  detectSpeedAbilityModFromLoadout,
   detectSpeedItemMod,
+  evaluateBenchmarksForTab,
   evaluateFocusedTab,
   formatModifierTags,
   formatSpeedPokemonName,
@@ -93,6 +97,14 @@ test("applySpeedModifiers follows Gen 7+ / Champions stage and 4096-chain roundi
   assert.equal(applySpeedModifiers(167, { stage: -1 }), 111);
   assert.equal(applySpeedModifiers(167, { paralyzed: true }), 83);
   assert.equal(applySpeedModifiers(167, { ability: "double", paralyzed: true }), 167);
+  assert.equal(applySpeedModifiers(167, { ability: "boost_1_5" }), 250);
+  // Choice Scarf + Sun/Electric Terrain Protosynthesis/Quark Drive legitimately chains to 2.25x
+  assert.equal(applySpeedModifiers(167, { item: "scarf", ability: "boost_1_5" }), 376);
+  // Paralysis halves AFTER 4096 chain rounding (169 * 1.5 -> 253, then floor(253/2) = 126, NOT 127)
+  assert.equal(applySpeedModifiers(169, { item: "scarf", paralyzed: true }), 126);
+  // Quick Feet (飞毛腿) gives x1.5 and ignores paralysis halving
+  assert.equal(applySpeedModifiers(169, { ability: "quick_feet", paralyzed: true }), 253);
+  assert.equal(applySpeedModifiers(169, { ability: "boost_1_5", paralyzed: true }), 126);
   assert.equal(applySpeedModifiers(5, { stage: -6, paralyzed: true, item: "iron_ball", ability: "half" }), 1);
 });
 
@@ -202,6 +214,69 @@ test("solveMinSpeedInvestment solves exact SP/EV and nature requirement in norma
   assert.equal(solTr.requiresZeroIv, true);
   assert.equal(solTr.requiresNatureChange, true);
   assert.equal(solTr.resultingEffectiveSpeed, 58);
+
+  // Trick Room nature switch must recommend 0 investment, never spending SP/EV into a 0.9x nature
+  const solTrNatureChampions = solveMinSpeedInvestment({
+    baseSpe: 100,
+    statMode: "champions",
+    currentNature: "胆小",
+    currentValue: 0,
+    targetEffectiveSpeed: 131,
+    trickRoom: true,
+  });
+  assert.equal(solTrNatureChampions.achievable, true);
+  assert.equal(solTrNatureChampions.requiresNatureChange, true);
+  assert.equal(solTrNatureChampions.targetNatureDirection, "down");
+  assert.equal(solTrNatureChampions.requiredValue, 0);
+  assert.equal(solTrNatureChampions.resultingEffectiveSpeed, 108);
+  assert.equal(solTrNatureChampions.label, "改减性格");
+
+  const solTrNatureDropSp = solveMinSpeedInvestment({
+    baseSpe: 100,
+    statMode: "champions",
+    currentNature: "内敛",
+    currentValue: 16,
+    targetEffectiveSpeed: 120,
+    trickRoom: true,
+  });
+  assert.equal(solTrNatureDropSp.achievable, true);
+  assert.equal(solTrNatureDropSp.requiresNatureChange, true);
+  assert.equal(solTrNatureDropSp.requiredValue, 0);
+  assert.equal(solTrNatureDropSp.resultingEffectiveSpeed, 108);
+  assert.equal(solTrNatureDropSp.label, "减性格+SP0");
+
+  // Trick Room same-nature trim strictly reduces current investment
+  const solTrTrim = solveMinSpeedInvestment({
+    baseSpe: 100,
+    statMode: "champions",
+    currentNature: "内敛",
+    currentValue: 20,
+    targetEffectiveSpeed: 131,
+    trickRoom: true,
+  });
+  assert.equal(solTrTrim.achievable, true);
+  assert.equal(solTrTrim.requiresNatureChange, false);
+  assert.equal(solTrTrim.requiredValue, 10);
+  assert.equal(solTrTrim.resultingEffectiveSpeed, 130);
+  assert.equal(solTrTrim.label, "降至 SP10");
+
+  // Classic Trick Room nature switch with 31 IV sufficient also recommends 0 EV (not EV12)
+  const solTrNatureClassic = solveMinSpeedInvestment({
+    baseSpe: 60,
+    statMode: "classic",
+    level: 50,
+    currentNature: "固执",
+    currentIv: 31,
+    currentValue: 0,
+    targetEffectiveSpeed: 75,
+    trickRoom: true,
+  });
+  assert.equal(solTrNatureClassic.achievable, true);
+  assert.equal(solTrNatureClassic.requiresNatureChange, true);
+  assert.equal(solTrNatureClassic.requiresZeroIv, undefined);
+  assert.equal(solTrNatureClassic.requiredValue, 0);
+  assert.equal(solTrNatureClassic.resultingEffectiveSpeed, 72);
+  assert.equal(solTrNatureClassic.label, "改减性格");
 });
 
 test("computeAllTabCounts, computeScenarioMatrix, and detection helpers", () => {
@@ -228,8 +303,14 @@ test("computeAllTabCounts, computeScenarioMatrix, and detection helpers", () => 
   assert.equal(tw?.metaBeatCount, 4);
 
   assert.equal(detectSpeedItemMod("讲究围巾"), "scarf");
-  assert.equal(detectSpeedItemMod("驱劲能量"), "booster");
+  // Booster Energy only activates Protosynthesis/Quark Drive ability, not an independent item multiplier
+  assert.equal(detectSpeedItemMod("驱劲能量"), "none");
   assert.equal(detectSpeedItemMod("黑色铁球"), "iron_ball");
+  assert.equal(detectSpeedAbilityModFromLoadout("驱劲能量", ["古代活性"]), "boost_1_5");
+  assert.equal(detectSpeedAbilityModFromLoadout("驱劲能量", ["夸克充能"], "夸克充能"), "boost_1_5");
+  assert.equal(detectSpeedAbilityModFromLoadout("驱劲能量", ["威吓"]), "none");
+  assert.equal(detectSpeedAbilityModFromLoadout("驱劲能量", ["古代活性"], "叶绿素"), "none");
+  assert.equal(detectSpeedAbilityModFromLoadout("讲究围巾", ["古代活性"], "古代活性"), "none");
   assert.equal(detectSpeedAbilities(["叶绿素", "太阳之力"], "加速").map((h) => h.nameZh).join(","), "叶绿素,加速");
   assert.equal(compareSpeeds(100, 100, false), "tie");
   assert.equal(pickRecommendedSpeedNature("up", { atk: 84, spa: 109 }), "胆小");
@@ -241,4 +322,45 @@ test("computeAllTabCounts, computeScenarioMatrix, and detection helpers", () => 
     "围巾 ×1.5",
     "戏法空间",
   ]);
+  assert.deepEqual(formatModifierTags({ ability: "quick_feet", paralyzed: true }, false), [
+    "飞毛腿 ×1.5",
+    "麻痹（飞毛腿免减速）",
+  ]);
+  assert.equal(detectSpeedAbilities(["飞毛腿"])[0]?.mod, "quick_feet");
+
+  // Prebuilt benchmark helpers produce identical results to pool-building wrappers
+  const prebuilt = {
+    meta: buildBenchmarksForTab({ pool: SAMPLE_META_POOL, tab: "meta", statMode: "champions" }),
+    max: buildBenchmarksForTab({ pool: SAMPLE_META_POOL, tab: "max", statMode: "champions" }),
+    full: buildBenchmarksForTab({ pool: SAMPLE_META_POOL, tab: "full", statMode: "champions" }),
+    min: buildBenchmarksForTab({ pool: SAMPLE_META_POOL, tab: "min", statMode: "champions" }),
+  };
+  assert.deepEqual(
+    computeTabCountsFromBenchmarks({ benchmarksByTab: prebuilt, selfEffectiveSpeed: 168 }),
+    counts,
+  );
+  assert.deepEqual(
+    evaluateBenchmarksForTab({ tab: "meta", rawItems: prebuilt.meta, selfEffectiveSpeed: 168 }),
+    evaluateFocusedTab({ pool: SAMPLE_META_POOL, tab: "meta", selfEffectiveSpeed: 168, statMode: "champions" }),
+  );
+  const prebuiltNoScarfMeta = buildBenchmarksForTab({
+    pool: SAMPLE_META_POOL,
+    tab: "meta",
+    statMode: "champions",
+    includeScarfVariants: false,
+  });
+  const prebuiltNoScarfMax = buildBenchmarksForTab({
+    pool: SAMPLE_META_POOL,
+    tab: "max",
+    statMode: "champions",
+    includeScarfVariants: false,
+  });
+  assert.deepEqual(
+    computeScenarioMatrixFromBenchmarks({
+      rawSpeed: 152,
+      metaItems: prebuiltNoScarfMeta,
+      maxItems: prebuiltNoScarfMax,
+    }),
+    matrix,
+  );
 });

@@ -59,6 +59,9 @@ func (s *ItemSyncService) Sync(ctx context.Context, req EntitySyncRequest) (*Ent
 	if s.repo == nil || s.source == nil {
 		return nil, fmt.Errorf("item sync repository and source are required")
 	}
+	if req.RefreshGen > 0 {
+		return nil, fmt.Errorf("item-sync does not support refreshGen (52Poké item list has no introduced generation column); use mode=missing, mode=all, or explicit names")
+	}
 	mode, err := resolveEntitySyncMode(req)
 	if err != nil {
 		return nil, err

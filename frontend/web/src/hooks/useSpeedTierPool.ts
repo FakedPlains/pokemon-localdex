@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ChampionsSpeedMetaEntry, PokemonTableSummary } from "@pokemon-localdex/store-types";
+import type { ChampionsSeasonSummary, ChampionsSpeedMetaEntry, PokemonTableSummary } from "@pokemon-localdex/store-types";
 import { getCachedApiData, unifiedApi, type ListData } from "../utils/api.ts";
-import { getPokemonPreviewImage } from "../utils/helpers.js";
+import { getPokemonPreviewImage } from "../utils/helpers.ts";
 import { isAbortError } from "../utils/latestRequest.ts";
 import { getCachedChampionsSeasons, loadChampionsSeasons, pickDefaultChampionsSeason } from "../utils/usagePreset.ts";
 import { getShortFormName } from "../components/pokedex/formUtils";
@@ -100,6 +100,9 @@ export function useSpeedTierPool({
   battleFormat = "double",
   poolSource,
 }: UseSpeedTierPoolOptions): UseSpeedTierPoolResult {
+  const [seasonsList, setSeasonsList] = useState<ChampionsSeasonSummary[]>(
+    () => getCachedChampionsSeasons() || [],
+  );
   const [fallbackSeason, setFallbackSeason] = useState<{ id: string; label: string }>(() => {
     const cached = getCachedChampionsSeasons();
     const picked = pickDefaultChampionsSeason(cached);
@@ -111,17 +114,34 @@ export function useSpeedTierPool({
   });
 
   useEffect(() => {
-    if (!enabled || poolSource !== "season" || championsSeasonId || fallbackSeason.id) return;
-    let cancelled = false;
-    loadChampionsSeasons()
-      .then((seasons) => {
-        if (cancelled) return;
-        const picked = pickDefaultChampionsSeason(seasons);
+    if (!enabled || poolSource !== "season") return;
+    const cached = getCachedChampionsSeasons();
+    if (cached && cached.length > 0) {
+      if (seasonsList.length === 0) setSeasonsList(cached);
+      if (!championsSeasonId && !fallbackSeason.id) {
+        const picked = pickDefaultChampionsSeason(cached);
         if (picked) {
           setFallbackSeason({
             id: String(picked.id),
             label: [picked.seasonCode, picked.regulationCode].filter(Boolean).join(" · "),
           });
+        }
+      }
+      return;
+    }
+    let cancelled = false;
+    loadChampionsSeasons()
+      .then((seasons) => {
+        if (cancelled) return;
+        setSeasonsList(seasons);
+        if (!championsSeasonId) {
+          const picked = pickDefaultChampionsSeason(seasons);
+          if (picked) {
+            setFallbackSeason({
+              id: String(picked.id),
+              label: [picked.seasonCode, picked.regulationCode].filter(Boolean).join(" · "),
+            });
+          }
         }
       })
       .catch(() => {
@@ -130,7 +150,7 @@ export function useSpeedTierPool({
     return () => {
       cancelled = true;
     };
-  }, [enabled, poolSource, championsSeasonId, fallbackSeason.id]);
+  }, [enabled, poolSource, championsSeasonId, fallbackSeason.id, seasonsList.length]);
 
   const effectiveSeasonId = poolSource === "season" ? (championsSeasonId || fallbackSeason.id) : "";
 
@@ -223,13 +243,13 @@ export function useSpeedTierPool({
   const effectiveSeasonLabel = useMemo(() => {
     if (poolSource === "dex") return "全图鉴前 100";
     const formatText = battleFormat === "single" ? "单打" : "双打";
-    const cachedSeasons = getCachedChampionsSeasons();
+    const cachedSeasons = getCachedChampionsSeasons() || seasonsList;
     const matched = cachedSeasons?.find((s) => String(s.id) === effectiveSeasonId);
     const code = matched
       ? [matched.seasonCode, matched.regulationCode].filter(Boolean).join(" · ")
       : fallbackSeason.label;
     return code ? `${code} ${formatText}` : `当前赛季 ${formatText}`;
-  }, [poolSource, battleFormat, effectiveSeasonId, fallbackSeason.label]);
+  }, [poolSource, battleFormat, effectiveSeasonId, fallbackSeason.label, seasonsList]);
 
   return {
     entries,

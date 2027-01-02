@@ -90,6 +90,56 @@ func TestFilterLatestFormRows(t *testing.T) {
 	}
 }
 
+func TestFilterChampionsFormRows(t *testing.T) {
+	statRows := []PokemonFormStatModel{
+		// Form 1: Mainline Gen 0 + Gen 7 + Champions Gen 99 CHAMP override -> must pick Gen 99 CHAMP
+		{FormID: 1, Generation: 0, GameVersionCode: "", Spe: 80},
+		{FormID: 1, Generation: 7, GameVersionCode: "", Spe: 90},
+		{FormID: 1, Generation: 99, GameVersionCode: "CHAMP", Spe: 115},
+		// Form 2: Mainline only (Gen 0 + Gen 8) -> falls back to latest mainline Gen 8
+		{FormID: 2, Generation: 0, GameVersionCode: "", Spe: 65},
+		{FormID: 2, Generation: 8, GameVersionCode: "", Spe: 75},
+		// Form 3: Champions-only row (no mainline row) -> picks Gen 99 CHAMP
+		{FormID: 3, Generation: 99, GameVersionCode: "CHAMP", Spe: 130},
+		// Form 4: Multiple Gen 99 rows -> prefers CHAMP over empty version code over other code
+		{FormID: 4, Generation: 99, GameVersionCode: "ALT", Spe: 95},
+		{FormID: 4, Generation: 99, GameVersionCode: "", Spe: 100},
+		{FormID: 4, Generation: 99, GameVersionCode: "CHAMP", Spe: 105},
+		// Form 5: Version-scoped non-Champions row only -> falls back cleanly
+		{FormID: 5, Generation: 9, GameVersionCode: "ZA", Spe: 88},
+	}
+
+	got := filterChampionsFormRows(
+		statRows,
+		func(r PokemonFormStatModel) int { return r.FormID },
+		func(r PokemonFormStatModel) int { return r.Generation },
+		func(r PokemonFormStatModel) string { return r.GameVersionCode },
+	)
+
+	byForm := make(map[int]PokemonFormStatModel, len(got))
+	for _, r := range got {
+		byForm[r.FormID] = r
+	}
+	if len(got) != 5 {
+		t.Fatalf("expected 5 rows (one per form), got %d: %+v", len(got), got)
+	}
+	if byForm[1].Generation != 99 || byForm[1].GameVersionCode != "CHAMP" || byForm[1].Spe != 115 {
+		t.Errorf("form 1 should prefer Champions Gen 99 CHAMP override: got %+v", byForm[1])
+	}
+	if byForm[2].Generation != 8 || byForm[2].Spe != 75 {
+		t.Errorf("form 2 should fall back to latest mainline Gen 8: got %+v", byForm[2])
+	}
+	if byForm[3].Generation != 99 || byForm[3].Spe != 130 {
+		t.Errorf("form 3 should keep Champions-only row: got %+v", byForm[3])
+	}
+	if byForm[4].GameVersionCode != "CHAMP" || byForm[4].Spe != 105 {
+		t.Errorf("form 4 should prefer CHAMP within Gen 99: got %+v", byForm[4])
+	}
+	if byForm[5].GameVersionCode != "ZA" || byForm[5].Spe != 88 {
+		t.Errorf("form 5 should fall back to version-scoped row: got %+v", byForm[5])
+	}
+}
+
 func TestStoreSingleTableQueries(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

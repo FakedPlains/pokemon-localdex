@@ -29,6 +29,7 @@ func (EvolutionChainModel) TableName() string { return "evolution_chains" }
 
 // ── Single-Table Queries ──
 
+// FindEvolutionChainID resolves the canonical evolution family chain_id containing pokemonID.
 func (s *Store) FindEvolutionChainID(ctx context.Context, pokemonID int) (int, bool, error) {
 	var row struct {
 		ChainID int `gorm:"column:chain_id"`
@@ -37,8 +38,7 @@ func (s *Store) FindEvolutionChainID(ctx context.Context, pokemonID int) (int, b
 		Model(&EvolutionChainModel{}).
 		Select("chain_id").
 		Where("to_pokemon_id = ? OR from_pokemon_id = ?", pokemonID, pokemonID).
-		Group("chain_id").
-		Order("COUNT(*) DESC, chain_id ASC").
+		Order("chain_id ASC").
 		Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, false, nil
@@ -53,28 +53,128 @@ func (s *Store) ListEvolutionStepsByChainID(ctx context.Context, chainID int) ([
 	var rows []EvolutionChainModel
 	err := s.gdb.WithContext(ctx).
 		Where("chain_id = ?", chainID).
-		Order("sort_order ASC").
+		Order("sort_order ASC, id ASC").
 		Find(&rows).Error
 	return rows, err
 }
 
-// ── Single-Table Writes ──
+// ── Single-Table Writes & Merge Primitives ──
 
-// ReplaceEvolutionChain replaces all evolution_chains edges belonging to chainID.
-// Guards against empty rows before deleting so a transient/empty parse never wipes existing chains.
-func (s *Store) ReplaceEvolutionChain(ctx context.Context, chainID int, rows []EvolutionChainModel) (int, error) {
-	if chainID <= 0 || len(rows) == 0 {
+// ListEvolutionChainsOverlapping returns all existing chain_ids and rows overlapping chainID
+// or any species in pokemonIDs (closing over transitive overlaps in legacy unmigrated tables).
+func (s *Store) ListEvolutionChainsOverlapping(
+	ctx context.Context,
+	chainID int,
+	pokemonIDs []int,
+) ([]int, []EvolutionChainModel, error) {
+	db := s.gdb.WithContext(ctx)
+
+	queriedPIDs := make(map[int]bool, len(pokemonIDs)*2)
+	pendingPIDs := uniqueInts(pokemonIDs)
+	chainSet := make(map[int]bool)
+	fetchedChains := make(map[int]bool)
+	if chainID > 0 {
+		chainSet[chainID] = true
+	}
+
+	var allRows []EvolutionChainModel
+	// At most 3 passes to capture any transitive overlap across legacy split chain_ids.
+	for pass := 0; pass < 3; pass++ {
+		var batchPIDs []int
+		for _, pid := range pendingPIDs {
+			if pid > 0 && !queriedPIDs[pid] {
+				queriedPIDs[pid] = true
+				batchPIDs = append(batchPIDs, pid)
+			}
+		}
+		pendingPIDs = nil
+
+		for _, chunk := range chunkInts(batchPIDs, inChunkSize) {
+			var found []int
+			if err := db.Model(&EvolutionChainModel{}).
+				Distinct("chain_id").
+				Where("from_pokemon_id IN ? OR to_pokemon_id IN ?", chunk, chunk).
+				Pluck("chain_id", &found).Error; err != nil {
+				return nil, nil, err
+			}
+			for _, cid := range found {
+				if cid > 0 {
+					chainSet[cid] = true
+				}
+			}
+		}
+
+		var unfetched []int
+		for cid := range chainSet {
+			if !fetchedChains[cid] {
+				fetchedChains[cid] = true
+				unfetched = append(unfetched, cid)
+			}
+		}
+		if len(unfetched) == 0 {
+			break
+		}
+
+		for _, chunk := range chunkInts(unfetched, inChunkSize) {
+			var rows []EvolutionChainModel
+			if err := db.Where("chain_id IN ?", chunk).
+				Order("chain_id ASC, sort_order ASC, id ASC").
+				Find(&rows).Error; err != nil {
+				return nil, nil, err
+			}
+			allRows = append(allRows, rows...)
+			for _, r := range rows {
+				if r.FromPokemonID != nil && *r.FromPokemonID > 0 && !queriedPIDs[*r.FromPokemonID] {
+					pendingPIDs = append(pendingPIDs, *r.FromPokemonID)
+				}
+				if r.ToPokemonID > 0 && !queriedPIDs[r.ToPokemonID] {
+					pendingPIDs = append(pendingPIDs, r.ToPokemonID)
+				}
+			}
+		}
+		if len(pendingPIDs) == 0 {
+			break
+		}
+	}
+
+	affected := make([]int, 0, len(chainSet))
+	for cid := range chainSet {
+		affected = append(affected, cid)
+	}
+	return uniqueInts(affected), allRows, nil
+}
+
+// ReplaceEvolutionChainsByIDs atomically deletes rows under deleteChainIDs and inserts newRows.
+// Guards against empty valid newRows before deleting so transient/empty parses never wipe chains.
+func (s *Store) ReplaceEvolutionChainsByIDs(
+	ctx context.Context,
+	deleteChainIDs []int,
+	newRows []EvolutionChainModel,
+) (int, error) {
+	if len(newRows) == 0 {
 		return 0, nil
 	}
-	db := s.gdb.WithContext(ctx)
-	if err := db.Where("chain_id = ?", chainID).Delete(&EvolutionChainModel{}).Error; err != nil {
-		return 0, err
-	}
-	prepared := make([]EvolutionChainModel, len(rows))
-	for i, r := range rows {
+
+	prepared := make([]EvolutionChainModel, 0, len(newRows))
+	delIDs := make([]int, 0, len(deleteChainIDs)+len(newRows))
+	delIDs = append(delIDs, deleteChainIDs...)
+	for _, r := range newRows {
+		if r.ChainID <= 0 || r.FromPokemonID == nil || *r.FromPokemonID <= 0 || r.ToPokemonID <= 0 || *r.FromPokemonID == r.ToPokemonID {
+			continue
+		}
 		r.ID = 0
-		r.ChainID = chainID
-		prepared[i] = r
+		prepared = append(prepared, r)
+		delIDs = append(delIDs, r.ChainID)
+	}
+	if len(prepared) == 0 {
+		return 0, nil
+	}
+
+	db := s.gdb.WithContext(ctx)
+	for _, chunk := range chunkInts(uniqueInts(delIDs), inChunkSize) {
+		if err := db.Where("chain_id IN ?", chunk).Delete(&EvolutionChainModel{}).Error; err != nil {
+			return 0, err
+		}
 	}
 	for _, batch := range chunkSlice(prepared, inChunkSize) {
 		if err := db.Create(&batch).Error; err != nil {
@@ -82,34 +182,4 @@ func (s *Store) ReplaceEvolutionChain(ctx context.Context, chainID int, rows []E
 		}
 	}
 	return len(prepared), nil
-}
-
-// UpsertFormChangeChainRow upserts one synthetic form-change edge (mega/gigantamax/primal/fusion/ultra-burst).
-func (s *Store) UpsertFormChangeChainRow(ctx context.Context, row *EvolutionChainModel) error {
-	db := s.gdb.WithContext(ctx)
-	var existing EvolutionChainModel
-	q := db.Select("id").
-		Where("chain_id = ? AND from_pokemon_id = ? AND to_pokemon_id = ? AND to_form_id = ? AND evolution_method = ?",
-			row.ChainID, row.FromPokemonID, row.ToPokemonID, row.ToFormID, row.EvolutionMethod)
-	if row.FromFormID == nil {
-		q = q.Where("from_form_id IS NULL")
-	} else {
-		q = q.Where("from_form_id = ?", *row.FromFormID)
-	}
-	err := q.Take(&existing).Error
-	if err == nil && existing.ID > 0 {
-		return db.Model(&EvolutionChainModel{}).
-			Where("id = ?", existing.ID).
-			Updates(map[string]any{
-				"sort_order":          row.SortOrder,
-				"evolution_condition": row.EvolutionCondition,
-				"evolution_item":      row.EvolutionItem,
-			}).Error
-	}
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	cp := *row
-	cp.ID = 0
-	return db.Create(&cp).Error
 }

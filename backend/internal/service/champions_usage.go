@@ -119,6 +119,7 @@ type UsageRankHistoryQuery struct {
 }
 
 type PokemonUsageData struct {
+	FormID         int                            `json:"formId,omitempty"`
 	Rank           int                            `json:"rank"`
 	PreviousRank   *int                           `json:"previousRank,omitempty"`
 	RankChange     *int                           `json:"rankChange,omitempty"`
@@ -394,6 +395,7 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
 
 	data := &PokemonUsageData{
+		FormID:         usage.FormID,
 		Rank:           usage.Rank,
 		PreviousRank:   prevRank,
 		RankChange:     rankChange,
@@ -411,6 +413,11 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 		Teammates:      teammates,
 	}
 	s.usageCache.Set(cacheKey, data)
+	// Mirror unscoped (formId == nil) lookup under its concrete formId cache key so
+	// subsequent form-scoped lookups reuse the exact same DTO without a second DB query.
+	if fidKey == 0 && usage.FormID > 0 {
+		s.usageCache.Set(fmt.Sprintf("usage:%d:%d:%s:%d", pokemonID, seasonID, format, usage.FormID), data)
+	}
 	return data, nil
 }
 

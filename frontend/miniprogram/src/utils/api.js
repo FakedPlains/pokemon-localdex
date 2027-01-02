@@ -8,6 +8,25 @@
 import Taro from '@tarojs/taro'
 import { apiBaseUrl } from './config'
 
+function getHeaderCaseInsensitive(headers, name) {
+  if (!headers || typeof headers !== 'object') return ''
+  const target = name.toLowerCase()
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) return String(v || '')
+  }
+  return ''
+}
+
+function mapStatusMessage(statusCode) {
+  if (statusCode === 429) return '请求过于频繁，请稍后重试'
+  if (statusCode === 413) return '请求体过大'
+  if (statusCode === 404) return '请求的接口不存在'
+  if (statusCode === 502 || statusCode === 503 || statusCode === 504 || statusCode >= 520) {
+    return '服务暂时不可用，请稍后重试'
+  }
+  return `请求失败 (${statusCode})`
+}
+
 /**
  * 通用 API 请求封装
  * @param {string} path API 路径（如 /api/pokemon）
@@ -40,12 +59,24 @@ async function request(path, options = {}) {
       data: body !== undefined ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined
     })
 
-    if (res.statusCode >= 400) {
-      console.error('[API]', res.statusCode, res.data)
-      throw new Error(`API error: ${res.statusCode}`)
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      console.error('[API]', res.statusCode)
+      const jsonMsg =
+        res.data && typeof res.data === 'object' && !Array.isArray(res.data) && typeof res.data.msg === 'string' && res.data.msg.trim()
+          ? res.data.msg.trim()
+          : ''
+      throw new Error(jsonMsg || mapStatusMessage(res.statusCode))
     }
 
-    const envelope = res.data || {}
+    const contentType = getHeaderCaseInsensitive(res.header, 'content-type').toLowerCase()
+    if (contentType && !contentType.includes('application/json') && !contentType.includes('+json')) {
+      throw new Error('服务返回格式异常，请稍后重试')
+    }
+
+    const envelope = res.data
+    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+      throw new Error('服务返回格式异常，请稍后重试')
+    }
     if (typeof envelope.code === 'number' && envelope.code !== 0) {
       const err = new Error(envelope.msg || '请求失败')
       err.code = envelope.code
@@ -99,14 +130,14 @@ export async function fetchPokemonSummary(idOrSlug) {
 
 /** 独立进化链 */
 export async function fetchPokemonEvolution(pokemonId) {
-  const res = await request(`/pokemon/${pokemonId}/evolution`)
+  const res = await request(`/pokemon/${encodeURIComponent(pokemonId)}/evolution`)
   return res
 }
 
 // ── Pokemon Learnset Meta ──
 
 export async function fetchLearnsetMeta(pokemonId) {
-  const res = await request(`/pokemon/${pokemonId}/learnset/meta`)
+  const res = await request(`/pokemon/${encodeURIComponent(pokemonId)}/learnset/meta`)
   return res
 }
 
@@ -121,7 +152,7 @@ export async function fetchPokemonLearnset(pokemonId, generation, formId, gameVe
   if (offset !== undefined) params.offset = offset
   if (method) params.method = method
 
-  const res = await request(`/pokemon/${pokemonId}/learnset`, { params })
+  const res = await request(`/pokemon/${encodeURIComponent(pokemonId)}/learnset`, { params })
   return res
 }
 
@@ -193,7 +224,7 @@ export async function fetchPokemonByMove(moveId, { limit, offset } = {}) {
   const params = {}
   if (limit !== undefined) params.limit = limit
   if (offset !== undefined) params.offset = offset
-  const res = await request(`/moves/${moveId}/pokemon`, { params })
+  const res = await request(`/moves/${encodeURIComponent(moveId)}/pokemon`, { params })
   return res
 }
 
@@ -203,7 +234,7 @@ export async function fetchPokemonByAbility(abilityId, { limit, offset } = {}) {
   const params = {}
   if (limit !== undefined) params.limit = limit
   if (offset !== undefined) params.offset = offset
-  const res = await request(`/abilities/${abilityId}/pokemon`, { params })
+  const res = await request(`/abilities/${encodeURIComponent(abilityId)}/pokemon`, { params })
   return res
 }
 

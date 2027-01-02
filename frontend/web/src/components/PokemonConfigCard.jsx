@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.ts";
 import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
-import { getPokemonPreviewImage } from "../utils/helpers.js";
+import { getPokemonPreviewImage } from "../utils/helpers.ts";
 import ExternalImage from "./ExternalImage.tsx";
 import { calculateFinalStat } from "../utils/statCalcModel";
 
@@ -103,7 +103,7 @@ export default function PokemonConfigCard({ data, menuActions, className = "" })
       const missing = moves.filter((m) => !moveMap[m]);
       if (missing.length > 0) {
         const results = await Promise.all(
-          missing.map((name) => unifiedApi(`/moves?q=${encodeURIComponent(name)}`).catch(() => null))
+          missing.map((name) => unifiedApi(`/moves?q=${encodeURIComponent(name)}&limit=10`).catch(() => null))
         );
         for (let i = 0; i < missing.length; i++) {
           if (cancelled) return;

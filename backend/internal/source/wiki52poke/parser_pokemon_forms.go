@@ -91,16 +91,14 @@ func isNonBattleFormName(name string) bool {
 	return false
 }
 
-func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPayload, []StatVariant) {
-	// 1. Form headers from th._toggler_show-formN
-	formMap := extractToggleFormHeaders(doc)
+type statGenKey struct {
+	generation      int
+	gameVersionCode string
+}
 
-	// 2. Stat labels & effective generation markers from span.toggle-pbase (excluding toggle-lbase)
+// extractStatFormTabs parses span.toggle-pbase labels and effective generation markers.
+func extractStatFormTabs(doc *goquery.Document) (map[int]string, map[int]statGenKey) {
 	statFormNames := make(map[int]string)
-	type statGenKey struct {
-		generation      int
-		gameVersionCode string
-	}
 	statGenInfo := make(map[int]statGenKey)
 	doc.Find("span.toggle-pbase").Each(func(_ int, span *goquery.Selection) {
 		clsAttr, _ := span.Attr("class")
@@ -128,8 +126,8 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 			genTag := m[1]
 			if g := ParseGenerationFromText(genTag); g != nil {
 				gv := *g
-				if strings.Contains(genTag, "之前") || strings.Contains(genTag, "以前") {
-					// Pre-change baseline (e.g. "第六世代之前") maps to generation = 0.
+				if strings.HasSuffix(genTag, "前") {
+					// Pre-change baseline (e.g. "第六世代前" / "第六世代之前" / "第六世代以前") maps to generation = 0.
 					statGenInfo[idx] = statGenKey{generation: 0}
 				} else {
 					statGenInfo[idx] = statGenKey{generation: gv}
@@ -141,14 +139,16 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 			statFormNames[idx] = name
 		}
 	})
+	return statFormNames, statGenInfo
+}
 
-	// 3. Per-tab stat blocks from div.toggle-cbase
+// extractStatBlocks parses per-tab base stat blocks from div.toggle-cbase containers.
+func extractStatBlocks(doc *goquery.Document) map[int]StatBlock {
 	statBlocks := make(map[int]StatBlock)
 	doc.Find("div.toggle-cbase").Each(func(_ int, div *goquery.Selection) {
 		clsAttr, _ := div.Attr("class")
-		classes := strings.Fields(clsAttr)
 		idx := -1
-		for _, c := range classes {
+		for _, c := range strings.Fields(clsAttr) {
 			if m := reToggleCBaseIdx.FindStringSubmatch(c); len(m) == 2 {
 				if n, err := strconv.Atoi(m[1]); err == nil {
 					idx = n
@@ -164,15 +164,15 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 			statBlocks[idx] = *sb
 		}
 	})
+	return statBlocks
+}
 
-	// 4. Per-form abilities and metadata (category, height, weight) from ._toggle.formN
-	formAbilities := extractToggleFormAbilities(doc)
-	formMeta := extractToggleFormMeta(doc)
-
-	// 5. Default form alias
-	defaultAlias := detectDefaultFormAlias(formMap, baseNameZh)
-
-	// 6. Base form generation stat variants
+func buildBaseStatVariants(
+	baseNameZh, defaultAlias string,
+	statFormNames map[int]string,
+	statGenInfo map[int]statGenKey,
+	statBlocks map[int]StatBlock,
+) ([]StatVariant, map[int]bool) {
 	var baseStatVariants []StatVariant
 	usedStatIdx := make(map[int]bool)
 
@@ -215,65 +215,80 @@ func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPaylo
 			usedStatIdx[statIdx] = true
 		}
 	}
+	return baseStatVariants, usedStatIdx
+}
 
-	// 7. Build extra forms from formMap (th._toggler_show-formN)
+// matchFormStatVariants selects highest-specificity stat tabs for one non-default form.
+// Matched tabs are intentionally not marked consumed because cosmetic Mega variants
+// (e.g. Mega Tatsugiri Curly/Droopy/Stretchy, Mega Magearna Original Color) share one tab.
+func matchFormStatVariants(
+	formName string,
+	statFormNames map[int]string,
+	statGenInfo map[int]statGenKey,
+	statBlocks map[int]StatBlock,
+	usedStatIdx map[int]bool,
+) []StatVariant {
+	type scoredStatMatch struct {
+		statIdx int
+		score   int
+	}
+	bestScore := 0
+	var matches []scoredStatMatch
+	for _, statIdx := range sortedMapKeys(statFormNames) {
+		if usedStatIdx[statIdx] {
+			continue
+		}
+		if _, hasStats := statBlocks[statIdx]; !hasStats {
+			continue
+		}
+		score := scoreFormStatTabMatch(formName, statFormNames[statIdx])
+		if score <= 0 {
+			continue
+		}
+		if score > bestScore {
+			bestScore = score
+		}
+		matches = append(matches, scoredStatMatch{statIdx: statIdx, score: score})
+	}
+
+	var statVariants []StatVariant
+	for _, m := range matches {
+		if m.score < bestScore {
+			continue
+		}
+		sb := statBlocks[m.statIdx]
+		gk := statGenInfo[m.statIdx]
+		statVariants = append(statVariants, StatVariant{
+			Generation:      gk.generation,
+			GameVersionCode: gk.gameVersionCode,
+			HP:              sb.HP, Atk: sb.Atk, Def: sb.Def,
+			SpA: sb.SpA, SpD: sb.SpD, Spe: sb.Spe,
+		})
+	}
+	if len(statVariants) > 1 {
+		statVariants = dedupeStatVariants(statVariants)
+	}
+	return statVariants
+}
+
+func extractFormsFromHTML(doc *goquery.Document, baseNameZh string) ([]FormPayload, []StatVariant) {
+	formMap := extractToggleFormHeaders(doc)
+	statFormNames, statGenInfo := extractStatFormTabs(doc)
+	statBlocks := extractStatBlocks(doc)
+	formAbilities := extractToggleFormAbilities(doc)
+	formMeta := extractToggleFormMeta(doc)
+	defaultAlias := detectDefaultFormAlias(formMap, baseNameZh)
+	baseStatVariants, usedStatIdx := buildBaseStatVariants(baseNameZh, defaultAlias, statFormNames, statGenInfo, statBlocks)
+
 	var forms []FormPayload
 	for _, idx := range sortedMapKeys(formMap) {
 		fm := formMap[idx]
 		name := fm.NameZh
-		if name == baseNameZh || (defaultAlias != "" && name == defaultAlias) {
-			continue
-		}
-		if isNonBattleFormName(name) {
+		if name == baseNameZh || (defaultAlias != "" && name == defaultAlias) || isNonBattleFormName(name) {
 			continue
 		}
 
-		// Collect stat variants by highest specificity match (form_map idx and toggle-cbase idx are distinct!)
-		// Note: do NOT mark matched non-default stat tabs as consumed, because cosmetic Mega variants
-		// (e.g. Mega Tatsugiri Curly/Droopy/Stretchy, Mega Magearna Original Color) share a single "超级进化" stat tab.
-		bestScore := 0
-		type scoredStatMatch struct {
-			statIdx int
-			score   int
-		}
-		var matches []scoredStatMatch
-		for _, statIdx := range sortedMapKeys(statFormNames) {
-			if usedStatIdx[statIdx] {
-				continue
-			}
-			if _, hasStats := statBlocks[statIdx]; !hasStats {
-				continue
-			}
-			score := scoreFormStatTabMatch(name, statFormNames[statIdx])
-			if score <= 0 {
-				continue
-			}
-			if score > bestScore {
-				bestScore = score
-			}
-			matches = append(matches, scoredStatMatch{statIdx: statIdx, score: score})
-		}
-
-		var statVariants []StatVariant
-		for _, m := range matches {
-			if m.score < bestScore {
-				continue
-			}
-			sb := statBlocks[m.statIdx]
-			gk := statGenInfo[m.statIdx]
-			statVariants = append(statVariants, StatVariant{
-				Generation:      gk.generation,
-				GameVersionCode: gk.gameVersionCode,
-				HP:              sb.HP, Atk: sb.Atk, Def: sb.Def,
-				SpA: sb.SpA, SpD: sb.SpD, Spe: sb.Spe,
-			})
-		}
-
-		// Deduplicate stat variants with identical (generation, game_version_code)
-		if len(statVariants) > 1 {
-			statVariants = dedupeStatVariants(statVariants)
-		}
-
+		statVariants := matchFormStatVariants(name, statFormNames, statGenInfo, statBlocks, usedStatIdx)
 		fa := formAbilities[idx]
 		fMeta := formMeta[idx]
 		ft := DeriveFormType("", "", name, false)
@@ -495,161 +510,4 @@ func extractDefaultBaseStats(doc *goquery.Document) *StatBlock {
 		}
 	}
 	return best
-}
-
-type toggleFormMeta struct {
-	Category              string
-	HeightM               *float64
-	WeightKg              *float64
-	WeightExplicitUnknown bool
-	HasZAOrGen9Hint       bool
-}
-
-// extractMetaFromSelection extracts category, height_m, and weight_kg from either
-// <th>label</th><td>value</td> rows or 52Poké's <td><a title="身高/体重/分类"> nested layout.
-func extractMetaFromSelection(root *goquery.Selection) toggleFormMeta {
-	var meta toggleFormMeta
-	if root == nil || root.Length() == 0 {
-		return meta
-	}
-
-	root.Find("table.roundy tr, table.fulltable tr").Each(func(_ int, tr *goquery.Selection) {
-		th := ToSimplified(CleanInlineText(tr.Find("th").First().Text()))
-		td := tr.Find("td").First()
-		if th == "" || td.Length() == 0 {
-			return
-		}
-		tdText := ToSimplified(CleanInlineText(td.Text()))
-		switch {
-		case strings.Contains(th, "分类"):
-			if meta.Category == "" && tdText != "" {
-				meta.Category = tdText
-			}
-		case strings.Contains(th, "身高"):
-			if meta.HeightM == nil {
-				if m := reHeightM.FindStringSubmatch(tdText); len(m) == 2 {
-					meta.HeightM = ParseNullableFloat(m[1])
-				}
-			}
-		case strings.Contains(th, "体重"):
-			if meta.WeightKg == nil {
-				if m := reWeightKg.FindStringSubmatch(tdText); len(m) == 2 {
-					meta.WeightKg = ParseNullableFloat(m[1])
-				} else if looksLikeUnknownWeight(tdText) {
-					meta.WeightExplicitUnknown = true
-				}
-			}
-		}
-	})
-
-	// 52Poké standard infobox layout: <td><a title="分类/身高/体重"> ... <table><td>value</td></table></td>
-	if meta.Category == "" {
-		root.Find(`a[title="分类"]`).First().Closest("td").Find("table td").EachWithBreak(func(_ int, td *goquery.Selection) bool {
-			txt := ToSimplified(CleanInlineText(td.Text()))
-			if txt != "" && strings.Contains(txt, "宝可梦") {
-				meta.Category = txt
-				return false
-			}
-			return true
-		})
-	}
-	if meta.HeightM == nil {
-		txt := ToSimplified(CleanInlineText(root.Find(`a[title="身高"]`).First().Closest("td").Text()))
-		if m := reHeightM.FindStringSubmatch(txt); len(m) == 2 {
-			meta.HeightM = ParseNullableFloat(m[1])
-		}
-	}
-	if meta.WeightKg == nil {
-		txt := ToSimplified(CleanInlineText(root.Find(`a[title="体重"]`).First().Closest("td").Text()))
-		if m := reWeightKg.FindStringSubmatch(txt); len(m) == 2 {
-			meta.WeightKg = ParseNullableFloat(m[1])
-		} else if looksLikeUnknownWeight(txt) {
-			meta.WeightExplicitUnknown = true
-		}
-	}
-
-	return meta
-}
-
-func looksLikeUnknownWeight(txt string) bool {
-	if txt == "" {
-		return false
-	}
-	return strings.Contains(txt, "?") || strings.Contains(txt, "？") || strings.Contains(txt, "未知")
-}
-
-// extractToggleFormMeta extracts per-form category, height, weight, and Gen 9/Z-A cues
-// from 52Poké's ._toggle.formN infobox containers.
-func extractToggleFormMeta(doc *goquery.Document) map[int]toggleFormMeta {
-	result := make(map[int]toggleFormMeta)
-	doc.Find("._toggle").Each(func(_ int, container *goquery.Selection) {
-		clsAttr, _ := container.Attr("class")
-		formIdx := -1
-		for _, c := range strings.Fields(clsAttr) {
-			if m := reToggleFormClass.FindStringSubmatch(c); len(m) == 2 {
-				if n, err := strconv.Atoi(m[1]); err == nil {
-					formIdx = n
-					break
-				}
-			}
-		}
-		if formIdx < 0 {
-			return
-		}
-		meta := extractMetaFromSelection(container)
-		containerTxt := ToSimplified(CleanInlineText(container.Text()))
-		if strings.Contains(containerTxt, "Z-A") || strings.Contains(containerTxt, "第九世代") {
-			meta.HasZAOrGen9Hint = true
-		}
-		if prev, exists := result[formIdx]; exists {
-			if prev.Category == "" {
-				prev.Category = meta.Category
-			}
-			if prev.HeightM == nil {
-				prev.HeightM = meta.HeightM
-			}
-			if prev.WeightKg == nil {
-				prev.WeightKg = meta.WeightKg
-			}
-			prev.WeightExplicitUnknown = prev.WeightExplicitUnknown || meta.WeightExplicitUnknown
-			prev.HasZAOrGen9Hint = prev.HasZAOrGen9Hint || meta.HasZAOrGen9Hint
-			result[formIdx] = prev
-		} else {
-			result[formIdx] = meta
-		}
-	})
-	return result
-}
-
-func inferFormIntroducedGeneration(speciesGen *int, formCategory, formType string, hasZAOrGen9Hint bool) *int {
-	baseGen := 0
-	if speciesGen != nil && *speciesGen > 0 {
-		baseGen = *speciesGen
-	}
-	derived := 0
-	switch formCategory {
-	case "primal":
-		derived = 6
-	case "regional-alola":
-		derived = 7
-	case "regional-galar", "regional-hisui", "gigantamax":
-		derived = 8
-	case "regional-paldea", "terastal":
-		derived = 9
-	case "mega":
-		if formType == "mega-z" || hasZAOrGen9Hint {
-			derived = 9
-		} else {
-			derived = 6
-		}
-	default:
-		derived = baseGen
-	}
-	if baseGen > derived {
-		derived = baseGen
-	}
-	if derived <= 0 {
-		return nil
-	}
-	return &derived
 }

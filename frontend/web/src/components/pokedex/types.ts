@@ -155,6 +155,7 @@ export type PokemonDetail =
 /** resolvePokemonDisplayVariant 的返回结构 */
 export interface DisplayVariant {
   generation?: number;
+  gameVersionCode?: string;
   form: FormOption;
   formOptions: FormOption[];
   generationOptions: number[];

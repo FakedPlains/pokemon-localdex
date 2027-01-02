@@ -627,6 +627,7 @@ export type ChampionsSpeedMetaEntry = {
 };
 
 export type PokemonUsageData = {
+  formId?: number;
   rank: number;
   previousRank?: number;
   rankChange?: number;

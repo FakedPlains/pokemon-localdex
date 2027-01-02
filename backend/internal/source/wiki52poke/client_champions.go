@@ -2,7 +2,6 @@ package wiki52poke
 
 import (
 	"context"
-	"net/http"
 	"strings"
 	"time"
 
@@ -47,27 +46,8 @@ type ChampionsClient struct {
 
 // NewChampionsClient constructs a 52Poké Wiki ChampionsClient writing snapshots to rawDir.
 func NewChampionsClient(rawDir string, refreshRaw bool, interval time.Duration) *ChampionsClient {
-	if interval <= 0 {
-		interval = defaultRequestInterval
-	}
 	return &ChampionsClient{
-		Client: &snapshot.Client{
-			RawDir:          rawDir,
-			RefreshRaw:      refreshRaw,
-			MinRefreshAge:   defaultMinRefreshAge,
-			RequestInterval: interval,
-			Timeout:         snapshot.DefaultTimeout,
-			UserAgent:       snapshot.BrowserUserAgent,
-			HTTPClient:      &http.Client{Timeout: snapshot.DefaultTimeout},
-			Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-			AcceptLanguage:  "zh-CN,zh;q=0.9,en;q=0.5",
-			MaxRetries:      maxFetchAttempts,
-			CurlFallback:    true,
-			TransformURL:    WithZhHansVariant,
-			ExtractTitle: func(_, body string) string {
-				return ExtractHTMLTitle(body)
-			},
-		},
+		Client:         newWikiSnapshotClient(rawDir, refreshRaw, interval),
 		SeasonsURL:     ChampionsSeasonsURL,
 		RegulationsURL: ChampionsRegulationsURL,
 		ItemsURL:       ChampionsItemsURL,

@@ -47,6 +47,11 @@ func ExtractMegaBindings(html, sourceURL string) []FormItemBinding {
 		}
 		maxCol := max(itemCol, pokeCol)
 		table.Find("tr").Each(func(_ int, tr *goquery.Selection) {
+			// Skip header-only rows (tr[0] / repeated section headers containing only <th>)
+			// so column titles never produce spurious "宝可梦 -> 进化石" bindings.
+			if tr.Find("td").Length() == 0 {
+				return
+			}
 			cells := tr.Find("td, th")
 			if cells.Length() <= maxCol {
 				return
@@ -61,7 +66,7 @@ func ExtractMegaBindings(html, sourceURL string) []FormItemBinding {
 			if formCol >= 0 && formCol < cells.Length() {
 				formName = ToSimplified(CleanInlineText(cells.Eq(formCol).Text()))
 			}
-			if pokeName == "" || itemName == "" {
+			if pokeName == "" || itemName == "" || pokeName == "宝可梦" || itemName == "进化石" {
 				return
 			}
 			if formName == "" {

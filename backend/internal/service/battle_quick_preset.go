@@ -181,14 +181,14 @@ func (s *Service) loadMetaMovesByIDs(ctx context.Context, moveIDs []int) (map[in
 	return out, nil
 }
 
-// pickFormAbilityID chooses the first preferred usage ability legal on formID,
-// falling back to the form's first current-generation ability (prevents Mega forms
-// from inheriting a base form's ability when falling back to default-form usage).
+// pickFormAbilityID chooses the first preferred usage ability legal on formID in Champions
+// (preferring gen=99 Champions ability overrides over mainline snapshots), falling back to the
+// form's first effective ability (prevents Mega forms from inheriting a base form's ability).
 func (s *Service) pickFormAbilityID(ctx context.Context, formID int, preferred []store.ChampionsUsageAbilityModel) (int, error) {
 	if formID <= 0 {
 		return 0, nil
 	}
-	formAbs, err := s.store.ListFormAbilitiesByFormIDs(ctx, []int{formID}, true)
+	formAbs, err := s.store.ListChampionsFormAbilitiesByFormIDs(ctx, []int{formID})
 	if err != nil {
 		return 0, fmt.Errorf("%w: load form abilities: %v", ErrBattleInternal, err)
 	}
@@ -333,7 +333,9 @@ func (s *Service) fetchMetaOpponentsUncached(ctx context.Context, cacheKey strin
 	}
 	if len(topRows) == 0 {
 		empty := make([]metaOpponentPreset, 0)
-		s.metaOpponentsCache.Set(cacheKey, empty)
+		if s.isKnownChampionsSeason(ctx, seasonID) {
+			s.metaOpponentsCache.Set(cacheKey, empty)
+		}
 		return empty, nil
 	}
 

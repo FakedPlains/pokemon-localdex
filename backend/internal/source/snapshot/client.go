@@ -1,17 +1,16 @@
 package snapshot
 
 import (
-	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -30,10 +29,16 @@ const (
 	DefaultRequestInterval = 1200 * time.Millisecond
 
 	maxDecompressedBodyBytes = 50 << 20 // 50 MiB cap against gzip/brotli bombs
+	maxErrorDrainBytes       = 64 << 10 // 64 KiB cap when draining non-2xx error bodies
+	maxRedirects             = 5        // cap redirect hops for both HTTP and curl fetches
 )
 
-// ErrPageNotFound is returned when the remote server responds with HTTP 404.
-var ErrPageNotFound = errors.New("page not found (404)")
+var (
+	// ErrPageNotFound is returned when the remote server responds with HTTP 404.
+	ErrPageNotFound     = errors.New("page not found (404)")
+	errRedirectBlocked  = errors.New("redirect blocked")
+	errResponseTooLarge = errors.New("response body too large")
+)
 
 var reNonSlug = regexp.MustCompile(`[^\p{L}\p{N}]+`)
 
@@ -84,23 +89,56 @@ func validateCacheKey(cacheKey string) error {
 	return nil
 }
 
-func validateHTTPURL(raw string) error {
+func parseValidatedHTTPURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.HasPrefix(raw, "-") {
-		return fmt.Errorf("invalid target URL %q", raw)
+		return nil, fmt.Errorf("invalid target URL %q", raw)
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("parse URL %q: %w", raw, err)
+		return nil, fmt.Errorf("parse URL %q: %w", raw, err)
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("unsupported URL scheme %q", parsed.Scheme)
+		return nil, fmt.Errorf("unsupported URL scheme %q", parsed.Scheme)
 	}
-	if parsed.Host == "" {
-		return fmt.Errorf("missing URL host in %q", raw)
+	if parsed.User != nil {
+		return nil, fmt.Errorf("userinfo is not allowed in URL %q", raw)
 	}
-	return nil
+	if strings.TrimSpace(parsed.Hostname()) == "" {
+		return nil, fmt.Errorf("missing URL host in %q", raw)
+	}
+	return parsed, nil
+}
+
+func validateHTTPURL(raw string) error {
+	_, err := parseValidatedHTTPURL(raw)
+	return err
+}
+
+func hostMatchesAllowlist(host string, allowlist []string) bool {
+	if host == "" {
+		return false
+	}
+	for _, entry := range allowlist {
+		pattern := strings.ToLower(strings.TrimSpace(entry))
+		if pattern == "" {
+			continue
+		}
+		// Leading dot matches both the apex domain and any subdomain (e.g. ".52poke.com").
+		if strings.HasPrefix(pattern, ".") {
+			suffix := strings.TrimSuffix(pattern, ".")
+			apex := strings.TrimPrefix(suffix, ".")
+			if apex != "" && (host == apex || strings.HasSuffix(host, suffix)) {
+				return true
+			}
+			continue
+		}
+		if host == strings.TrimSuffix(pattern, ".") {
+			return true
+		}
+	}
+	return false
 }
 
 // Client is a context-aware HTTP client with local RawPage JSON caching,
@@ -120,6 +158,15 @@ type Client struct {
 	MaxRetries     int // <= 1 means single attempt (no retry)
 	CurlFallback   bool
 
+	// AllowedHosts restricts outbound HTTP/curl targets and HTTP redirect hops to matching
+	// hostnames (and standard ports 80/443). Entries starting with "." match the apex domain
+	// and any subdomain (e.g. ".52poke.com"); other entries match exact hostnames.
+	// Empty leaves host filtering disabled (for local httptest servers).
+	AllowedHosts []string
+
+	// maxBodyBytes overrides maxDecompressedBodyBytes when > 0 (test hook for bounded reads).
+	maxBodyBytes int64
+
 	// MinRefreshAge skips re-fetching even when RefreshRaw is true if an existing on-disk
 	// snapshot's FetchedAt timestamp is fresher than this duration. This eliminates duplicate
 	// HTTP fetches across sequential pipeline steps (e.g. pokemon-sync -> evolution-sync)
@@ -132,6 +179,8 @@ type Client struct {
 	// ExtractTitle optionally extracts RawPage.Title from (cacheKey, body).
 	// Defaults to cacheKey when nil.
 	ExtractTitle func(cacheKey, body string) string
+	// Logf logs non-fatal cache warnings (defaults to log.Printf when nil).
+	Logf func(format string, args ...any)
 
 	mu            sync.Mutex
 	lastFetch     time.Time
@@ -195,21 +244,42 @@ func (c *Client) LoadOrFetch(ctx context.Context, cacheKey, rawURL string) (*Raw
 		FetchedAt: utils.NowShanghai().Format(time.RFC3339),
 		HTML:      body,
 	}
-	if encoded, err := json.Marshal(page); err == nil {
-		_ = writeFileAtomic(cachePath, encoded, 0o644)
+	// Best-effort disk cache write: keep returning the fetched page so transient disk/permission
+	// errors do not abort the sync run, but log the error and avoid marking refreshedKeys on failure.
+	persisted := false
+	encoded, err := json.Marshal(page)
+	if err != nil {
+		c.logf("[SNAPSHOT] marshal cache %q (%s) failed: %v", cacheKey, cachePath, err)
+	} else if err := writeFileAtomic(cachePath, encoded, 0o644); err != nil {
+		c.logf("[SNAPSHOT] write cache %q (%s) failed: %v", cacheKey, cachePath, err)
+	} else {
+		persisted = true
 	}
 
-	c.mu.Lock()
-	if c.refreshedKeys == nil {
-		c.refreshedKeys = make(map[string]bool)
+	if persisted {
+		c.mu.Lock()
+		if c.refreshedKeys == nil {
+			c.refreshedKeys = make(map[string]bool)
+		}
+		c.refreshedKeys[cacheKey] = true
+		c.mu.Unlock()
 	}
-	c.refreshedKeys[cacheKey] = true
-	c.mu.Unlock()
 	return page, nil
+}
+
+func (c *Client) logf(format string, args ...any) {
+	if c.Logf != nil {
+		c.Logf(format, args...)
+		return
+	}
+	log.Printf(format, args...)
 }
 
 // Fetch executes a context-aware GET request with configured retries and optional curl fallback.
 func (c *Client) Fetch(ctx context.Context, targetURL string) (string, error) {
+	if err := c.validateTargetURL(targetURL); err != nil {
+		return "", err
+	}
 	attempts := max(c.MaxRetries, 1)
 
 	var lastErr error
@@ -223,6 +293,10 @@ func (c *Client) Fetch(ctx context.Context, targetURL string) (string, error) {
 		}
 		if status == http.StatusNotFound {
 			return "", fmt.Errorf("%w: %s", ErrPageNotFound, targetURL)
+		}
+		// Never retry or fall back to curl when an SSRF redirect guard or body size cap fired.
+		if errors.Is(err, errRedirectBlocked) || errors.Is(err, errResponseTooLarge) {
+			return "", err
 		}
 		lastErr = err
 		if attempt < attempts-1 {
@@ -248,15 +322,59 @@ func (c *Client) Fetch(ctx context.Context, targetURL string) (string, error) {
 	return "", lastErr
 }
 
+func (c *Client) effectiveMaxBodyBytes() int64 {
+	if c.maxBodyBytes > 0 {
+		return c.maxBodyBytes
+	}
+	return maxDecompressedBodyBytes
+}
+
+func (c *Client) validateTargetURL(raw string) error {
+	parsed, err := parseValidatedHTTPURL(raw)
+	if err != nil {
+		return err
+	}
+	if len(c.AllowedHosts) == 0 {
+		return nil
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	port := parsed.Port()
+	if port != "" && !((scheme == "http" && port == "80") || (scheme == "https" && port == "443")) {
+		return fmt.Errorf("non-standard port %q is not allowed in %q", port, raw)
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if !hostMatchesAllowlist(host, c.AllowedHosts) {
+		return fmt.Errorf("host %q is not allowed", host)
+	}
+	return nil
+}
+
 func (c *Client) httpClient() *http.Client {
+	var base http.Client
 	if c.HTTPClient != nil {
-		return c.HTTPClient
+		base = *c.HTTPClient
+	} else {
+		timeout := c.Timeout
+		if timeout <= 0 {
+			timeout = DefaultTimeout
+		}
+		base = http.Client{Timeout: timeout}
 	}
-	timeout := c.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
+	// Shallow-copy client to reuse Transport pool while enforcing redirect hop cap & SSRF allowlist.
+	origCheck := base.CheckRedirect
+	base.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("%w: stopped after %d redirects", errRedirectBlocked, maxRedirects)
+		}
+		if err := c.validateTargetURL(req.URL.String()); err != nil {
+			return fmt.Errorf("%w: %w", errRedirectBlocked, err)
+		}
+		if origCheck != nil {
+			return origCheck(req, via)
+		}
+		return nil
 	}
-	return &http.Client{Timeout: timeout}
+	return &base
 }
 
 func (c *Client) effectiveUserAgent() string {
@@ -267,6 +385,9 @@ func (c *Client) effectiveUserAgent() string {
 }
 
 func (c *Client) fetchOnce(ctx context.Context, targetURL string) (string, int, error) {
+	if err := c.validateTargetURL(targetURL); err != nil {
+		return "", 0, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return "", 0, fmt.Errorf("build request %s: %w", targetURL, err)
@@ -289,47 +410,15 @@ func (c *Client) fetchOnce(ctx context.Context, targetURL string) (string, int, 
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorDrainBytes))
 		return "", resp.StatusCode, fmt.Errorf("fetch %s failed: status=%d", targetURL, resp.StatusCode)
 	}
 
-	body, err := DecodeResponseBody(resp.Body, resp.Header.Get("Content-Encoding"))
+	body, err := decodeResponseBodyWithLimit(resp.Body, resp.Header.Get("Content-Encoding"), c.effectiveMaxBodyBytes())
 	if err != nil {
 		return "", resp.StatusCode, fmt.Errorf("decode %s: %w", targetURL, err)
 	}
 	return string(body), resp.StatusCode, nil
-}
-
-func (c *Client) fetchViaCurl(ctx context.Context, targetURL string) (string, error) {
-	if err := validateHTTPURL(targetURL); err != nil {
-		return "", err
-	}
-	timeout := c.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
-	}
-	secs := int(timeout.Seconds())
-	if secs <= 0 {
-		secs = 30
-	}
-	args := []string{
-		"-fsSL", "--compressed",
-		"--max-time", fmt.Sprintf("%d", secs),
-		"-A", c.effectiveUserAgent(),
-	}
-	if c.AcceptLanguage != "" {
-		args = append(args, "-H", "Accept-Language: "+c.AcceptLanguage)
-	}
-	args = append(args, "--", targetURL)
-
-	cmd := exec.CommandContext(ctx, "curl", args...)
-	var out, errBuf bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errBuf
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("curl error: %w (%s)", err, strings.TrimSpace(errBuf.String()))
-	}
-	return out.String(), nil
 }
 
 // WaitRateLimit reserves the next allowed slot under lock so concurrent callers
@@ -365,6 +454,10 @@ func (c *Client) WaitRateLimit(ctx context.Context) error {
 
 // DecodeResponseBody decompresses br, gzip, or plain response streams with a hard size cap.
 func DecodeResponseBody(r io.Reader, contentEncoding string) ([]byte, error) {
+	return decodeResponseBodyWithLimit(r, contentEncoding, maxDecompressedBodyBytes)
+}
+
+func decodeResponseBodyWithLimit(r io.Reader, contentEncoding string, limit int64) ([]byte, error) {
 	var reader io.Reader
 	switch strings.ToLower(strings.TrimSpace(contentEncoding)) {
 	case "", "identity":
@@ -381,14 +474,21 @@ func DecodeResponseBody(r io.Reader, contentEncoding string) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("unsupported content-encoding %q", contentEncoding)
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, maxDecompressedBodyBytes+1))
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxDecompressedBodyBytes {
-		return nil, fmt.Errorf("response body exceeds %d MiB limit", maxDecompressedBodyBytes>>20)
+	if int64(len(data)) > limit {
+		return nil, formatBodyLimitError(limit)
 	}
 	return data, nil
+}
+
+func formatBodyLimitError(limit int64) error {
+	if limit >= 1<<20 && limit%(1<<20) == 0 {
+		return fmt.Errorf("%w: response body exceeds %d MiB limit", errResponseTooLarge, limit>>20)
+	}
+	return fmt.Errorf("%w: response body exceeds %d bytes limit", errResponseTooLarge, limit)
 }
 
 func readCachedRawPage(cachePath string) (*RawPage, bool) {

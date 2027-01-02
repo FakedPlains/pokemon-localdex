@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.ts";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
 import { GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
-import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.js";
+import { formatGenerationLabel, parseExpandParam } from "../utils/helpers.ts";
 import { clearLocationSearch } from "../utils/router.ts";
 import { CatalogListSkeleton } from "../components/Skeleton.tsx";
 import CustomSelect from "../components/CustomSelect.jsx";

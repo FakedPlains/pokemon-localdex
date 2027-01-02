@@ -32,29 +32,36 @@ type Client struct {
 	GenesectPageURL        string
 }
 
-// NewClient constructs a 52Poké Wiki Client writing raw page snapshots to rawDir.
-func NewClient(rawDir string, refreshRaw bool, interval time.Duration) *Client {
+// newWikiSnapshotClient builds the shared snapshot.Client config used by both Client
+// and ChampionsClient when fetching 52Poké Wiki pages.
+func newWikiSnapshotClient(rawDir string, refreshRaw bool, interval time.Duration) *snapshot.Client {
 	if interval <= 0 {
 		interval = defaultRequestInterval
 	}
-	return &Client{
-		Client: &snapshot.Client{
-			RawDir:          rawDir,
-			RefreshRaw:      refreshRaw,
-			MinRefreshAge:   defaultMinRefreshAge,
-			RequestInterval: interval,
-			Timeout:         snapshot.DefaultTimeout,
-			UserAgent:       snapshot.BrowserUserAgent,
-			HTTPClient:      &http.Client{Timeout: snapshot.DefaultTimeout},
-			Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-			AcceptLanguage:  "zh-CN,zh;q=0.9,en;q=0.5",
-			MaxRetries:      maxFetchAttempts,
-			CurlFallback:    true,
-			TransformURL:    WithZhHansVariant,
-			ExtractTitle: func(_, body string) string {
-				return ExtractHTMLTitle(body)
-			},
+	return &snapshot.Client{
+		RawDir:          rawDir,
+		RefreshRaw:      refreshRaw,
+		MinRefreshAge:   defaultMinRefreshAge,
+		RequestInterval: interval,
+		Timeout:         snapshot.DefaultTimeout,
+		UserAgent:       snapshot.BrowserUserAgent,
+		HTTPClient:      &http.Client{Timeout: snapshot.DefaultTimeout},
+		Accept:          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		AcceptLanguage:  "zh-CN,zh;q=0.9,en;q=0.5",
+		MaxRetries:      maxFetchAttempts,
+		CurlFallback:    true,
+		AllowedHosts:    []string{".52poke.com"},
+		TransformURL:    WithZhHansVariant,
+		ExtractTitle: func(_, body string) string {
+			return ExtractHTMLTitle(body)
 		},
+	}
+}
+
+// NewClient constructs a 52Poké Wiki Client writing raw page snapshots to rawDir.
+func NewClient(rawDir string, refreshRaw bool, interval time.Duration) *Client {
+	return &Client{
+		Client:                 newWikiSnapshotClient(rawDir, refreshRaw, interval),
 		PokemonListURL:         PokemonListURL,
 		AbilityListURL:         AbilityListURL,
 		ItemListURL:            ItemListURL,

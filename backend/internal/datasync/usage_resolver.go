@@ -3,6 +3,7 @@ package datasync
 import (
 	"context"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/fakedplains/pokemon-localdex/internal/source/wiki52poke"
@@ -135,7 +136,14 @@ func buildUsageResolver(
 		}
 	}
 
-	for _, f := range forms {
+	// Sort forms by ID ascending so first-seen maps and fallback scans are deterministic
+	// regardless of database scan order or unsorted test fixtures.
+	sortedForms := append([]store.PokemonFormModel(nil), forms...)
+	sort.Slice(sortedForms, func(i, j int) bool {
+		return sortedForms[i].ID < sortedForms[j].ID
+	})
+
+	for _, f := range sortedForms {
 		fr := usageFormRow{
 			pokemonID:     f.PokemonID,
 			formID:        f.ID,
@@ -177,13 +185,24 @@ func buildUsageResolver(
 		}
 	}
 
+	// Prefer the lowest canonical ID on key collision so official entries (< 10000)
+	// are never overwritten by unnumbered (>= 10001) or learnset placeholder (>= 900001) rows.
+	putCatalogHit := func(idx map[string]usageCatalogHit, key string, hit usageCatalogHit) {
+		if key == "" {
+			return
+		}
+		if cur, exists := idx[key]; !exists || (hit.id > 0 && (cur.id <= 0 || hit.id < cur.id)) {
+			idx[key] = hit
+		}
+	}
 	indexCatalog := func(bucket, nameZh string, nameJa *string, id int) {
 		idx := r.catalogByJa[bucket]
+		hit := usageCatalogHit{id: id, nameZh: nameZh}
 		if nameZh != "" {
-			idx[wiki52poke.JaKey(nameZh)] = usageCatalogHit{id: id, nameZh: nameZh}
+			putCatalogHit(idx, wiki52poke.JaKey(nameZh), hit)
 		}
 		if nameJa != nil && *nameJa != "" {
-			idx[wiki52poke.JaKey(*nameJa)] = usageCatalogHit{id: id, nameZh: nameZh}
+			putCatalogHit(idx, wiki52poke.JaKey(*nameJa), hit)
 		}
 	}
 	for _, m := range moves {
@@ -199,13 +218,22 @@ func buildUsageResolver(
 	return r
 }
 
+// pickUsageFormRow selects a single form deterministically: default form first,
+// then lowest formID so prefix fallback across map entries never depends on Go map order.
 func pickUsageFormRow(rows []usageFormRow) usageFormRow {
-	for _, r := range rows {
-		if r.isDefault {
-			return r
+	best := rows[0]
+	for _, r := range rows[1:] {
+		if r.isDefault != best.isDefault {
+			if r.isDefault {
+				best = r
+			}
+			continue
+		}
+		if r.formID < best.formID {
+			best = r
 		}
 	}
-	return rows[0]
+	return best
 }
 
 func (r *usageResolver) defaultFormID(pokemonID int) *int {

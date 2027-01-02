@@ -2,8 +2,8 @@ import { type RefObject } from "react";
 import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
 import type { PokemonTableSummary, StatBlock } from "@pokemon-localdex/store-types";
 import ExternalImage from "../ExternalImage.tsx";
-import TypeChip from "../TypeChip.jsx";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
+import TypeChip from "../TypeChip.tsx";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
 import { calculateSpeedLine } from "../../utils/statCalcModel";
 import { getShortFormName } from "./formUtils";
 

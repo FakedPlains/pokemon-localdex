@@ -211,7 +211,7 @@ func assertEnvelopeCode(t *testing.T, rec *httptest.ResponseRecorder, wantCode i
 }
 
 func TestBattleDamageValidationRejectsInvalidIDsAndFields(t *testing.T) {
-	srv := NewServer(nil, Config{})
+	srv := NewServer(nil, Config{BattleDamageRateLimit: -1})
 	h := srv.Handler()
 
 	cases := []struct {
@@ -320,7 +320,7 @@ func TestBattleDamageValidationRejectsInvalidIDsAndFields(t *testing.T) {
 }
 
 func TestBattleDamageQuickValidationAndLimits(t *testing.T) {
-	srv := NewServer(nil, Config{})
+	srv := NewServer(nil, Config{BattleQuickRateLimit: -1})
 	h := srv.Handler()
 
 	// Unknown route & retired /battle/damage/batch -> HTTP 200 + CodeNotFound

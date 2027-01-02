@@ -42,6 +42,10 @@ func ExtractImageCandidates(html string) []string {
 	if err != nil {
 		return nil
 	}
+	return extractImageCandidatesFromDoc(doc)
+}
+
+func extractImageCandidatesFromDoc(doc *goquery.Document) []string {
 	seen := make(map[string]bool)
 	doc.Find("img, source").Each(func(_ int, sel *goquery.Selection) {
 		var values []string
@@ -86,7 +90,20 @@ func ResolvePokemonImageAssets(
 	nameZh, nameEn string,
 	forms []FormPayload,
 ) (map[string]ImageAsset, map[string]map[string]ImageAsset) {
-	urls := ExtractImageCandidates(html)
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		return map[string]ImageAsset{}, map[string]map[string]ImageAsset{}
+	}
+	return resolvePokemonImageAssetsFromDoc(doc, dexNumber, nameZh, nameEn, forms)
+}
+
+func resolvePokemonImageAssetsFromDoc(
+	doc *goquery.Document,
+	dexNumber int,
+	nameZh, nameEn string,
+	forms []FormPayload,
+) (map[string]ImageAsset, map[string]map[string]ImageAsset) {
+	urls := extractImageCandidatesFromDoc(doc)
 	var shinyURLs, shinyOfficialURLs []string
 	for _, u := range urls {
 		fn := ExtractFileName(u)
@@ -304,14 +321,32 @@ func scoreFormImage(fileName, dex3, dex4, english, formNameZh, kind string) int 
 	return score
 }
 
+// extractDexSuffix scans normalizedName for a 1–3 lowercase ASCII form suffix
+// immediately following dex4 or dex3 (before '_', '.', or end-of-string), skipping
+// MediaWiki "px" width tokens without compiling per-call regular expressions.
 func extractDexSuffix(normalizedName, dex3, dex4 string) string {
 	for _, dex := range []string{dex4, dex3} {
-		re := regexp.MustCompile(regexp.QuoteMeta(dex) + `([a-z]{1,3})(?:[_.]|$)`)
-		if m := re.FindStringSubmatch(normalizedName); len(m) == 2 {
-			if m[1] == "px" {
-				continue
+		if dex == "" {
+			continue
+		}
+		search := normalizedName
+		for {
+			idx := strings.Index(search, dex)
+			if idx < 0 {
+				break
 			}
-			return m[1]
+			rest := search[idx+len(dex):]
+			n := 0
+			for n < len(rest) && n < 4 && rest[n] >= 'a' && rest[n] <= 'z' {
+				n++
+			}
+			if n >= 1 && n <= 3 && (n == len(rest) || rest[n] == '_' || rest[n] == '.') {
+				suf := rest[:n]
+				if suf != "px" {
+					return suf
+				}
+			}
+			search = search[idx+1:]
 		}
 	}
 	return ""

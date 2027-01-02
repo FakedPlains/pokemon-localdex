@@ -192,6 +192,10 @@ func validateFieldCalcInput(field *service.FieldCalcInput) string {
 }
 
 func (s *Server) handleBattleDamage(c *gin.Context) {
+	if !s.battleDamageLimiter.allow(c.ClientIP()) {
+		respondFail(c, CodeTooManyRequests, "计算请求过于频繁，请稍后重试")
+		return
+	}
 	var input service.DamageCalcInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		if isMaxBytesErr(err) {
@@ -247,6 +251,10 @@ func (s *Server) handleBattleDamage(c *gin.Context) {
 }
 
 func (s *Server) handleBattleDamageQuick(c *gin.Context) {
+	if !s.battleQuickLimiter.allow(c.ClientIP()) {
+		respondFail(c, CodeTooManyRequests, "速算请求过于频繁，请稍后重试")
+		return
+	}
 	var req service.QuickDamageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		if isMaxBytesErr(err) {

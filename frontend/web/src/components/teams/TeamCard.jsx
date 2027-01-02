@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { unifiedApi } from "../../utils/api.js";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
+import { unifiedApi } from "../../utils/api.ts";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
 import ExternalImage from "../ExternalImage.tsx";
 import { resolveTeamMembers } from "../../utils/teamStorage.js";
 

@@ -137,9 +137,18 @@ func TestEndpointsSingleJobHealthStatusAndTrigger(t *testing.T) {
 		t.Fatalf("expected 1 run, got %d", runs.Load())
 	}
 
-	// GET /status reflects completed run
+	// GET /status requires auth when TriggerToken is configured
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/status", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /status without token = %d, want 401", rec.Code)
+	}
+
+	// GET /status with valid Bearer token reflects completed run
+	rec = httptest.NewRecorder()
+	statusReq := httptest.NewRequest(http.MethodGet, "/status", nil)
+	statusReq.Header.Set("Authorization", "Bearer secret-token")
+	h.ServeHTTP(rec, statusReq)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /status = %d, want 200", rec.Code)
 	}
@@ -865,5 +874,46 @@ func TestRegisterDefaultsConcurrentTriggerRace(t *testing.T) {
 	rec, ran, err := s.RunJobSync(context.Background(), "race-job", "manual", `{}`)
 	if err != nil || !ran || rec == nil || !rec.Success {
 		t.Fatalf("post-race RunJobSync failed: rec=%+v ran=%v err=%v", rec, ran, err)
+	}
+}
+
+func TestWhitespaceOnlyRawParamsDoesNotBreakStatusJSON(t *testing.T) {
+	s, err := New(Config{Timezone: "Asia/Shanghai"}, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	type sampleParams struct {
+		DryRun bool `json:"dryRun"`
+	}
+	if err := Register(s, JobConfig[sampleParams]{
+		Name:     "ws-job",
+		Defaults: func() sampleParams { return sampleParams{DryRun: true} },
+		Fn: func(_ context.Context, p sampleParams) (any, error) {
+			return map[string]any{"dryRun": p.DryRun}, nil
+		},
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	if ran, err := s.RunJobWithParams("ws-job", "manual", "   \t\n  "); err != nil || !ran {
+		t.Fatalf("RunJobWithParams(whitespace) = (%v, %v), want (true, nil)", ran, err)
+	}
+	rec, ran, err := s.RunJobSync(context.Background(), "ws-job", "manual", "   ")
+	if err != nil || !ran || rec == nil || !rec.Success {
+		t.Fatalf("RunJobSync(whitespace) = (%+v, %v, %v), want success", rec, ran, err)
+	}
+	if len(rec.Params) != 0 {
+		t.Fatalf("expected whitespace-only rawParams to be normalized to empty, got %q", string(rec.Params))
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/status", nil)
+	rr := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("/status code = %d, want 200; body=%s", rr.Code, rr.Body.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("/status returned invalid JSON: %v; body=%s", err, rr.Body.String())
 	}
 }

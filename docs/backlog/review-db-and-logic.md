@@ -182,9 +182,9 @@
 ### P1（核心体验与功能修复）
 - [ ] **`BUG-01`** `GetPokemonByAbility` 支持非默认形态（恢复 28 个异形态专属特性反查）
 - [x] **`BUG-02`** 修复 `ListMoves` / `ListAbilities` 的 `generation` 筛选（使用 `introduced_generation`）
-- [ ] **`BUG-03`** 修复 `GetPokemonCardPosition` 与 `ListPokemonCards` 分支一致性；`ListPokemon` / `GetPokemonEvolution` 补 `currentOnly = true`；修复 `GetPokemonUsage` 排序与队友去重键
+- [x] **`BUG-03`** 修复 `GetPokemonCardPosition` 与 `ListPokemonCards` 分支一致性；`ListPokemon` / `GetPokemonEvolution` 补 `currentOnly = true`；修复 `FindChampionsUsagePokemon` 无 `formId` 时按 `rank ASC, form_id ASC` 稳定排序（旧 `teammateMap` 去重冲突已在 `champions_usage.go` 顺序映射重构中消除）
 - [ ] **`BUG-04`** 改进 `build-smogon-bundle.mjs` 中 `typeEffectiveness` 与 `buildBreakdown` 逻辑（尽量复用 `smogon-calc` 结果而非硬编码/另算）；同步更新 `@fakedplains/smogon-calc` 补齐 Gen 0（Champions）105 个新增形态
-- [ ] **`DATA-01`** 重构 `evolution_chains` 为每家族单一规范 `chain_id`，形态变化改为动态关联
+- [x] **`DATA-01`** 重构 `evolution_chains` 为每家族单一规范 `chain_id`，形态变化改为动态关联（代码与 `003_generation_version_and_comments.sql` 已落地，待实库执行迁移脚本）
 - [ ] **`BUG-05`** 补齐 Champions 使用率 `诅咒之符 / 诅咒之躯 / 引爆` 别名（`service/usage_resolver.go`）并重跑 `usage` 同步
 
 ### P2（长期演进与架构治理）

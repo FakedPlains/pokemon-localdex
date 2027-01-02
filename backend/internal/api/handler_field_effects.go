@@ -2,14 +2,25 @@ package api
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 )
 
 func (s *Server) handleListFieldEffects(c *gin.Context) {
-	kind := queryInt(c, "kind")
-	query := strings.TrimSpace(c.Query("q"))
+	kind, errMsg := parseOptionalPosIntQuery(c, "kind", "kind")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+	if kind != nil && *kind > 5 {
+		respondFail(c, CodeInvalidParam, "kind 必须在 1..5 之间")
+		return
+	}
+	query, errMsg := parseOptionalTextQuery(c, "q", "搜索关键词", maxQueryTextRunes)
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
 	data, err := s.svc.ListFieldEffects(c.Request.Context(), kind, query)
 	if err != nil {
 		respondInternalError(c, "ListFieldEffects", err)

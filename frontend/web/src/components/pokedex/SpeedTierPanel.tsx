@@ -1,26 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
-import ExternalImage from "../ExternalImage.tsx";
 import { useSpeedTierPool, type SpeedPoolSource } from "../../hooks/useSpeedTierPool.ts";
 import {
   SPEED_VIEW_TABS,
   applySpeedModifiers,
-  computeAllTabCounts,
-  computeScenarioMatrix,
+  buildBenchmarksForTab,
+  computeScenarioMatrixFromBenchmarks,
+  computeTabCountsFromBenchmarks,
   detectSpeedAbilities,
+  detectSpeedAbilityModFromLoadout,
   detectSpeedItemMod,
-  evaluateFocusedTab,
+  evaluateBenchmarksForTab,
   formatModifierTags,
-  formatSpeedPokemonName,
   pickRecommendedSpeedNature,
   solveMinSpeedInvestment,
+  type RawSpeedBenchmark,
   type SpeedAbilityMod,
-  type SpeedBenchmarkItem,
   type SpeedInvestmentSolution,
   type SpeedItemMod,
   type SpeedSideModifiers,
   type SpeedStatMode,
   type SpeedViewTab,
 } from "../../utils/speedTierModel.ts";
+import SpeedTierModifierStrip from "./SpeedTierModifierStrip.tsx";
+import SpeedTierBenchmarkSections from "./SpeedTierBenchmarkSections.tsx";
 
 export interface SpeedTuneApplyPayload {
   statMode: SpeedStatMode;
@@ -57,12 +59,6 @@ const POOL_LIMITS: PoolLimitOption[] = [30, 50, 100];
 const DEFAULT_NEXT_VISIBLE = 4;
 const DEFAULT_BEATEN_VISIBLE = 12;
 
-function isSamePokemon(item: SpeedBenchmarkItem, pokemonId: number, formId?: number | null): boolean {
-  if (item.pokemonId !== pokemonId) return false;
-  if (formId != null && item.formId != null) return item.formId === formId;
-  return true;
-}
-
 export default function SpeedTierPanel({
   resetKey,
   pokemonId,
@@ -98,7 +94,7 @@ export default function SpeedTierPanel({
   const [selfStage, setSelfStage] = useState(0);
   const [selfTailwind, setSelfTailwind] = useState(false);
   const [selfItemOverride, setSelfItemOverride] = useState<SpeedItemMod | null>(null);
-  const [selfAbility, setSelfAbility] = useState<SpeedAbilityMod>("none");
+  const [selfAbilityOverride, setSelfAbilityOverride] = useState<SpeedAbilityMod | null>(null);
   const [selfParalyzed, setSelfParalyzed] = useState(false);
   const [trickRoom, setTrickRoom] = useState(false);
   const [oppTailwind, setOppTailwind] = useState(false);
@@ -107,7 +103,7 @@ export default function SpeedTierPanel({
     setSelfStage(0);
     setSelfTailwind(false);
     setSelfItemOverride(null);
-    setSelfAbility("none");
+    setSelfAbilityOverride(null);
     setSelfParalyzed(false);
     setTrickRoom(false);
     setOppTailwind(false);
@@ -126,19 +122,30 @@ export default function SpeedTierPanel({
   const effectiveSelfItem: SpeedItemMod = selfItemOverride ?? loadoutItemMod;
   const itemSyncedFromLoadout = selfItemOverride === null && loadoutItemMod !== "none";
 
+  const loadoutAbilityMod = useMemo(
+    () => detectSpeedAbilityModFromLoadout(loadoutItemName, formAbilities, loadoutAbilityName),
+    [loadoutItemName, formAbilities, loadoutAbilityName],
+  );
+  const effectiveSelfAbility: SpeedAbilityMod = selfAbilityOverride ?? loadoutAbilityMod;
+  const abilitySyncedFromLoadout = selfAbilityOverride === null && loadoutAbilityMod !== "none";
+
   useEffect(() => {
     setSelfItemOverride(null);
   }, [loadoutItemName]);
+
+  useEffect(() => {
+    setSelfAbilityOverride(null);
+  }, [loadoutAbilityMod]);
 
   const selfMods: SpeedSideModifiers = useMemo(
     () => ({
       stage: selfStage,
       tailwind: selfTailwind,
       item: effectiveSelfItem,
-      ability: selfAbility,
+      ability: effectiveSelfAbility,
       paralyzed: selfParalyzed,
     }),
-    [selfStage, selfTailwind, effectiveSelfItem, selfAbility, selfParalyzed],
+    [selfStage, selfTailwind, effectiveSelfItem, effectiveSelfAbility, selfParalyzed],
   );
 
   const selfAbilityHints = useMemo(() => detectSpeedAbilities(formAbilities), [formAbilities]);
@@ -150,8 +157,10 @@ export default function SpeedTierPanel({
     poolSource,
   });
 
-  // Slice by primary ranked species count so secondary split Mega forms don't push out the tail ranks.
+  // Slice by primary ranked species count only in "season" mode; "dex" mode always uses
+  // the full top-100 Pokédex pool without being silently truncated by poolLimit (30/50).
   const slicedPool = useMemo(() => {
+    if (poolSource === "dex") return entries;
     const out = [];
     let primaryCount = 0;
     for (const entry of entries) {
@@ -162,50 +171,64 @@ export default function SpeedTierPanel({
       out.push(entry);
     }
     return out;
-  }, [entries, poolLimit]);
+  }, [entries, poolLimit, poolSource]);
 
   const selfEffectiveSpeed = useMemo(
     () => applySpeedModifiers(rawSpeed, selfMods),
     [rawSpeed, selfMods],
   );
 
-  const evalOpts = useMemo(
-    () => ({
+  // Build opponent benchmarks once per pool/mode/field change (independent of user Speed slider)
+  // so dragging the EV/SP slider reuses cached benchmarks instead of rebuilding 7 pools per frame.
+  const benchmarksByTab = useMemo<Record<SpeedViewTab, RawSpeedBenchmark[]>>(() => {
+    const common = {
       pool: slicedPool,
-      selfEffectiveSpeed,
       statMode,
       level,
-      trickRoom,
       onlyMetaRelevant: hasMeta ? onlyMetaRelevant : false,
       includeScarfVariants,
       oppTailwind,
-    }),
-    [slicedPool, selfEffectiveSpeed, statMode, level, trickRoom, hasMeta, onlyMetaRelevant, includeScarfVariants, oppTailwind],
+    };
+    return {
+      meta: buildBenchmarksForTab({ ...common, tab: "meta" }),
+      max: buildBenchmarksForTab({ ...common, tab: "max" }),
+      full: buildBenchmarksForTab({ ...common, tab: "full" }),
+      min: buildBenchmarksForTab({ ...common, tab: "min" }),
+    };
+  }, [slicedPool, statMode, level, hasMeta, onlyMetaRelevant, includeScarfVariants, oppTailwind]);
+
+  const tabCounts = useMemo(
+    () =>
+      computeTabCountsFromBenchmarks({
+        benchmarksByTab,
+        selfEffectiveSpeed,
+        trickRoom,
+      }),
+    [benchmarksByTab, selfEffectiveSpeed, trickRoom],
   );
 
-  const tabCounts = useMemo(() => computeAllTabCounts(evalOpts), [evalOpts]);
-
   const focused = useMemo(
-    () => evaluateFocusedTab({ ...evalOpts, tab: activeTab }),
-    [evalOpts, activeTab],
+    () =>
+      evaluateBenchmarksForTab({
+        tab: activeTab,
+        rawItems: benchmarksByTab[activeTab],
+        selfEffectiveSpeed,
+        trickRoom,
+      }),
+    [benchmarksByTab, activeTab, selfEffectiveSpeed, trickRoom],
   );
 
   const scenarios = useMemo(
     () =>
-      computeScenarioMatrix({
+      computeScenarioMatrixFromBenchmarks({
         rawSpeed,
-        pool: slicedPool,
-        statMode,
-        level,
+        metaItems: benchmarksByTab.meta,
+        maxItems: benchmarksByTab.max,
         trickRoom,
-        onlyMetaRelevant: hasMeta ? onlyMetaRelevant : false,
-        includeScarfVariants,
-        oppTailwind,
       }),
-    [rawSpeed, slicedPool, statMode, level, trickRoom, hasMeta, onlyMetaRelevant, includeScarfVariants, oppTailwind],
+    [rawSpeed, benchmarksByTab, trickRoom],
   );
 
-  // Filter by search query if user types a specific opponent name.
   const q = searchText.trim().toLowerCase();
   const filteredNext = useMemo(() => {
     if (!q) return focused.nextTargets;
@@ -254,7 +277,7 @@ export default function SpeedTierPanel({
     selfStage !== 0 ||
     selfTailwind ||
     effectiveSelfItem !== "none" ||
-    selfAbility !== "none" ||
+    effectiveSelfAbility !== "none" ||
     selfParalyzed ||
     trickRoom ||
     oppTailwind;
@@ -263,7 +286,7 @@ export default function SpeedTierPanel({
     setSelfStage(0);
     setSelfTailwind(false);
     setSelfItemOverride(loadoutItemMod !== "none" ? "none" : null);
-    setSelfAbility("none");
+    setSelfAbilityOverride(loadoutAbilityMod !== "none" ? "none" : null);
     setSelfParalyzed(false);
     setTrickRoom(false);
     setOppTailwind(false);
@@ -272,7 +295,7 @@ export default function SpeedTierPanel({
   const handleApplyScenario = (scenarioId: string) => {
     setSelfStage(0);
     setSelfTailwind(false);
-    setSelfAbility("none");
+    setSelfAbilityOverride("none");
     setSelfParalyzed(false);
     if (scenarioId === "base") setSelfItemOverride("none");
     else if (scenarioId === "minus1") {
@@ -306,8 +329,6 @@ export default function SpeedTierPanel({
   };
 
   const activeTabMeta = SPEED_VIEW_TABS.find((t) => t.key === activeTab) || SPEED_VIEW_TABS[0];
-  const scarfScenario = scenarios.find((s) => s.id === "plus1");
-  const tailwindScenario = scenarios.find((s) => s.id === "tailwind");
 
   return (
     <div className="dex-speed-tier">
@@ -364,139 +385,28 @@ export default function SpeedTierPanel({
       </div>
 
       {/* 2. Single-row Core Modifiers */}
-      <div className="dex-st-mod-strip">
-        <button
-          type="button"
-          className={`dex-st-chip${selfTailwind ? " is-active" : ""}`}
-          aria-pressed={selfTailwind}
-          onClick={() => setSelfTailwind((v) => !v)}
-        >
-          顺风 ×2
-        </button>
-
-        <button
-          type="button"
-          className={`dex-st-chip${effectiveSelfItem === "scarf" ? " is-active" : ""}`}
-          aria-pressed={effectiveSelfItem === "scarf"}
-          onClick={() => setSelfItemOverride(effectiveSelfItem === "scarf" ? "none" : "scarf")}
-          title={effectiveSelfItem === "scarf" && itemSyncedFromLoadout ? "已同步配装道具" : undefined}
-        >
-          讲究围巾 ×1.5
-          {effectiveSelfItem === "scarf" && itemSyncedFromLoadout && <em className="dex-st-sync-dot">配装</em>}
-        </button>
-
-        <button
-          type="button"
-          className={`dex-st-chip${effectiveSelfItem === "booster" ? " is-active" : ""}`}
-          aria-pressed={effectiveSelfItem === "booster"}
-          onClick={() => setSelfItemOverride(effectiveSelfItem === "booster" ? "none" : "booster")}
-        >
-          驱劲能量 ×1.5
-        </button>
-
-        {selfAbilityHints.length > 0 ? (
-          selfAbilityHints.map((hint) => {
-            if (hint.mod === "stage_plus") {
-              const active = selfStage > 0;
-              return (
-                <button
-                  key={hint.nameZh}
-                  type="button"
-                  className={`dex-st-chip${active ? " is-active" : ""}`}
-                  aria-pressed={active}
-                  onClick={() => setSelfStage((s) => (s > 0 ? 0 : 1))}
-                  title={`${hint.nameZh}（${hint.condition}）`}
-                >
-                  {hint.nameZh} {hint.multiplierLabel}
-                  {loadoutAbilityName === hint.nameZh && <em className="dex-st-sync-dot">配装</em>}
-                </button>
-              );
-            }
-            const abilityMod: SpeedAbilityMod = hint.mod;
-            const active = selfAbility === abilityMod;
-            return (
-              <button
-                key={hint.nameZh}
-                type="button"
-                className={`dex-st-chip${active ? " is-active" : ""}`}
-                aria-pressed={active}
-                onClick={() => setSelfAbility(active ? "none" : abilityMod)}
-                title={`${hint.nameZh}（${hint.condition}）`}
-              >
-                {hint.nameZh} {hint.multiplierLabel}
-                {loadoutAbilityName === hint.nameZh && <em className="dex-st-sync-dot">配装</em>}
-              </button>
-            );
-          })
-        ) : (
-          <button
-            type="button"
-            className={`dex-st-chip${selfAbility === "double" ? " is-active" : ""}`}
-            aria-pressed={selfAbility === "double"}
-            onClick={() => setSelfAbility(selfAbility === "double" ? "none" : "double")}
-            title="叶绿素 / 悠游自如 / 拨沙 / 拨雪 / 轻装等"
-          >
-            特性 ×2
-          </button>
-        )}
-
-        <span className="dex-st-stage-ctrl" role="group" aria-label="速度能力等级">
-          <button
-            type="button"
-            className="dex-st-stage-btn"
-            disabled={selfStage <= -6}
-            onClick={() => setSelfStage((s) => Math.max(-6, s - 1))}
-            title="速度等级 -1"
-          >
-            −
-          </button>
-          <span className={`dex-st-stage-val${selfStage > 0 ? " is-up" : selfStage < 0 ? " is-down" : ""}`}>
-            {selfStage > 0 ? `+${selfStage}` : selfStage}级
-          </span>
-          <button
-            type="button"
-            className="dex-st-stage-btn"
-            disabled={selfStage >= 6}
-            onClick={() => setSelfStage((s) => Math.min(6, s + 1))}
-            title="速度等级 +1"
-          >
-            +
-          </button>
-        </span>
-
-        <button
-          type="button"
-          className={`dex-st-chip is-warn${selfParalyzed ? " is-active" : ""}`}
-          aria-pressed={selfParalyzed}
-          onClick={() => setSelfParalyzed((v) => !v)}
-        >
-          麻痹
-        </button>
-
-        <button
-          type="button"
-          className={`dex-st-chip is-tr${trickRoom ? " is-active" : ""}`}
-          aria-pressed={trickRoom}
-          onClick={() => setTrickRoom((v) => !v)}
-        >
-          戏法空间
-        </button>
-
-        <button
-          type="button"
-          className={`dex-st-chip is-opp${oppTailwind ? " is-active" : ""}`}
-          aria-pressed={oppTailwind}
-          onClick={() => setOppTailwind((v) => !v)}
-        >
-          对手顺风
-        </button>
-
-        {hasAnyModifier && (
-          <button type="button" className="dex-st-reset-btn" onClick={handleResetModifiers}>
-            重置
-          </button>
-        )}
-      </div>
+      <SpeedTierModifierStrip
+        selfStage={selfStage}
+        selfTailwind={selfTailwind}
+        effectiveSelfItem={effectiveSelfItem}
+        itemSyncedFromLoadout={itemSyncedFromLoadout}
+        effectiveSelfAbility={effectiveSelfAbility}
+        abilitySyncedFromLoadout={abilitySyncedFromLoadout}
+        selfAbilityHints={selfAbilityHints}
+        loadoutAbilityName={loadoutAbilityName}
+        selfParalyzed={selfParalyzed}
+        trickRoom={trickRoom}
+        oppTailwind={oppTailwind}
+        hasAnyModifier={hasAnyModifier}
+        onToggleTailwind={() => setSelfTailwind((v) => !v)}
+        onSetItemOverride={setSelfItemOverride}
+        onSetAbilityOverride={setSelfAbilityOverride}
+        onAdjustStage={setSelfStage}
+        onToggleParalyzed={() => setSelfParalyzed((v) => !v)}
+        onToggleTrickRoom={() => setTrickRoom((v) => !v)}
+        onToggleOppTailwind={() => setOppTailwind((v) => !v)}
+        onResetModifiers={handleResetModifiers}
+      />
 
       {/* Loading / Error */}
       {loading && (
@@ -509,7 +419,7 @@ export default function SpeedTierPanel({
       )}
       {error && <p className="dex-meta-damage-error">{error}</p>}
 
-      {/* 3. Four Focused Perspective Tabs */}
+      {/* 3. Four Focused Perspective Tabs & Benchmark Sections */}
       {!loading && slicedPool.length > 0 && (
         <>
           <div className="dex-st-tabs" role="tablist" aria-label="速度对比视角">
@@ -539,7 +449,6 @@ export default function SpeedTierPanel({
             })}
           </div>
 
-          {/* Sub-bar: scope nuance + quick search */}
           <div className="dex-st-subbar">
             <span className="dex-st-subbar-hint">{activeTabMeta.desc}</span>
             <div className="dex-st-subbar-right">
@@ -574,208 +483,33 @@ export default function SpeedTierPanel({
             </div>
           </div>
 
-          {/* 4. Section A: Next Targets (Actionable, closest ahead of self) */}
-          <div className="dex-st-section">
-            <div className="dex-st-sec-head">
-              <span className="dex-st-sec-title">
-                {trickRoom ? "先于我方出手" : "卡在前面 · 差一点就能过"}
-                <em className="dex-st-sec-count">{filteredNext.length}</em>
-              </span>
-              {!q && filteredNext.length > DEFAULT_NEXT_VISIBLE && (
-                <button
-                  type="button"
-                  className="dex-st-expand-link"
-                  onClick={() => setShowAllNext((v) => !v)}
-                >
-                  {showAllNext ? "只看最近 4 只" : `展开全部 (${filteredNext.length})`}
-                </button>
-              )}
-            </div>
-
-            {visibleNext.length === 0 ? (
-              <div className="dex-st-all-clear">
-                {q ? "没有匹配的更快对手" : `当前速度已${trickRoom ? "慢过" : "领跑"}本视角全部环境对手`}
-              </div>
-            ) : (
-              <div className="dex-st-next-list">
-                {visibleNext.map((item) => {
-                  const sol = solutionMap.get(item.id);
-                  const isSelf = isSamePokemon(item, pokemonId, formId);
-                  const displayName = formatSpeedPokemonName(item.nameZh, item.formName);
-                  return (
-                    <div
-                      key={item.id}
-                      className={`dex-st-next-row${item.relation === "tie" ? " is-tie" : ""}${isSelf ? " is-self" : ""}`}
-                    >
-                      <div className="dex-st-opp">
-                        {item.usageRank != null && <em className="dex-meta-damage-rank">#{item.usageRank}</em>}
-                        {item.imageUrl && (
-                          <ExternalImage src={item.imageUrl} alt="" className="dex-meta-damage-icon" />
-                        )}
-                        <a
-                          className="dex-st-opp-name"
-                          href={`/pokemon?id=${item.pokemonId}${item.formId ? `&formId=${item.formId}` : ""}`}
-                          title={item.resolvedItemName ? `按持有物「${item.resolvedItemName}」解析为该形态（速度种族值 ${item.baseSpe}）` : undefined}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            onSelectPokemon?.(item.pokemonId, item.formId);
-                          }}
-                        >
-                          {displayName.primary}
-                          {displayName.suffix && <small>{displayName.suffix}</small>}
-                        </a>
-                        <span className={`dex-st-build-pill${item.isScarfVariant ? " is-scarf" : ""}`}>
-                          {item.buildLabel}
-                          {item.usageHint && <em>{item.usageHint}</em>}
-                        </span>
-                      </div>
-
-                      <div className="dex-st-next-right">
-                        <span className="dex-st-opp-speed">{item.speed}</span>
-                        <span className={`dex-st-delta${item.relation === "tie" ? " is-tie" : ""}`}>
-                          {item.relation === "tie" ? "同速" : `${trickRoom ? "慢" : "差"}${Math.abs(item.margin)}`}
-                        </span>
-                        {sol && sol.achievable && !sol.alreadyBeating ? (
-                          <button
-                            type="button"
-                            className="dex-st-tune-btn"
-                            onClick={() => handleTuneToTarget(sol)}
-                            title={`一键调整速度至 ${sol.resultingEffectiveSpeed} 刚好压过`}
-                          >
-                            {sol.label}
-                          </button>
-                        ) : (
-                          <span className="dex-st-unreach">{sol?.label || "不可超"}</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* 5. Self Watershed Divider */}
-          <div className={`dex-st-watershed${trickRoom ? " is-tr" : ""}`}>
-            <span className="dex-st-self-dot" aria-hidden="true" />
-            <span className="dex-st-ws-text">
-              <strong>{pokemonName}</strong> 当前{trickRoom ? "空间" : ""}速度 <b>{selfEffectiveSpeed}</b>
-            </span>
-            <span className="dex-st-ws-summary">
-              {trickRoom ? "先手" : "已过"} <b>{focused.fasterCount}</b> / {focused.total} 个{activeTabMeta.label}
-              {focused.tieCount > 0 ? ` · ${focused.tieCount} 同速` : ""}
-            </span>
-          </div>
-
-          {/* 6. Section B: Beaten Opponents (Watershed-first Compact Grid) */}
-          <div className="dex-st-section">
-            <div className="dex-st-sec-head">
-              <span className="dex-st-sec-title">
-                {trickRoom ? "我方可先手压制" : `已超越的${activeTabMeta.label}`}
-                <em className="dex-st-sec-count is-good">{filteredBeaten.length}</em>
-                {filteredBeaten.length > 0 && (
-                  <small className="dex-st-sec-note">按最接近当前速度排前</small>
-                )}
-              </span>
-              {!q && filteredBeaten.length > DEFAULT_BEATEN_VISIBLE && (
-                <button
-                  type="button"
-                  className="dex-st-expand-link"
-                  onClick={() => setShowAllBeaten((v) => !v)}
-                >
-                  {showAllBeaten ? "收起列表" : `展开全部 (${filteredBeaten.length})`}
-                </button>
-              )}
-            </div>
-
-            {visibleBeaten.length === 0 ? (
-              <div className="dex-st-empty">
-                {q ? "没有匹配的已超越对手" : "当前速度暂未超越本视角内的环境对手，可拉高速度或开启顺风/围巾试算"}
-              </div>
-            ) : (
-              <div className="dex-st-beaten-grid">
-                {visibleBeaten.map((item) => {
-                  const isExact = item.margin <= 2;
-                  const isSelf = isSamePokemon(item, pokemonId, formId);
-                  const displayName = formatSpeedPokemonName(item.nameZh, item.formName);
-                  const fullLabel = displayName.suffix ? `${displayName.primary} ${displayName.suffix}` : displayName.primary;
-                  return (
-                    <a
-                      key={item.id}
-                      className={`dex-st-beaten-card${isExact ? " is-exact" : ""}${isSelf ? " is-self" : ""}`}
-                      href={`/pokemon?id=${item.pokemonId}${item.formId ? `&formId=${item.formId}` : ""}`}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        onSelectPokemon?.(item.pokemonId, item.formId);
-                      }}
-                      title={`#${item.usageRank ?? "—"} ${fullLabel} · ${item.buildLabel} ${item.speed}（${trickRoom ? "比对方慢" : "快"}${item.margin}${item.resolvedItemName ? ` · ${item.resolvedItemName}` : ""}）`}
-                    >
-                      {item.imageUrl && (
-                        <ExternalImage src={item.imageUrl} alt="" className="dex-st-beaten-icon" />
-                      )}
-                      <div className="dex-st-beaten-info">
-                        <span className="dex-st-beaten-name">
-                          {displayName.primary}
-                          {displayName.suffix && <small>{displayName.suffix}</small>}
-                        </span>
-                        <span className="dex-st-beaten-meta">
-                          <span className={item.isScarfVariant ? "is-scarf-text" : ""}>{item.buildLabel}</span>
-                          {item.usageRank != null && <em>#{item.usageRank}</em>}
-                        </span>
-                      </div>
-                      <div className="dex-st-beaten-speed">
-                        <strong>{item.speed}</strong>
-                        <small className={isExact ? "is-exact-text" : ""}>
-                          {item.margin === 1 ? "压线+1" : `+${item.margin}`}
-                        </small>
-                      </div>
-                    </a>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* 7. Collapsible Multi-Scenario Control Summary */}
-          <div className="dex-st-scenario-wrap">
-            <button
-              type="button"
-              className="dex-st-scenario-toggle"
-              onClick={() => setShowScenarios((v) => !v)}
-              aria-expanded={showScenarios}
-            >
-              <span>
-                多维控速收益：
-                {scarfScenario && <> 围巾/+1 可过 <b>{scarfScenario.metaBeatPct}%</b> 热门</>}
-                {tailwindScenario && <> · 顺风可过 <b>{tailwindScenario.maxBeatPct}%</b> 极速</>}
-              </span>
-              <span>{showScenarios ? "收起 ▴" : "展开统计 ▾"}</span>
-            </button>
-
-            {showScenarios && (
-              <div className="dex-st-scenario-grid">
-                {scenarios.map((sc) => (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    className="dex-st-scenario-card"
-                    onClick={() => handleApplyScenario(sc.id)}
-                    title={`点击将我方条件切至「${sc.label}」`}
-                  >
-                    <div className="dex-st-sc-head">
-                      <span>{sc.label}</span>
-                      <em>{sc.multiplierText}</em>
-                    </div>
-                    <strong className="dex-st-sc-speed">{sc.effectiveSpeed}</strong>
-                    <div className="dex-st-sc-metrics">
-                      <span>热门 {sc.metaBeatPct}%</span>
-                      <span>极速 {sc.maxBeatPct}%</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <SpeedTierBenchmarkSections
+            pokemonId={pokemonId}
+            formId={formId}
+            pokemonName={pokemonName}
+            selfEffectiveSpeed={selfEffectiveSpeed}
+            trickRoom={trickRoom}
+            activeTabLabel={activeTabMeta.label}
+            searchQuery={q}
+            focused={focused}
+            filteredNext={filteredNext}
+            visibleNext={visibleNext}
+            defaultNextVisible={DEFAULT_NEXT_VISIBLE}
+            showAllNext={showAllNext}
+            onToggleShowAllNext={() => setShowAllNext((v) => !v)}
+            solutionMap={solutionMap}
+            filteredBeaten={filteredBeaten}
+            visibleBeaten={visibleBeaten}
+            defaultBeatenVisible={DEFAULT_BEATEN_VISIBLE}
+            showAllBeaten={showAllBeaten}
+            onToggleShowAllBeaten={() => setShowAllBeaten((v) => !v)}
+            scenarios={scenarios}
+            showScenarios={showScenarios}
+            onToggleShowScenarios={() => setShowScenarios((v) => !v)}
+            onApplyScenario={handleApplyScenario}
+            onTuneToTarget={handleTuneToTarget}
+            onSelectPokemon={onSelectPokemon}
+          />
         </>
       )}
     </div>

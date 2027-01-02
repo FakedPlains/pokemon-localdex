@@ -1,7 +1,7 @@
-import { formatIntroducedGeneration } from "../../utils/helpers.js";
+import { formatIntroducedGeneration } from "../../utils/helpers.ts";
 import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
-import WikiLink from "../WikiLink.jsx";
+import WikiLink from "../WikiLink.tsx";
 import {
   FIELD_EFFECT_SOURCE_TYPE_LABELS,
   FIELD_EFFECT_TRIGGER_METHOD_LABELS,

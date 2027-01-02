@@ -276,9 +276,11 @@ func orchestrateChampionsBackfill(
 			return steps, err
 		}
 		// If any refreshed form (e.g. a Z-A Mega newly entering Champions) references an ability
-		// not yet indexed on 特性列表, fetch it directly by name and re-sync pokemon to link ability_id.
+		// not yet indexed on 特性列表, fetch it directly by name and re-sync only the affected
+		// species (reusing the fresh local raw snapshot) to link ability_id cleanly.
 		if !p.DryRun {
-			if unknown := extractUnknownAbilities(res.Result); len(unknown) > 0 {
+			_, unknown, unknownDex := extractPokemonSyncOutcome(res.Result)
+			if len(unknown) > 0 {
 				abRes, abErr := runOrchestratedStep(ctx, sched, "ability-sync", baseEntityJobParams{
 					Mode:       "targeted",
 					Names:      unknown,
@@ -290,7 +292,13 @@ func orchestrateChampionsBackfill(
 				if abErr != nil {
 					return steps, abErr
 				}
-				reRes, reErr := runOrchestratedStep(ctx, sched, "pokemon-sync", pokeParams)
+				rePokeParams := pokeParams
+				rePokeParams.RefreshRaw = false
+				if len(unknownDex) > 0 {
+					rePokeParams.DexNumbers = unknownDex
+					rePokeParams.Names = nil
+				}
+				reRes, reErr := runOrchestratedStep(ctx, sched, "pokemon-sync", rePokeParams)
 				steps = append(steps, reRes)
 				if reErr != nil {
 					return steps, reErr

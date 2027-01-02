@@ -22,6 +22,15 @@ type pokemonListQuery struct {
 }
 
 func (q pokemonListQuery) toFilters() (service.PokemonListFilters, string) {
+	queryText := strings.TrimSpace(q.Q)
+	if len([]rune(queryText)) > 100 {
+		return service.PokemonListFilters{}, "搜索关键词不能超过 100 个字符"
+	}
+
+	if q.Generation != nil && (*q.Generation <= 0 || (*q.Generation > 20 && *q.Generation != 99)) {
+		return service.PokemonListFilters{}, "generation 须为有效世代编号"
+	}
+
 	var seasonID *int
 	useLatestSeason := false
 	if rawSeason := strings.TrimSpace(q.SeasonID); rawSeason != "" {
@@ -37,55 +46,73 @@ func (q pokemonListQuery) toFilters() (service.PokemonListFilters, string) {
 	}
 
 	var types []string
-	if q.Type != "" {
-		if strings.Contains(q.Type, ",") {
-			for _, part := range strings.Split(q.Type, ",") {
+	if rawType := strings.TrimSpace(q.Type); rawType != "" {
+		if strings.Contains(rawType, ",") {
+			for _, part := range strings.Split(rawType, ",") {
 				if p := strings.TrimSpace(part); p != "" {
+					if _, ok := validPokemonTypeNames[p]; !ok {
+						return service.PokemonListFilters{}, "type 须为有效的中文属性名"
+					}
 					types = append(types, p)
 				}
 			}
 		} else {
-			types = []string{q.Type}
+			if _, ok := validPokemonTypeNames[rawType]; !ok {
+				return service.PokemonListFilters{}, "type 须为有效的中文属性名"
+			}
+			types = []string{rawType}
 		}
 	}
 
-	var battleFormat string
-	if q.Format == "single" || q.Format == "double" {
-		battleFormat = q.Format
+	battleFormat := strings.TrimSpace(q.Format)
+	if battleFormat != "" && battleFormat != "single" && battleFormat != "double" {
+		return service.PokemonListFilters{}, "format 仅支持 single 或 double"
+	}
+
+	rawOrder := strings.TrimSpace(q.Order)
+	if rawOrder != "" && rawOrder != "asc" && rawOrder != "desc" {
+		return service.PokemonListFilters{}, "order 仅支持 asc 或 desc"
 	}
 
 	var sortKey, sortOrder string
-	switch q.Sort {
+	switch strings.TrimSpace(q.Sort) {
 	case "usage":
 		sortKey = "usage"
-		if q.Order == "desc" {
+		if rawOrder == "desc" {
 			sortOrder = "desc"
 		} else {
 			sortOrder = "asc"
 		}
 	case "speed", "spe":
 		sortKey = "speed"
-		if q.Order == "asc" {
+		if rawOrder == "asc" {
 			sortOrder = "asc"
 		} else {
 			sortOrder = "desc"
 		}
 	case "", "dex", "id":
 		sortKey = "dex"
-		if q.Order == "desc" {
+		if rawOrder == "desc" {
 			sortOrder = "desc"
 		} else {
 			sortOrder = "asc"
 		}
+	default:
+		return service.PokemonListFilters{}, "sort 仅支持 dex、usage 或 speed"
 	}
 
-	view := "card"
-	if q.View == "table" {
+	view := strings.TrimSpace(q.View)
+	switch view {
+	case "", "card":
+		view = "card"
+	case "table":
 		view = "table"
+	default:
+		return service.PokemonListFilters{}, "view 仅支持 card 或 table"
 	}
 
 	return service.PokemonListFilters{
-		Query:             q.Q,
+		Query:             queryText,
 		Types:             types,
 		Generation:        q.Generation,
 		ChampionsSeasonID: seasonID,
@@ -94,14 +121,50 @@ func (q pokemonListQuery) toFilters() (service.PokemonListFilters, string) {
 		Sort:              sortKey,
 		Order:             sortOrder,
 		View:              view,
-		Limit:             clampListLimit(q.Limit),
+		Limit:             clampDefaultListLimit(q.Limit),
 		Offset:            clampOffset(q.Offset),
 	}, ""
 }
 
+// parsePokemonListQuery reads and validates every query field explicitly instead of
+// calling Gin's ShouldBindQuery, which aborts on the first parse error and would silently
+// drop later fields such as seasonId validation and limit clamping.
 func parsePokemonListQuery(c *gin.Context) (service.PokemonListFilters, bool) {
-	var q pokemonListQuery
-	_ = c.ShouldBindQuery(&q)
+	q := pokemonListQuery{
+		Q:        c.Query("q"),
+		Type:     c.Query("type"),
+		SeasonID: c.Query("seasonId"),
+		Format:   c.Query("format"),
+		Sort:     c.Query("sort"),
+		Order:    c.Query("order"),
+		View:     c.Query("view"),
+	}
+
+	if rawGen := strings.TrimSpace(c.Query("generation")); rawGen != "" {
+		n, err := strconv.Atoi(rawGen)
+		if err != nil {
+			respondFail(c, CodeInvalidParam, "generation 须为有效世代编号")
+			return service.PokemonListFilters{}, false
+		}
+		q.Generation = &n
+	}
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil {
+			respondFail(c, CodeInvalidParam, "limit 须为整数")
+			return service.PokemonListFilters{}, false
+		}
+		q.Limit = &n
+	}
+	if rawOffset := strings.TrimSpace(c.Query("offset")); rawOffset != "" {
+		n, err := strconv.Atoi(rawOffset)
+		if err != nil {
+			respondFail(c, CodeInvalidParam, "offset 须为整数")
+			return service.PokemonListFilters{}, false
+		}
+		q.Offset = n
+	}
+
 	filters, errMsg := q.toFilters()
 	if errMsg != "" {
 		respondFail(c, CodeInvalidParam, errMsg)
@@ -207,7 +270,11 @@ func (s *Server) handlePokemonCardPosition(c *gin.Context, idStr string) {
 	if !ok {
 		return
 	}
-	formID := queryInt(c, "formId")
+	formID, errMsg := parseOptionalPosIntQuery(c, "formId", "formId")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
 	pos, err := s.svc.GetPokemonCardPosition(c.Request.Context(), id, filters, formID)
 	if err != nil {
 		respondInternalError(c, "GetPokemonCardPosition", err)
@@ -221,7 +288,11 @@ func (s *Server) handlePokemonCardPosition(c *gin.Context, idStr string) {
 }
 
 func (s *Server) handleGetPokemon(c *gin.Context) {
-	seasonID := queryInt(c, "seasonId")
+	seasonID, errMsg := parseOptionalPosIntQuery(c, "seasonId", "seasonId")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
 	entry, err := s.svc.GetPokemon(c.Request.Context(), c.Param("id"), seasonID)
 	if err != nil {
 		respondInternalError(c, "GetPokemon", err)
@@ -231,7 +302,11 @@ func (s *Server) handleGetPokemon(c *gin.Context) {
 }
 
 func (s *Server) handleGetPokemonSummary(c *gin.Context) {
-	seasonID := queryInt(c, "seasonId")
+	seasonID, errMsg := parseOptionalPosIntQuery(c, "seasonId", "seasonId")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
 	entry, err := s.svc.GetPokemonSummary(c.Request.Context(), c.Param("id"), seasonID)
 	if err != nil {
 		respondInternalError(c, "GetPokemonSummary", err)
@@ -262,6 +337,62 @@ func (s *Server) handleGetPokemonEvolution(c *gin.Context) {
 }
 
 func (s *Server) handleGetPokemonLearnset(c *gin.Context) {
+	genPtr, errMsg := parseOptionalGenerationQuery(c, "generation")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+	gen := 9
+	if genPtr != nil {
+		gen = *genPtr
+	}
+
+	formID, errMsg := parseOptionalPosIntQuery(c, "formId", "formId")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+
+	var versionPtr *string
+	if v, ok := c.GetQuery("version"); ok {
+		trimmed := strings.TrimSpace(v)
+		if len(trimmed) > 32 {
+			respondFail(c, CodeInvalidParam, "version 长度不能超过 32")
+			return
+		}
+		versionPtr = &trimmed
+	}
+
+	learnMethod, errMsg := parseOptionalLearnMethodQuery(c, "method")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+
+	search, errMsg := parseOptionalTextQuery(c, "search", "搜索关键词", maxQueryTextRunes)
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+
+	rawLimit, errMsg := parseOptionalIntQuery(c, "limit", "limit")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+	rawOffset, errMsg := parseOptionalIntQuery(c, "offset", "offset")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+	// Preserve omitted limit = full single-species single-generation learnset (typically 50..150 rows)
+	// because Web learnset panels load the full per-gen movepool in one request.
+	limit := clampLearnsetLimit(rawLimit)
+	offset := 0
+	if rawOffset != nil {
+		offset = clampOffset(*rawOffset)
+	}
+
 	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		respondInternalError(c, "GetPokemonIdentity", err)
@@ -271,17 +402,6 @@ func (s *Server) handleGetPokemonLearnset(c *gin.Context) {
 		respondReadOK(c, nil)
 		return
 	}
-
-	gen := queryIntDefault(c, "generation", 9)
-	formID := queryInt(c, "formId")
-	var versionPtr *string
-	if v, ok := c.GetQuery("version"); ok {
-		versionPtr = &v
-	}
-	learnMethod := c.Query("method")
-	search := c.Query("search")
-	limit := clampListLimit(queryInt(c, "limit"))
-	offset := clampOffset(queryIntDefault(c, "offset", 0))
 
 	res, err := s.svc.GetPokemonLearnset(
 		c.Request.Context(),
@@ -351,22 +471,31 @@ func (s *Server) handleGetLearnsetMeta(c *gin.Context) {
 }
 
 func (s *Server) handleGetPokemonUsage(c *gin.Context) {
+	seasonID, errMsg := parseOptionalPosIntQuery(c, "seasonId", "seasonId")
+	if errMsg != "" || seasonID == nil {
+		respondFail(c, CodeInvalidParam, "seasonId 参数必填且须为正整数")
+		return
+	}
+	formID, errMsg := parseOptionalPosIntQuery(c, "formId", "formId")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+	format, errMsg := parseBattleFormatQuery(c, "format", "double")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+
 	ident, err := s.svc.GetPokemonIdentity(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		respondInternalError(c, "GetPokemonIdentity", err)
-		return
-	}
-	seasonID := queryInt(c, "seasonId")
-	if seasonID == nil || *seasonID <= 0 {
-		respondFail(c, CodeInvalidParam, "seasonId 参数必填且须为正整数")
 		return
 	}
 	if ident == nil {
 		respondReadOK(c, nil)
 		return
 	}
-	formID := queryInt(c, "formId")
-	format := c.DefaultQuery("format", "double")
 	data, err := s.svc.GetPokemonUsage(c.Request.Context(), ident.ID, *seasonID, format, formID)
 	if err != nil {
 		respondInternalError(c, "GetPokemonUsage", err)
@@ -429,6 +558,14 @@ func (s *Server) handleGetPokemonUsageHistory(c *gin.Context) {
 		n, err := strconv.Atoi(rawDays)
 		if err != nil || n <= 0 {
 			respondFail(c, CodeInvalidParam, "days 须为正整数")
+			return
+		}
+		maxDays := service.MaxMultiSeasonHistoryDays
+		if scope == service.UsageHistoryScopeSeason {
+			maxDays = service.MaxSingleSeasonHistoryDays
+		}
+		if n > maxDays {
+			respondFail(c, CodeInvalidParam, "days 超过允许的最大天数上限")
 			return
 		}
 		days = n

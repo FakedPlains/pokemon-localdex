@@ -207,7 +207,7 @@ func (s *Store) SearchPokemon(ctx context.Context, query string, limit int) ([]P
 
 func (s *Store) ListAllPokemonForResolve(ctx context.Context) ([]PokemonModel, error) {
 	var rows []PokemonModel
-	err := s.gdb.WithContext(ctx).Select("id", "name_zh", "name_ja", "name_en").Find(&rows).Error
+	err := s.gdb.WithContext(ctx).Select("id", "name_zh", "name_ja", "name_en").Order("id ASC").Find(&rows).Error
 	return rows, err
 }
 
@@ -269,7 +269,7 @@ func (s *Store) FindPokemonNameEnByNameZh(ctx context.Context, nameZh string) (s
 // ── Single-Table Queries: pokemon_forms ──
 
 func (s *Store) ListFormsByPokemonID(ctx context.Context, pokemonID int, defaultFirst bool) ([]PokemonFormModel, error) {
-	order := "sort_order ASC"
+	order := "sort_order ASC, id ASC"
 	if defaultFirst {
 		order = "is_default DESC, sort_order ASC, id ASC"
 	}
@@ -287,8 +287,9 @@ func (s *Store) ListFormsByPokemonIDs(ctx context.Context, pokemonIDs []int) ([]
 	for _, chunk := range chunkInts(ids, inChunkSize) {
 		var rows []PokemonFormModel
 		if err := s.gdb.WithContext(ctx).
-			Select("id", "pokemon_id", "form_type", "form_category", "name_zh", "display_name_zh", "name_en", "is_default", "required_item_id").
+			Select("id", "pokemon_id", "form_type", "form_category", "name_zh", "display_name_zh", "name_en", "is_default", "sort_order", "required_item_id").
 			Where("pokemon_id IN ?", chunk).
+			Order("pokemon_id ASC, sort_order ASC, id ASC").
 			Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -392,37 +393,74 @@ func (s *Store) FindFormNameEnByNameZh(ctx context.Context, nameZh string) (stri
 
 // ── Single-Table Queries: pokemon_form_stats / types / abilities / images ──
 
-const championsGeneration = 99
+const (
+	championsGeneration = 99
+	championsVersion    = "CHAMP"
+)
 
-// filterLatestFormRows retains, for each form_id, all rows belonging to its latest
-// mainline snapshot (game_version_code == "" && generation < 99, max generation).
-// Falls back to the form's highest generation snapshot overall if no mainline row exists.
-func filterLatestFormRows[T any](
+// formSnapshotTier ranks a (generation, game_version_code) snapshot under either:
+//   - mainline-first (preferChampions=false): latest mainline (ver=="" && gen<99) > fallback highest gen;
+//   - champions-first (preferChampions=true): Champions override (gen==99) > latest mainline > fallback.
+func formSnapshotTier(gen int, ver string, preferChampions bool) int {
+	if preferChampions && gen == championsGeneration {
+		return 2
+	}
+	if ver == "" && gen < championsGeneration {
+		return 1
+	}
+	return 0
+}
+
+func championsVersionRank(ver string) int {
+	switch ver {
+	case championsVersion:
+		return 2
+	case "":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func isBetterFormSnapshot(g int, v string, curG int, curV string, preferChampions bool) bool {
+	tier := formSnapshotTier(g, v, preferChampions)
+	curTier := formSnapshotTier(curG, curV, preferChampions)
+	if tier != curTier {
+		return tier > curTier
+	}
+	if g != curG {
+		return g > curG
+	}
+	// Within gen=99 Champions overrides, prefer explicit CHAMP > "" > lexicographic order.
+	if preferChampions && g == championsGeneration {
+		vRank := championsVersionRank(v)
+		curRank := championsVersionRank(curV)
+		if vRank != curRank {
+			return vRank > curRank
+		}
+	}
+	return v < curV
+}
+
+func filterFormRows[T any](
 	rows []T,
 	formIDOf func(T) int,
 	genOf func(T) int,
 	verOf func(T) string,
+	preferChampions bool,
 ) []T {
 	type bestKey struct {
-		hasMainline bool
-		gen         int
-		ver         string
+		gen int
+		ver string
 	}
 	best := make(map[int]bestKey)
 	for _, r := range rows {
 		fid := formIDOf(r)
 		g := genOf(r)
 		v := verOf(r)
-		isMainline := v == "" && g < championsGeneration
 		cur, exists := best[fid]
-		if !exists {
-			best[fid] = bestKey{hasMainline: isMainline, gen: g, ver: v}
-			continue
-		}
-		if isMainline && !cur.hasMainline {
-			best[fid] = bestKey{hasMainline: true, gen: g, ver: v}
-		} else if isMainline == cur.hasMainline && (g > cur.gen || (g == cur.gen && v < cur.ver)) {
-			best[fid] = bestKey{hasMainline: isMainline, gen: g, ver: v}
+		if !exists || isBetterFormSnapshot(g, v, cur.gen, cur.ver, preferChampions) {
+			best[fid] = bestKey{gen: g, ver: v}
 		}
 	}
 	out := make([]T, 0, len(best))
@@ -433,6 +471,30 @@ func filterLatestFormRows[T any](
 		}
 	}
 	return out
+}
+
+// filterLatestFormRows retains, for each form_id, all rows belonging to its latest
+// mainline snapshot (game_version_code == "" && generation < 99, max generation).
+// Falls back to the form's highest generation snapshot overall if no mainline row exists.
+func filterLatestFormRows[T any](
+	rows []T,
+	formIDOf func(T) int,
+	genOf func(T) int,
+	verOf func(T) string,
+) []T {
+	return filterFormRows(rows, formIDOf, genOf, verOf, false)
+}
+
+// filterChampionsFormRows retains, for each form_id, all rows belonging to its Champions
+// (generation == 99) override when present, otherwise falling back to its latest mainline
+// snapshot and finally to its highest generation snapshot overall.
+func filterChampionsFormRows[T any](
+	rows []T,
+	formIDOf func(T) int,
+	genOf func(T) int,
+	verOf func(T) string,
+) []T {
+	return filterFormRows(rows, formIDOf, genOf, verOf, true)
 }
 
 func (s *Store) ListFormStatsByFormIDs(ctx context.Context, formIDs []int, currentOnly bool) ([]PokemonFormStatModel, error) {
@@ -457,6 +519,21 @@ func (s *Store) ListFormStatsByFormIDs(ctx context.Context, formIDs []int, curre
 		), nil
 	}
 	return out, nil
+}
+
+// ListChampionsFormStatsByFormIDs returns each form's Champions (gen=99) stat override
+// when present, otherwise falling back to its latest mainline stat snapshot.
+func (s *Store) ListChampionsFormStatsByFormIDs(ctx context.Context, formIDs []int) ([]PokemonFormStatModel, error) {
+	rows, err := s.ListFormStatsByFormIDs(ctx, formIDs, false)
+	if err != nil {
+		return nil, err
+	}
+	return filterChampionsFormRows(
+		rows,
+		func(r PokemonFormStatModel) int { return r.FormID },
+		func(r PokemonFormStatModel) int { return r.Generation },
+		func(r PokemonFormStatModel) string { return r.GameVersionCode },
+	), nil
 }
 
 func (s *Store) ListFormTypesByFormIDs(ctx context.Context, formIDs []int, currentOnly bool) ([]PokemonFormTypeModel, error) {
@@ -487,11 +564,13 @@ func (s *Store) FindFormIDsByTypes(ctx context.Context, types []string) ([]int, 
 	if len(types) == 0 {
 		return nil, nil
 	}
+	// Do not restrict initial candidates to mainline rows: forms that only have Champions
+	// (gen=99) or version-scoped rows must reach filterLatestFormRows so fallback semantics match.
 	var candidateIDs []int
 	if err := s.gdb.WithContext(ctx).
 		Model(&PokemonFormTypeModel{}).
 		Distinct("form_id").
-		Where("type_name IN ? AND game_version_code = '' AND generation < ?", types, championsGeneration).
+		Where("type_name IN ?", types).
 		Pluck("form_id", &candidateIDs).Error; err != nil {
 		return nil, err
 	}
@@ -499,8 +578,9 @@ func (s *Store) FindFormIDsByTypes(ctx context.Context, types []string) ([]int, 
 		return nil, nil
 	}
 
-	// Verify each candidate still has one of the requested types in its latest mainline snapshot
-	// (excludes forms whose historical type was superseded, e.g. Clefable Gen 1-5 Normal -> Gen 6+ Fairy).
+	// Verify each candidate still has one of the requested types in its effective snapshot
+	// (latest mainline, or highest gen fallback when no mainline row exists; excludes superseded
+	// historical types like Clefable Gen 1-5 Normal -> Gen 6+ Fairy and mainline-shadowed gen=99 rows).
 	currentRows, err := s.ListFormTypesByFormIDs(ctx, candidateIDs, true)
 	if err != nil {
 		return nil, err
@@ -544,12 +624,29 @@ func (s *Store) ListFormAbilitiesByFormIDs(ctx context.Context, formIDs []int, c
 	return out, nil
 }
 
+// ListChampionsFormAbilitiesByFormIDs returns each form's Champions (gen=99) ability override
+// when present, otherwise falling back to its latest mainline ability snapshot.
+func (s *Store) ListChampionsFormAbilitiesByFormIDs(ctx context.Context, formIDs []int) ([]PokemonFormAbilityModel, error) {
+	rows, err := s.ListFormAbilitiesByFormIDs(ctx, formIDs, false)
+	if err != nil {
+		return nil, err
+	}
+	return filterChampionsFormRows(
+		rows,
+		func(r PokemonFormAbilityModel) int { return r.FormID },
+		func(r PokemonFormAbilityModel) int { return r.Generation },
+		func(r PokemonFormAbilityModel) string { return r.GameVersionCode },
+	), nil
+}
+
 func (s *Store) ListFormAbilitiesByAbilityID(ctx context.Context, abilityID int) ([]PokemonFormAbilityModel, error) {
+	// Include gen=99 / version-scoped candidates so forms lacking mainline ability rows
+	// (e.g. Legends: Z-A Megas gaining abilities in Champions) match filterLatestFormRows fallback.
 	var candidateIDs []int
 	if err := s.gdb.WithContext(ctx).
 		Model(&PokemonFormAbilityModel{}).
 		Distinct("form_id").
-		Where("ability_id = ? AND game_version_code = '' AND generation < ?", abilityID, championsGeneration).
+		Where("ability_id = ?", abilityID).
 		Pluck("form_id", &candidateIDs).Error; err != nil {
 		return nil, err
 	}
@@ -557,8 +654,8 @@ func (s *Store) ListFormAbilitiesByAbilityID(ctx context.Context, abilityID int)
 		return nil, nil
 	}
 
-	// Retain only forms where abilityID belongs to the latest mainline snapshot
-	// (excludes superseded historical abilities, e.g. Gengar Gen 3-6 Levitate -> Gen 7+ Cursed Body).
+	// Retain only forms where abilityID belongs to the effective snapshot selected by
+	// filterLatestFormRows (excludes superseded historical abilities like Gengar Levitate).
 	currentRows, err := s.ListFormAbilitiesByFormIDs(ctx, candidateIDs, true)
 	if err != nil {
 		return nil, err

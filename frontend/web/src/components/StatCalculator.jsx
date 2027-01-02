@@ -14,7 +14,7 @@ import {
   clamp, calcClassicStat, calcChampionsStat,
   getNatureMultiplier, convertEvsToSps, convertSpsToEvs,
 } from "../utils/statCalcModel";
-import SearchSelect from "./SearchSelect.jsx";
+import SearchSelect from "./SearchSelect.tsx";
 
 const NATURE_SELECT_OPTIONS = NATURES.map((nature) => {
   const eff = NATURE_EFFECTS_BY_ID[nature.id];

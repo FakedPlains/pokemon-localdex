@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
-import { unifiedApi, type ListData } from "../../utils/api.js";
+import { unifiedApi, type ListData } from "../../utils/api.ts";
 import ExternalImage from "../ExternalImage.tsx";
 import CustomSelect from "../CustomSelect.jsx";
 import TypeChip from "../TypeChip.tsx";

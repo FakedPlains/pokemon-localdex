@@ -44,35 +44,87 @@ var (
 	reStageDigit  = regexp.MustCompile(`(\d)`)
 )
 
-// ParseEvolutionChain extracts evolution steps from a 52Poké Pokemon detail page HTML.
+// ParseEvolutionChain extracts evolution steps from all evolution tables under the "进化"
+// section of a 52Poké Pokemon detail page HTML (supporting multi-table regional branches such
+// as Meowth, Wooper, Slowpoke, and Sneasel while stopping at the next h2/h3 heading).
 func ParseEvolutionChain(html, currentNameZh string) []EvolutionStep {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	if err != nil {
 		return nil
 	}
 
-	var targetTable *goquery.Selection
+	var tables []*goquery.Selection
 	doc.Find("h3").EachWithBreak(func(_ int, h *goquery.Selection) bool {
 		txt := ToSimplified(CleanInlineText(h.Text()))
-		if strings.Contains(txt, "进化") && !strings.Contains(txt, "形态") && !strings.Contains(txt, "退化") {
-			tbl := h.NextAllFiltered("table").First()
-			if tbl.Length() == 0 {
-				// Sometimes h3 is wrapped in a div/span; look at next sibling tables
-				tbl = h.Parent().NextAllFiltered("table").First()
+		if !strings.Contains(txt, "进化") || strings.Contains(txt, "形态") || strings.Contains(txt, "退化") {
+			return true
+		}
+
+		// Handle both classic MediaWiki <h3> siblings and MW 1.42+ <div class="mw-heading mw-heading3"> wrappers.
+		anchor := h
+		if p := h.Parent(); p.Length() > 0 && (p.HasClass("mw-heading") || (h.NextAll().Length() == 0 && p.NextAll().Length() > 0)) {
+			anchor = p
+		}
+
+		for sib := anchor.Next(); sib.Length() > 0; sib = sib.Next() {
+			if isEvolutionSectionBoundary(sib) {
+				break
 			}
-			if tbl.Length() > 0 {
-				targetTable = tbl
-				return false
-			}
+			tables = append(tables, collectTopLevelTables(sib)...)
+		}
+		if len(tables) > 0 {
+			return false
 		}
 		return true
 	})
 
-	if targetTable == nil {
+	if len(tables) == 0 {
 		return nil
 	}
 
-	return parseEvolutionTable(targetTable)
+	var merged []EvolutionStep
+	seen := make(map[string]bool)
+	for _, tbl := range tables {
+		for _, step := range parseEvolutionTable(tbl) {
+			key := evoStepKey(step.FromName, step.FromForm, step.ToName, step.ToForm)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			merged = append(merged, step)
+		}
+	}
+	return merged
+}
+
+func isEvolutionSectionBoundary(sel *goquery.Selection) bool {
+	if sel == nil || sel.Length() == 0 {
+		return false
+	}
+	switch goquery.NodeName(sel) {
+	case "h2", "h3":
+		return true
+	}
+	if sel.HasClass("mw-heading2") || sel.HasClass("mw-heading3") {
+		return true
+	}
+	return sel.Find("h2, h3").Length() > 0
+}
+
+// collectTopLevelTables returns outer <table> elements within node without descending into
+// nested inner pokemon-card tables inside an outer evolution table.
+func collectTopLevelTables(node *goquery.Selection) []*goquery.Selection {
+	if node == nil || node.Length() == 0 {
+		return nil
+	}
+	if goquery.NodeName(node) == "table" {
+		return []*goquery.Selection{node}
+	}
+	var out []*goquery.Selection
+	node.Children().Each(func(_ int, child *goquery.Selection) {
+		out = append(out, collectTopLevelTables(child)...)
+	})
+	return out
 }
 
 func parseEvolutionTable(table *goquery.Selection) []EvolutionStep {

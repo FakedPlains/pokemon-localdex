@@ -29,7 +29,6 @@ type mockSyncRepo struct {
 	formAbs     map[int][]store.PokemonFormAbilityModel
 	formImgs    map[int][]store.PokemonFormImageModel
 	evoChains   map[int][]store.EvolutionChainModel
-	formChanges []store.EvolutionChainModel
 	learnsets   map[int]map[int][]store.PokemonMoveModel // pokemonID -> gen -> rows
 
 	nextItemID    int
@@ -268,6 +267,20 @@ func (m *mockSyncRepo) ListFormsByPokemonID(_ context.Context, pokemonID int, _ 
 	return out, nil
 }
 
+func (m *mockSyncRepo) ListFormsByPokemonIDs(_ context.Context, pokemonIDs []int) ([]store.PokemonFormModel, error) {
+	want := make(map[int]bool, len(pokemonIDs))
+	for _, id := range pokemonIDs {
+		want[id] = true
+	}
+	var out []store.PokemonFormModel
+	for _, f := range m.forms {
+		if want[f.PokemonID] {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
 func (m *mockSyncRepo) BatchFindAbilityIDsByNameZh(_ context.Context, names []string) (map[string]int, error) {
 	out := make(map[string]int, len(names))
 	for _, n := range names {
@@ -372,17 +385,76 @@ func (r mockEvolutionRepo) WithTx(_ context.Context, fn func(tx EvolutionSyncRep
 	return fn(r)
 }
 
-func (m *mockSyncRepo) ReplaceEvolutionChain(_ context.Context, chainID int, rows []store.EvolutionChainModel) (int, error) {
-	if len(rows) == 0 {
-		return 0, nil
+func (m *mockSyncRepo) ListEvolutionChainsOverlapping(
+	_ context.Context,
+	chainID int,
+	pokemonIDs []int,
+) ([]int, []store.EvolutionChainModel, error) {
+	seenPIDs := make(map[int]bool, len(pokemonIDs)*2)
+	for _, id := range pokemonIDs {
+		if id > 0 {
+			seenPIDs[id] = true
+		}
 	}
-	m.evoChains[chainID] = append([]store.EvolutionChainModel(nil), rows...)
-	return len(rows), nil
+	affected := make(map[int]bool)
+	if chainID > 0 {
+		affected[chainID] = true
+	}
+	for pass := 0; pass < 3; pass++ {
+		changed := false
+		for cid, rows := range m.evoChains {
+			if affected[cid] {
+				for _, r := range rows {
+					if r.FromPokemonID != nil && *r.FromPokemonID > 0 && !seenPIDs[*r.FromPokemonID] {
+						seenPIDs[*r.FromPokemonID] = true
+						changed = true
+					}
+					if r.ToPokemonID > 0 && !seenPIDs[r.ToPokemonID] {
+						seenPIDs[r.ToPokemonID] = true
+						changed = true
+					}
+				}
+				continue
+			}
+			for _, r := range rows {
+				if (r.FromPokemonID != nil && seenPIDs[*r.FromPokemonID]) || seenPIDs[r.ToPokemonID] {
+					affected[cid] = true
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	var affectedIDs []int
+	var out []store.EvolutionChainModel
+	for cid := range affected {
+		affectedIDs = append(affectedIDs, cid)
+		out = append(out, m.evoChains[cid]...)
+	}
+	return affectedIDs, out, nil
 }
 
-func (m *mockSyncRepo) UpsertFormChangeChainRow(_ context.Context, row *store.EvolutionChainModel) error {
-	m.formChanges = append(m.formChanges, *row)
-	return nil
+func (m *mockSyncRepo) ReplaceEvolutionChainsByIDs(
+	_ context.Context,
+	deleteChainIDs []int,
+	newRows []store.EvolutionChainModel,
+) (int, error) {
+	if len(newRows) == 0 {
+		return 0, nil
+	}
+	for _, cid := range deleteChainIDs {
+		delete(m.evoChains, cid)
+	}
+	for _, r := range newRows {
+		delete(m.evoChains, r.ChainID)
+	}
+	for _, r := range newRows {
+		m.evoChains[r.ChainID] = append(m.evoChains[r.ChainID], r)
+	}
+	return len(newRows), nil
 }
 
 // LearnsetSyncRepo adapter
@@ -561,6 +633,9 @@ func TestAbilityItemMoveFieldEffectSyncServices(t *testing.T) {
 	if err != nil || itSum.Upserted != 1 || len(repo.items) != 2 {
 		t.Fatalf("ItemSync targeted unexpected: sum=%+v err=%v items=%+v", itSum, err, repo.items)
 	}
+	if _, err := itSvc.Sync(context.Background(), EntitySyncRequest{RefreshGen: 99}); err == nil {
+		t.Fatal("expected ItemSync to return an error when RefreshGen > 0 instead of silently matching 0")
+	}
 
 	// 3. MoveSync: refreshGen=10 syncs Gen 10 move + DryRun does zero writes.
 	mvSrc := &mockMoveSrc{
@@ -728,8 +803,8 @@ func TestPokemonFormItemEvolutionLearnsetOrderedPipeline(t *testing.T) {
 		t.Fatalf("FormItemSync unexpected: sum=%+v err=%v form=%+v", fiSum, err, repo.forms[megaFormID])
 	}
 
-	// Step 3: EvolutionSync writes Pikachu -> Raichu chain inside WithTx + Mega form-change row;
-	// empty parse for a species with existing chain skips safely without wiping DB.
+	// Step 3: EvolutionSync writes Pikachu(25) -> Raichu(26) under canonical chain_id=25 inside WithTx
+	// (no synthetic form-change rows persisted); empty parse preserves existing family without wiping DB.
 	txBeforeEvo := repo.txCount
 	evoSvc := NewEvolutionSyncWithRepo(mockEvolutionRepo{repo}, &mockEvolutionSrc{
 		steps: map[int][]wiki52poke.EvolutionStep{
@@ -737,21 +812,21 @@ func TestPokemonFormItemEvolutionLearnsetOrderedPipeline(t *testing.T) {
 		},
 	})
 	evoSum, err := evoSvc.Sync(context.Background(), EvolutionSyncRequest{DexNumbers: []int{26}})
-	if err != nil || evoSum.ChainsUpdated != 1 || evoSum.StepsInserted != 1 || evoSum.FormChangesUpdated != 1 {
+	if err != nil || evoSum.ChainsUpdated != 1 || evoSum.StepsInserted != 1 {
 		t.Fatalf("EvolutionSync unexpected: sum=%+v err=%v", evoSum, err)
 	}
-	if repo.txCount < txBeforeEvo+2 {
-		t.Fatalf("expected EvolutionSync to wrap ReplaceEvolutionChain and form changes in WithTx, txCount=%d->%d", txBeforeEvo, repo.txCount)
+	if repo.txCount != txBeforeEvo+1 {
+		t.Fatalf("expected EvolutionSync to wrap ReplaceEvolutionFamily in single WithTx, txCount=%d->%d", txBeforeEvo, repo.txCount)
 	}
-	if len(repo.formChanges) != 1 || !strings.Contains(derefStr(repo.formChanges[0].EvolutionCondition), "雷丘进化石Ｘ") {
-		t.Fatalf("expected Mega form change referencing bound item, got %+v", repo.formChanges)
+	if len(repo.evoChains[25]) != 1 || len(repo.evoChains[26]) != 0 {
+		t.Fatalf("expected canonical chain_id=25 with 1 edge, got %+v", repo.evoChains)
 	}
 
-	// Empty upstream evolution parse must NOT wipe existing chain 26.
+	// Empty upstream evolution parse must NOT wipe existing canonical chain 25.
 	emptyEvoSvc := NewEvolutionSyncWithRepo(mockEvolutionRepo{repo}, &mockEvolutionSrc{steps: map[int][]wiki52poke.EvolutionStep{}})
 	emptySum, err := emptyEvoSvc.Sync(context.Background(), EvolutionSyncRequest{DexNumbers: []int{26}})
-	if err != nil || emptySum.SkippedEmpty != 1 || emptySum.ChainsUpdated != 0 || len(repo.evoChains[26]) != 1 {
-		t.Fatalf("expected empty evolution parse to preserve existing chain, sum=%+v chain=%+v err=%v", emptySum, repo.evoChains[26], err)
+	if err != nil || emptySum.SkippedEmpty != 1 || emptySum.ChainsUpdated != 0 || len(repo.evoChains[25]) != 1 {
+		t.Fatalf("expected empty evolution parse to preserve existing chain, sum=%+v chain=%+v err=%v", emptySum, repo.evoChains[25], err)
 	}
 
 	// Step 4: LearnsetSync merges multiple fallback tabs mapping to defaultForm, deduplicates identical alternate form, and creates stub move.
@@ -870,5 +945,98 @@ func TestMainlineFormTypeAndAbilityHistoryTimeline(t *testing.T) {
 		zapdosAbs[2].Generation != 6 || zapdosAbs[2].AbilityNameZh != "压迫感" || zapdosAbs[2].IsHidden != 0 ||
 		zapdosAbs[3].Generation != 6 || zapdosAbs[3].AbilityNameZh != "静电" || zapdosAbs[3].IsHidden != 1 {
 		t.Fatalf("unexpected Zapdos ability timeline: %+v", zapdosAbs)
+	}
+}
+
+func TestPokemonSyncMissingModeFiltersAndUnknownAbilityBackfill(t *testing.T) {
+	repo := newMockSyncRepo()
+	repo.abilities[1] = store.AbilityModel{ID: 1, NameZh: "茂盛"}
+	repo.pokemon[1] = store.PokemonModel{ID: 1, NameZh: "妙蛙种子"}
+
+	pokeSrc := &mockPokemonSrc{
+		list: []wiki52poke.PokemonSeed{
+			{DexNumber: 1, NameZh: "妙蛙种子", NameEn: "Bulbasaur"},
+			{DexNumber: 500, NameZh: "炎武王", NameEn: "Emboar"},
+			{DexNumber: 1026, NameZh: "新草主", NameEn: "Gen10Grass"},
+			{DexNumber: 1027, NameZh: "新电主", NameEn: "Gen10Electric"},
+		},
+		details: map[int]*wiki52poke.PokemonPayload{
+			500: {
+				DexNumber: 500, NameZh: "炎武王", NameEn: "Emboar", IntroducedGeneration: intPtr(5),
+				Forms: []wiki52poke.FormPayload{{
+					FormType: "default", FormCategory: "default", NameZh: "炎武王", DisplayNameZh: "炎武王",
+					NameEn: "Emboar", IsDefault: true, PrimaryType: "火", Abilities: []string{"茂盛"},
+				}},
+			},
+			1026: {
+				DexNumber: 1026, NameZh: "新草主", NameEn: "Gen10Grass", IntroducedGeneration: intPtr(10),
+				Forms: []wiki52poke.FormPayload{{
+					FormType: "default", FormCategory: "default", NameZh: "新草主", DisplayNameZh: "新草主",
+					NameEn: "Gen10Grass", IsDefault: true, PrimaryType: "草", Abilities: []string{"茂盛"},
+				}},
+			},
+			1027: {
+				DexNumber: 1027, NameZh: "新电主", NameEn: "Gen10Electric", IntroducedGeneration: intPtr(10),
+				Forms: []wiki52poke.FormPayload{{
+					FormType: "default", FormCategory: "default", NameZh: "新电主", DisplayNameZh: "新电主",
+					NameEn: "Gen10Electric", IsDefault: true, PrimaryType: "电", Abilities: []string{"雷霆跃迁"},
+				}},
+			},
+		},
+	}
+
+	pokeSvc := NewPokemonSyncWithRepo(mockPokemonRepo{repo}, pokeSrc)
+
+	// missing + startDex=1026 must intersect missing species with StartDex (excluding missing #500).
+	sum1, err := pokeSvc.Sync(context.Background(), PokemonSyncRequest{Mode: "missing", StartDex: 1026})
+	if err != nil {
+		t.Fatalf("missing+startDex sync: %v", err)
+	}
+	if len(sum1.SyncedDexNumbers) != 2 || sum1.SyncedDexNumbers[0] != 1026 || sum1.SyncedDexNumbers[1] != 1027 {
+		t.Fatalf("expected SyncedDexNumbers=[1026 1027], got %v", sum1.SyncedDexNumbers)
+	}
+	if len(sum1.UnknownAbilities) != 1 || sum1.UnknownAbilities[0] != "雷霆跃迁" {
+		t.Fatalf("expected UnknownAbilities=[雷霆跃迁], got %v", sum1.UnknownAbilities)
+	}
+	if len(sum1.UnknownAbilityDexNumbers) != 1 || sum1.UnknownAbilityDexNumbers[0] != 1027 {
+		t.Fatalf("expected UnknownAbilityDexNumbers=[1027], got %v", sum1.UnknownAbilityDexNumbers)
+	}
+	if _, exists := repo.pokemon[500]; exists {
+		t.Fatal("missing mode with startDex=1026 must not sync #500")
+	}
+
+	// Re-running in missing mode after #1026/#1027 were inserted matches 0 (confirming why backfill must use targeted).
+	abSvc := NewAbilitySyncWithRepo(repo, &mockAbilitySrc{
+		details: map[string]*wiki52poke.AbilityPayload{
+			"雷霆跃迁": {NameZh: "雷霆跃迁", NameEn: "Volt Surge", IntroducedGeneration: intPtr(10)},
+		},
+	})
+	if _, err := abSvc.Sync(context.Background(), EntitySyncRequest{Mode: "targeted", Names: sum1.UnknownAbilities}); err != nil {
+		t.Fatalf("ability backfill: %v", err)
+	}
+	sumMissingAgain, err := pokeSvc.Sync(context.Background(), PokemonSyncRequest{Mode: "missing", StartDex: 1026})
+	if err != nil || sumMissingAgain.Matched != 0 || len(sumMissingAgain.SyncedDexNumbers) != 0 {
+		t.Fatalf("expected 0 matched on second missing pass, got %+v err=%v", sumMissingAgain, err)
+	}
+
+	// Targeted re-sync of UnknownAbilityDexNumbers links ability_id cleanly.
+	sumBackfill, err := pokeSvc.Sync(context.Background(), PokemonSyncRequest{
+		Mode:       "targeted",
+		DexNumbers: sum1.UnknownAbilityDexNumbers,
+	})
+	if err != nil || sumBackfill.Upserted != 1 || len(sumBackfill.UnknownAbilities) != 0 {
+		t.Fatalf("targeted backfill unexpected: sum=%+v err=%v", sumBackfill, err)
+	}
+	var linked bool
+	for _, f := range repo.forms {
+		if f.PokemonID == 1027 {
+			abs := repo.formAbs[f.ID]
+			if len(abs) == 1 && abs[0].AbilityID != nil && *abs[0].AbilityID > 0 {
+				linked = true
+			}
+		}
+	}
+	if !linked {
+		t.Fatalf("expected #1027 form ability_id linked after targeted backfill, forms=%+v formAbs=%+v", repo.forms, repo.formAbs)
 	}
 }

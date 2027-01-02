@@ -63,9 +63,11 @@
 | `pokemonMapByID` | 物种基础行：图鉴号、中日英名、初登场世代 |
 | `formMapByID` | 按形态 ID 取形态行 |
 | `defaultFormMapByPokemon` | 每个物种的 `form_type = default` 形态 |
-| `currentFormStatsMap` | 形态当前世代种族值，值为 `StatBlock` |
+| `currentFormStatsMap` | 形态当前世代种族值（主系列优先），值为 `StatBlock` |
+| `championsFormStatsMap` | 形态 Champions 口径种族值（优先 `gen=99` 覆写，无覆写时回退主系列最新），供 Champions 速度线等场景使用 |
 | `currentFormTypesMap` | 形态当前世代属性，值为中文属性名切片 |
-| `currentFormAbilitiesMap` | 形态当前世代特性名与隐藏特性 |
+| `currentFormAbilitiesMap` | 形态当前世代特性名与隐藏特性（主系列优先） |
+| `championsFormAbilitiesMap` | 形态 Champions 口径特性名与隐藏特性（优先 `gen=99` 覆写，无覆写时回退主系列最新） |
 | `officialImagesMap` | 形态官图 `ImageAsset` |
 | `abilityDescriptionsMap` | 特性 ID → 描述 |
 | `itemMapByID` | 道具 ID → 名称与图片 |
@@ -86,7 +88,7 @@
 | `ValidateUsageFormats` | `usage_sync_helpers.go` | 同上，但未知片段返回错误。Worker 参数校验用这个 |
 | `ParseUsageSeasons` | `usage_sync_helpers.go` | 解析逗号分隔的赛季代码列表（去重保序），空输入默认 `["latest"]` |
 | `ValidateChampionsSyncScopes` | `champions_sync_helpers.go` | 校验 `seasons`/`regulations`/`items`/`all`；空字符串视为全部 |
-| `AbilitySyncService` / `ItemSyncService` / `MoveSyncService` / `FieldEffectSyncService` / `PokemonSyncService` / `FormItemSyncService` / `EvolutionSyncService` / `LearnsetSyncService` | `sync_*.go` | 8 个单一职责原子增量同步服务（直接消费 `wiki52poke` 领域模型，支持占位/无编号招式与特性自动转正、进化链空解析保护与多回退招式页签合并），供 Worker 独立任务与流水线按依赖拓扑编排调用 |
+| `AbilitySyncService` / `ItemSyncService` / `MoveSyncService` / `FieldEffectSyncService` / `PokemonSyncService` / `FormItemSyncService` / `EvolutionSyncService` / `LearnsetSyncService` | `sync_*.go` | 8 个单一职责原子增量同步服务（直接消费 `wiki52poke` 领域模型，支持占位/无编号招式与特性自动转正、规范家族进化链去重与空解析保护及多回退招式页签合并），供 Worker 独立任务与流水线按依赖拓扑编排调用 |
 | `ChampionsSyncService` / `ChampionsSeasonSyncService` / `UsageSyncService` | `champions*_sync.go`、`usage_sync.go` | Champions 赛制/道具/赛季与 pokechamdb 使用率增量同步服务（`usage_resolver.go` 复用 `wiki52poke.EnKey`/`JaKey` 与 `utils.ToFullwidthAlnum`/`ResolveNatureID` 并内置中文别名表） |
 
 ---
@@ -116,12 +118,12 @@
 
 | 名称 | 说明 |
 | --- | --- |
-| `BuildWikiURL` | 条目标题 → 52Poké 页面 URL，带 `variant=zh-hans` |
-| `ResolveWikiHref` | 相对链接补成绝对 Wiki URL |
+| `BuildWikiURL` | 条目标题 → 52Poké 页面 URL；传入绝对 URL 时仅放行 `wiki.52poke.com` |
+| `ResolveWikiHref` | 相对链接补成绝对 Wiki URL；绝对外链仅放行 `wiki.52poke.com`（防 SSRF） |
 | `BuildMovePageURL` / `BuildAbilityPageURL` / `BuildItemPageURL` | 三类条目页 |
 | `BuildLearnsetPageURL` | 物种招式表页；`generation = 99` 走 Champions |
-| `NormalizeMediaURL` | 协议相对或站内图片路径补成 `https` 绝对地址 |
-| `WithZhHansVariant` | 给 URL 加上简体变体参数 |
+| `NormalizeMediaURL` | 协议相对或站内图片路径补成 `https` 绝对地址，并限制仅放行 `*.52poke.com` 域名 |
+| `WithZhHansVariant` | 为 `52poke.com` 及子域 URL 加上 `variant=zh-hans` 简体变体参数 |
 
 ### 4.3 形态名（`wiki52poke/form_rules.go`，规则表 `wiki52poke/form_name_rules.json`）
 
@@ -141,7 +143,7 @@
 
 | 名称 | 说明 |
 | --- | --- |
-| `snapshot.Client` | 通用 HTTP 快照客户端：磁盘缓存（`LoadOrFetch` / `Fetch`）、跨实例短时新鲜度保护（`MinRefreshAge`）、临时文件原子落盘、限速与 404 识别（`ErrPageNotFound`） |
+| `snapshot.Client` | 通用 HTTP 快照客户端：磁盘缓存（`LoadOrFetch` / `Fetch`）、跨实例短时新鲜度保护（`MinRefreshAge`）、临时文件原子落盘、限速与 404 识别（`ErrPageNotFound`），内置 `AllowedHosts` 域名白名单与重定向逐跳校验、非 2xx 排空限流及有界 `curl` 回退 |
 | `snapshot.DecodeResponseBody` | 按 `Content-Encoding` 解 gzip / brotli / 明文 |
 | `snapshot.Slugify` | 生成安全缓存文件名 slug |
 | `wiki52poke.ExtractHTMLTitle` | 从 HTML 取 `<title>` |
@@ -199,7 +201,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `STELLAR_TYPE_ID` / `STATUS_DEFS` / `STATUS_TOX_ID` / `BATTLE_GAME_TYPE` / `GENDER_ID` / `BOOSTED_STAT_AUTO_ID` / `SWITCHING_STATE` | `constants.ts` | 伤害计算整数枚举常量（与 `backend/internal/service/battle.go` 1:1 对齐） |
 | `EFFECT_TYPE` / `TRIGGER` / `TARGET` / `MODIFIER_TYPE` / `BATTLE_STAT` / `MOVE_FLAG` / `MOVE_CATEGORY` | `battle-effects.ts` | 战斗效果整数枚举和中文标签 |
 | `FIELD_EFFECT_KIND` / `FIELD_EFFECT_SOURCE_TYPE` | `battle-effects.ts` | 场地效果大类与来源类型（特性 / 招式 / 道具） |
-| `API_CODE` | `constants.ts` | 统一 API 业务码（`0`/`40000`/`40400`/`41300`/`42200`/`50000`/`50300`，与后端 `response.go` 1:1 对齐） |
+| `API_CODE` | `constants.ts` | 统一 API 业务码（`0`/`40000`/`40400`/`41300`/`42200`/`42900`/`50000`/`50300`，与后端 `response.go` 1:1 对齐） |
 
 ---
 
@@ -218,7 +220,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `useDelayedLoading` | `hooks/useDelayedLoading.ts` | 延迟暴露瞬时 loading/pending 标记（默认 `120ms`），避免快速缓存/接口响应触发闪屏 |
 | `useIsNarrow` / `useCanDockBox` | `hooks/useIsNarrow.ts` | 视口断点：`useIsNarrow`（≤ 900px 窄屏折叠）与 `useCanDockBox`（≥ 1180px 允许队伍页三栏停靠盒子） |
 | `useBoxStore` / `useRawBoxStore` / `useTeamsStore` | `hooks/useBoxStore.ts` | 读取本地盒子（自动批量水合，支持 `{ enabled?: boolean }` 按需延迟水合）与队伍并监听 `localdex-box-changed` / `localdex-teams-changed` / 迁移完成 |
-| `usePokemonUsage` / `prefetchPokemonUsage` / `getCachedPokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取/预取并同步读取缓存的 Champions 使用率（支持 `fallbackFormId` 无缝回退默认形态、后台静默校验与 `settledKey` 竞态校验） |
+| `usePokemonUsage` / `prefetchPokemonUsage` / `getCachedPokemonUsage` | `hooks/usePokemonUsage.ts` | 按赛季、赛制、形态读取/预取并同步读取缓存的 Champions 使用率（有界 LRU+TTL `BoundedUsageCache`、`AbortController` 取消保护、支持 `fallbackFormId` 无缝回退默认形态、后台静默校验、`settledKey` 竞态校验、`isProvisional` 乐观回退过渡标记与在途无形态预取复用） |
+| `BoundedUsageCache` / `buildUsageKey` / `storePokemonUsageInCache` / `readCachedPokemonUsage` / `resolveCachedPokemonUsage` | `utils/usageCacheModel.ts` | 有界 LRU+TTL 使用率缓存类、缓存键构建、无 `formId` 预取按真实 `data.formId` 镜像双写、物种级空结果识别与同步缓存/临时回退解析纯函数 |
 | `useSpeedTierPool` | `hooks/useSpeedTierPool.ts` | 按当前赛季调用 `/champions/seasons/:id/speed-meta` 加载真实热门速度画像（无赛季自动回退最新活跃赛季，或切换全图鉴前 100 兜底；复用 `unifiedApi` 缓存与取消保护） |
 | `useMetaDamagePreview` | `hooks/useMetaDamagePreview.ts` | 通过收口接口 `POST /battle/damage/quick` 一次拉取并展示当前宝可梦对赛季主流对手的攻/守速算结果（含 `AbortController` 取消保护） |
 | `usePokemonTheme` | `hooks/usePokemonTheme.ts` | 宝可梦详情页动态主题（属性色首屏 + 立绘 Canvas 取色渐进增强与缓存） |
@@ -231,8 +234,9 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 
 | 名称 | 路径 | 说明 |
 | --- | --- | --- |
-| `resolvePokemonDisplayVariant` | `utils/helpers.ts` | 按形态和世代选出属性、种族值、特性、图片与形态级分类/身高/体重。页面不要自己挑 variant |
-| `buildFormGenerationSwitcher` | `utils/helpers.ts` | 汇总当前形态在属性/特性/种族值上的跨世代断点与变化维度，供 Hero 卡片统一渲染世代切换条 |
+| `resolvePokemonDisplayVariant` | `utils/helpers.ts` | 按形态与世代/版本复合键（兼容纯数字如 `9`/`99` 与 `"8\|LA"`）选出属性、种族值、特性、图片与形态级分类/身高/体重。页面不要自己挑 variant |
+| `parseGenerationSelection` / `buildFormGenerationSwitcher` | `utils/helpers.ts` | 解析纯数字或 `"gen\|gameVersionCode"` 复合世代选择值；汇总当前形态在属性/特性/种族值上的跨世代与版本覆写断点，生成唯一 `value` 选项供 Hero 卡片统一渲染切换条 |
+| `computeStatVariantDiff` | `utils/helpers.ts` | 计算当前激活种族值变体的差值（主系列仅在主系列变体间对比、Champions/版本覆写相对最新主系列对比） |
 | `buildPokemonFormOptions` / `buildPokemonGenerationOptions` | `utils/helpers.ts` | 详情页形态、世代下拉选项 |
 | `getShortFormName` / `findFormByTopItem` | `components/pokedex/formUtils.ts` | 提取列表/详情形态短名；按赛季 #1 持有物匹配改变形态的绑定形态（Mega 石、原始宝珠、面具、朽剑/盾等） |
 | `formatGenerationLabel` / `formatIntroducedGeneration` | `utils/helpers.ts` | 世代数字 →「第×世代」；99 为 Champions |
@@ -247,8 +251,8 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `calculateFinalStat` | `utils/statCalcModel.ts` | 按成员配置和种族值算一项最终能力 |
 | `calcClassicStat` / `calcChampionsStat` | `utils/statCalcModel.ts` | 经典 EV 公式与 Champions SP 公式 |
 | `calculateSpeedLine` | `utils/statCalcModel.ts` | 无投入、满速、极速三条速度 |
-| `applySpeedModifiers` / `buildBenchmarksForTab` / `evaluateFocusedTab` / `computeAllTabCounts` / `computeScenarioMatrix` / `solveMinSpeedInvestment` / `detectSpeedAbilities` / `detectSpeedItemMod` / `pickRecommendedSpeedNature` | `utils/speedTierModel.ts` | 正作速度多维修正（顺风/围巾/驱劲/铁球/特性/等级/麻痹/戏法空间）、基于真实热门配置的四视角对比（热门配置/极速线/满速线/0速线）、紧追目标与分水岭排序、多场景收益矩阵与最小 EV/SP 反推 |
-| `convertEvsToSps` / `convertSpsToEvs` / `evToSp` / `spToEv` | `utils/statCalcModel.ts` | EV 与 SP 互转 |
+| `applySpeedModifiers` / `buildBenchmarksForTab` / `evaluateFocusedTab` / `evaluateBenchmarksForTab` / `computeAllTabCounts` / `computeTabCountsFromBenchmarks` / `computeScenarioMatrix` / `computeScenarioMatrixFromBenchmarks` / `solveMinSpeedInvestment` / `detectSpeedAbilities` / `detectSpeedAbilityModFromLoadout` / `detectSpeedItemMod` / `pickRecommendedSpeedNature` | `utils/speedTierModel.ts`（聚合导出 `speedTierMath.ts` + `speedTierBenchmarks.ts`） | 正作速度多维修正（顺风/围巾/铁球/特性含驱劲激活古代活性或夸克充能及飞毛腿免疫麻痹/等级/4096 链乘后独立麻痹折半/戏法空间）、基于真实热门配置的四视角对比与预构建基准复用、紧追目标与分水岭排序、多场景收益矩阵与最小 EV/SP 反推 |
+| `convertEvsToSps` / `convertSpsToEvs` / `evToSp` / `spToEv` / `getPresetModeSwitchSkip` / `convertStatsForModeSwitch` | `utils/statCalcModel.ts` | EV 与 SP 互转及经典↔Champions 模式切换自动换算（含预设触发切模式时的单次字段跳过判定） |
 | `getNatureMultiplier` | `utils/statCalcModel.ts` | 性格对某一维的 0.9 / 1 / 1.1 |
 | `typeIconSrc` / `categoryIconSrc` | `utils/iconPaths.js` | 属性、分类图标路径 |
 | `parseShowdownText` | `utils/showdownFormat.ts` | Showdown / Pokepaste 文本 → 配置数组 |
@@ -285,7 +289,7 @@ Web 与需要同名常量的小程序逻辑以这里为源。属性、性格、�
 | `ViewToggle` | `components/ViewToggle.jsx` | 卡片 / 表格等视图切换 |
 | `TypeChip` | `components/TypeChip.tsx` | 属性芯片，`iconOnly` 只显示图标 |
 | `CategoryChip` | `components/CategoryChip.tsx` | 物理 / 特殊 / 变化芯片 |
-| `ExternalImage` | `components/ExternalImage.tsx` | 外链图，自动走 `/image-proxy`、对受控代理默认启用 `crossOrigin="anonymous"`（与详情主图共享浏览器缓存，异常时自动无 CORS 降级重试）、默认 `loading="lazy" decoding="async"`、支持 `fetchPriority`（兼容 React 18 小写 DOM 属性）与失败占位 |
+| `ExternalImage` | `components/ExternalImage.tsx` | 外链图，自动走 `/image-proxy`、默认 `referrerPolicy="no-referrer"`、对受控代理默认启用 `crossOrigin="anonymous"`（与详情主图共享浏览器缓存，异常时自动无 CORS 降级重试）、默认 `loading="lazy" decoding="async"`、支持 `fetchPriority`（兼容 React 18 小写 DOM 属性）与失败占位 |
 | `Loading` | `components/Loading.tsx` | 极简加载占位（保留用于追加分页/兜底，支持 `full`/`surface`/`inline`/`text` 变体、`minHeight` 防塌陷与延迟防闪） |
 | `SkeletonBlock` / `PageRouteSkeleton` / `PokedexListSkeleton` / `PokedexDetailSkeleton` / `UsageRankSkeleton` / `SideMovesSkeleton` / `EvolutionSkeleton` / `CatalogListSkeleton` / `CatalogDetailSkeleton` / `PokemonGridSkeleton` / `CompactListSkeleton` | `components/Skeleton.tsx` | 玻璃拟态结构化骨架屏组件族（与真实页面/列表/详情栅格 1:1 对齐，含 `useDelayedLoading` 防闪与 `prefers-reduced-motion` 适配） |
 | `Toast` | `components/Toast.jsx` | 短提示 |

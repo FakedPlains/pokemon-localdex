@@ -66,8 +66,12 @@ func setImageProxyResponseHeaders(c *gin.Context, etag string) {
 }
 
 func respondImageProxyError(c *gin.Context, statusCode int, msg string) {
+	c.Header("X-Content-Type-Options", "nosniff")
 	if statusCode == http.StatusNotFound {
 		c.Header("Cache-Control", imageProxyNotFoundCacheHdr)
+		// Publicly cacheable 404 responses must carry Vary: Origin so non-CORS misses
+		// cannot poison CDN caches for cross-origin requests under ALLOWED_ORIGINS allowlists.
+		ensureVaryOrigin(c.Writer.Header())
 	} else {
 		c.Header("Cache-Control", imageProxyNoStoreCacheHdr)
 	}

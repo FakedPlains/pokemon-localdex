@@ -3,13 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
-	"math"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
-	"github.com/fakedplains/pokemon-localdex/internal/utils"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -59,199 +56,18 @@ type ChampionsSpeedMetaEntry struct {
 	IsSecondaryForm  bool    `json:"isSecondaryForm,omitempty"`
 }
 
-var speedMetaTrackedAbilities = map[string]bool{
-	"叶绿素":  true,
-	"悠游自如": true,
-	"拨沙":   true,
-	"拨雪":   true,
-	"冲浪之尾": true,
-	"轻装":   true,
-	"飞毛腿":  true,
-	"古代活性": true,
-	"夸克充能": true,
-	"慢启动":  true,
-	"加速":   true,
-}
-
-var speedMetaIronBallItems = map[string]bool{
-	"黑色铁球": true,
-	"矫正背心": true,
-	"力量负重": true,
-	"力量护腕": true,
-	"力量腰带": true,
-	"力量镜":  true,
-	"力量束带": true,
-	"力量护踝": true,
-}
-
-func roundUsagePct(v float64) float64 {
-	return math.Round(v*10) / 10
-}
-
-type itemFormLookupKey struct {
-	pokemonID int
-	itemID    int
-}
-
-type resolvedSpeedMetaForm struct {
-	form             store.PokemonFormModel
-	resolvedItemName string
-	itemUsagePct     float64
-	isSecondary      bool
-	fromItemSwitch   bool
-}
-
-func extractParenVariant(s string) string {
-	for _, pair := range [][2]string{{"（", "）"}, {"(", ")"}} {
-		start := strings.Index(s, pair[0])
-		if start < 0 {
-			continue
-		}
-		rest := s[start+len(pair[0]):]
-		if end := strings.Index(rest, pair[1]); end > 0 {
-			return strings.TrimSpace(rest[:end])
-		}
-	}
-	return ""
-}
-
-// pickItemFormCandidate chooses the exact item-triggered form corresponding to `baseForm`
-// when multiple forms share one required item (e.g. Tatsugiri Curly/Droopy/Stretchy Mega,
-// Magearna Default/Original Mega, Meowstic Male/Female Mega).
-func pickItemFormCandidate(candidates []store.PokemonFormModel, baseForm store.PokemonFormModel) (store.PokemonFormModel, bool) {
-	if len(candidates) == 0 {
-		return store.PokemonFormModel{}, false
-	}
-	if len(candidates) == 1 {
-		return candidates[0], true
-	}
-
-	srcType := strings.ToLower(strings.TrimSpace(baseForm.FormType))
-	isDefault := baseForm.IsDefault != 0 || srcType == "" || srcType == "default"
-
-	if isDefault {
-		for _, c := range candidates {
-			if strings.ToLower(strings.TrimSpace(c.FormType)) == "mega" {
-				return c, true
-			}
-		}
-		for _, c := range candidates {
-			ft := strings.ToLower(strings.TrimSpace(c.FormType))
-			if ft == "curly-mega" || strings.Contains(c.NameZh, "上弓姿势") {
-				return c, true
-			}
-		}
-		return candidates[0], true
-	}
-
-	for _, c := range candidates {
-		ft := strings.ToLower(strings.TrimSpace(c.FormType))
-		if ft == srcType+"-mega" || strings.HasPrefix(ft, srcType+"-") {
-			return c, true
-		}
-	}
-	if srcType == "female" {
-		for _, c := range candidates {
-			ft := strings.ToLower(strings.TrimSpace(c.FormType))
-			if ft == "f-mega" || strings.HasPrefix(ft, "f-") || strings.Contains(ft, "female") {
-				return c, true
-			}
-		}
-	}
-	srcName := baseForm.NameZh
-	if baseForm.DisplayNameZh != nil && *baseForm.DisplayNameZh != "" {
-		srcName = *baseForm.DisplayNameZh
-	}
-	if variant := extractParenVariant(srcName); variant != "" {
-		for _, c := range candidates {
-			candName := c.NameZh
-			if c.DisplayNameZh != nil && *c.DisplayNameZh != "" {
-				candName += " " + *c.DisplayNameZh
-			}
-			if strings.Contains(candName, variant) {
-				return c, true
-			}
-		}
-	}
-	return candidates[0], true
-}
-
-// resolveSpeedMetaForms determines which battle form(s) a usage row should expose in speed tiers:
-//   - If the #1 held item matches an item-bound form's required_item_id for the same species
-//     (and that form isn't already listed separately), switch the primary entry to that form.
-//   - Supports multi-form species sharing a single Mega Stone (e.g. Tatsugiri Curly/Droopy/Stretchy,
-//     Magearna Default/Original) and non-default base forms (e.g. Eternal Flower Floette).
-//   - Additionally, any non-#1 held item matching a distinct item-bound form with usage >= 30%
-//     splits out a secondary entry so both base and Mega or dual Mega X/Y appear accurately.
-func resolveSpeedMetaForms(
-	baseForm store.PokemonFormModel,
-	usageItems []store.ChampionsUsageItemModel,
-	itemFormMap map[itemFormLookupKey][]store.PokemonFormModel,
-	itemNameByID map[int]string,
-	existingFormIDs map[int]bool,
-	emittedFormIDs map[int]bool,
-) []resolvedSpeedMetaForm {
-	isBoundForm := baseForm.RequiredItemID != nil && *baseForm.RequiredItemID > 0
-	if isBoundForm || len(usageItems) == 0 {
-		if emittedFormIDs[baseForm.ID] {
-			return nil
-		}
-		emittedFormIDs[baseForm.ID] = true
-		return []resolvedSpeedMetaForm{{form: baseForm}}
-	}
-
-	var out []resolvedSpeedMetaForm
-	primarySwitched := false
-
-	// 1. Check #1 held item for primary item-bound form switch
-	topItem := usageItems[0]
-	if target, ok := pickItemFormCandidate(itemFormMap[itemFormLookupKey{pokemonID: baseForm.PokemonID, itemID: topItem.ItemID}], baseForm); ok &&
-		target.ID != baseForm.ID &&
-		!existingFormIDs[target.ID] &&
-		!emittedFormIDs[target.ID] {
-		emittedFormIDs[target.ID] = true
-		out = append(out, resolvedSpeedMetaForm{
-			form:             target,
-			resolvedItemName: itemNameByID[topItem.ItemID],
-			itemUsagePct:     roundUsagePct(topItem.Percentage),
-			isSecondary:      false,
-			fromItemSwitch:   true,
-		})
-		primarySwitched = true
-	}
-
-	if !primarySwitched && !emittedFormIDs[baseForm.ID] {
-		emittedFormIDs[baseForm.ID] = true
-		out = append(out, resolvedSpeedMetaForm{form: baseForm})
-	}
-
-	// 2. Split out secondary high-usage (>= 30%) item-bound forms (e.g. #2 Mega Stone or dual Mega X/Y)
-	for i := 1; i < len(usageItems); i++ {
-		it := usageItems[i]
-		if it.Percentage < secondaryItemFormThresholdPct {
-			continue
-		}
-		target, ok := pickItemFormCandidate(itemFormMap[itemFormLookupKey{pokemonID: baseForm.PokemonID, itemID: it.ItemID}], baseForm)
-		if !ok || target.ID == baseForm.ID || existingFormIDs[target.ID] || emittedFormIDs[target.ID] {
-			continue
-		}
-		emittedFormIDs[target.ID] = true
-		out = append(out, resolvedSpeedMetaForm{
-			form:             target,
-			resolvedItemName: itemNameByID[it.ItemID],
-			itemUsagePct:     roundUsagePct(it.Percentage),
-			isSecondary:      true,
-			fromItemSwitch:   true,
-		})
-	}
-
-	return out
-}
-
-// isSpeedMetaSwitchableForm checks whether a non-default form is activated by a bound held item
-// (Mega Stones, Primal Orbs, Rusted Sword/Shield, Griseous/Adamant/Lustrous Orbs, Ogerpon Masks, etc.).
-func isSpeedMetaSwitchableForm(fm store.PokemonFormModel) bool {
-	return fm.IsDefault == 0 && fm.RequiredItemID != nil && *fm.RequiredItemID > 0
+type speedMetaBatchData struct {
+	pokeMap         map[int]pokemonBasicRow
+	formByID        map[int]store.PokemonFormModel
+	itemFormMap     map[itemFormLookupKey][]store.PokemonFormModel
+	existingFormIDs map[int]bool
+	itemMap         map[int]itemBasicRow
+	itemNameByID    map[int]string
+	abilityNameByID map[int]string
+	naturesByUID    map[int][]store.ChampionsUsageNatureModel
+	spreadsByUID    map[int][]store.ChampionsUsageEvSpreadModel
+	itemsByUID      map[int][]store.ChampionsUsageItemModel
+	abilitiesByUID  map[int][]store.ChampionsUsageAbilityModel
 }
 
 // GetChampionsSpeedMeta returns real-world speed distributions (natures, Speed SP spreads,
@@ -314,20 +130,9 @@ func sliceSpeedMetaByRankLimit(all []ChampionsSpeedMetaEntry, limit int) []Champ
 	return out
 }
 
-func (s *Service) fetchChampionsSpeedMetaUncached(ctx context.Context, cacheKey string, seasonID int, format string) ([]ChampionsSpeedMetaEntry, error) {
-	usageRows, err := s.store.ListChampionsUsagePokemonTop(ctx, seasonID, format, MaxSpeedMetaLimit)
-	if err != nil {
-		return nil, err
-	}
-	if len(usageRows) == 0 {
-		empty := make([]ChampionsSpeedMetaEntry, 0)
-		s.speedMetaCache.Set(cacheKey, empty)
-		return empty, nil
-	}
-
+func (s *Service) loadSpeedMetaBatchData(ctx context.Context, usageRows []store.ChampionsUsagePokemonModel) (*speedMetaBatchData, error) {
 	usageIDs := make([]int, 0, len(usageRows))
 	pids := make([]int, 0, len(usageRows))
-	baseFormIDs := make([]int, 0, len(usageRows))
 	existingFormIDs := make(map[int]bool, len(usageRows))
 	for _, r := range usageRows {
 		if r.ID > 0 {
@@ -337,20 +142,89 @@ func (s *Service) fetchChampionsSpeedMetaUncached(ctx context.Context, cacheKey 
 			pids = append(pids, r.PokemonID)
 		}
 		if r.FormID > 0 {
-			baseFormIDs = append(baseFormIDs, r.FormID)
 			existingFormIDs[r.FormID] = true
 		}
 	}
 
-	// Batch load base entities + all sibling forms (for Mega/Primal required_item_id resolution)
-	pokeMap, err := s.pokemonMapByID(ctx, pids)
-	if err != nil {
+	// Wave 1: batch load base entities, sibling forms, and usage child tables concurrently
+	// (bounded to 4 goroutines to respect the 1C1G PostgreSQL connection pool budget).
+	var (
+		pokeMap         map[int]pokemonBasicRow
+		allSpeciesForms []store.PokemonFormModel
+		natureRows      []store.ChampionsUsageNatureModel
+		spreadRows      []store.ChampionsUsageEvSpreadModel
+		itemRows        []store.ChampionsUsageItemModel
+		abilityRows     []store.ChampionsUsageAbilityModel
+	)
+	g1, gctx1 := errgroup.WithContext(ctx)
+	g1.SetLimit(4)
+	g1.Go(func() error {
+		var err error
+		pokeMap, err = s.pokemonMapByID(gctx1, pids)
+		return err
+	})
+	g1.Go(func() error {
+		var err error
+		allSpeciesForms, err = s.store.ListFormsByPokemonIDs(gctx1, pids)
+		return err
+	})
+	g1.Go(func() error {
+		var err error
+		natureRows, err = s.store.ListChampionsUsageNaturesByUsageIDs(gctx1, usageIDs)
+		return err
+	})
+	g1.Go(func() error {
+		var err error
+		spreadRows, err = s.store.ListChampionsUsageEvSpreadsByUsageIDs(gctx1, usageIDs)
+		return err
+	})
+	g1.Go(func() error {
+		var err error
+		itemRows, err = s.store.ListChampionsUsageItemsByUsageIDs(gctx1, usageIDs)
+		return err
+	})
+	g1.Go(func() error {
+		var err error
+		abilityRows, err = s.store.ListChampionsUsageAbilitiesByUsageIDs(gctx1, usageIDs)
+		return err
+	})
+	if err := g1.Wait(); err != nil {
 		return nil, err
 	}
-	allSpeciesForms, err := s.store.ListFormsByPokemonIDs(ctx, pids)
-	if err != nil {
+
+	itemIDs := make([]int, 0, len(itemRows))
+	for _, r := range itemRows {
+		if r.ItemID > 0 {
+			itemIDs = append(itemIDs, r.ItemID)
+		}
+	}
+	abilityIDs := make([]int, 0, len(abilityRows))
+	for _, r := range abilityRows {
+		if r.AbilityID > 0 {
+			abilityIDs = append(abilityIDs, r.AbilityID)
+		}
+	}
+
+	// Wave 2: resolve item and ability dictionaries concurrently.
+	var (
+		itemMap       map[int]itemBasicRow
+		abilityModels []store.AbilityModel
+	)
+	g2, gctx2 := errgroup.WithContext(ctx)
+	g2.Go(func() error {
+		var err error
+		itemMap, err = s.itemMapByID(gctx2, itemIDs)
+		return err
+	})
+	g2.Go(func() error {
+		var err error
+		abilityModels, err = s.store.FindAbilitiesByIDs(gctx2, abilityIDs)
+		return err
+	})
+	if err := g2.Wait(); err != nil {
 		return nil, err
 	}
+
 	formByID := make(map[int]store.PokemonFormModel, len(allSpeciesForms))
 	itemFormMap := make(map[itemFormLookupKey][]store.PokemonFormModel)
 	for _, fm := range allSpeciesForms {
@@ -361,55 +235,15 @@ func (s *Service) fetchChampionsSpeedMetaUncached(ctx context.Context, cacheKey 
 		}
 	}
 
-	// Batch load usage child tables
-	natureRows, err := s.store.ListChampionsUsageNaturesByUsageIDs(ctx, usageIDs)
-	if err != nil {
-		return nil, err
-	}
-	spreadRows, err := s.store.ListChampionsUsageEvSpreadsByUsageIDs(ctx, usageIDs)
-	if err != nil {
-		return nil, err
-	}
-	itemRows, err := s.store.ListChampionsUsageItemsByUsageIDs(ctx, usageIDs)
-	if err != nil {
-		return nil, err
-	}
-	abilityRows, err := s.store.ListChampionsUsageAbilitiesByUsageIDs(ctx, usageIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	itemIDs := make([]int, 0, len(itemRows))
-	for _, r := range itemRows {
-		if r.ItemID > 0 {
-			itemIDs = append(itemIDs, r.ItemID)
-		}
-	}
-	itemMap, err := s.itemMapByID(ctx, itemIDs)
-	if err != nil {
-		return nil, err
-	}
 	itemNameByID := make(map[int]string, len(itemMap))
 	for id, it := range itemMap {
 		itemNameByID[id] = it.NameZh
-	}
-
-	abilityIDs := make([]int, 0, len(abilityRows))
-	for _, r := range abilityRows {
-		if r.AbilityID > 0 {
-			abilityIDs = append(abilityIDs, r.AbilityID)
-		}
-	}
-	abilityModels, err := s.store.FindAbilitiesByIDs(ctx, abilityIDs)
-	if err != nil {
-		return nil, err
 	}
 	abilityNameByID := make(map[int]string, len(abilityModels))
 	for _, a := range abilityModels {
 		abilityNameByID[a.ID] = a.NameZh
 	}
 
-	// Group child rows by usage_pokemon_id
 	naturesByUID := make(map[int][]store.ChampionsUsageNatureModel, len(usageRows))
 	for _, r := range natureRows {
 		naturesByUID[r.UsagePokemonID] = append(naturesByUID[r.UsagePokemonID], r)
@@ -427,6 +261,39 @@ func (s *Service) fetchChampionsSpeedMetaUncached(ctx context.Context, cacheKey 
 		abilitiesByUID[r.UsagePokemonID] = append(abilitiesByUID[r.UsagePokemonID], r)
 	}
 
+	return &speedMetaBatchData{
+		pokeMap:         pokeMap,
+		formByID:        formByID,
+		itemFormMap:     itemFormMap,
+		existingFormIDs: existingFormIDs,
+		itemMap:         itemMap,
+		itemNameByID:    itemNameByID,
+		abilityNameByID: abilityNameByID,
+		naturesByUID:    naturesByUID,
+		spreadsByUID:    spreadsByUID,
+		itemsByUID:      itemsByUID,
+		abilitiesByUID:  abilitiesByUID,
+	}, nil
+}
+
+func (s *Service) fetchChampionsSpeedMetaUncached(ctx context.Context, cacheKey string, seasonID int, format string) ([]ChampionsSpeedMetaEntry, error) {
+	usageRows, err := s.store.ListChampionsUsagePokemonTop(ctx, seasonID, format, MaxSpeedMetaLimit)
+	if err != nil {
+		return nil, err
+	}
+	if len(usageRows) == 0 {
+		empty := make([]ChampionsSpeedMetaEntry, 0)
+		if s.isKnownChampionsSeason(ctx, seasonID) {
+			s.speedMetaCache.Set(cacheKey, empty)
+		}
+		return empty, nil
+	}
+
+	batch, err := s.loadSpeedMetaBatchData(ctx, usageRows)
+	if err != nil {
+		return nil, err
+	}
+
 	// Pre-resolve all effective forms (including primary Mega switch & secondary >=30% Mega splits)
 	// so stats, images, and Mega abilities can all be loaded in a single batch IN pass.
 	type plannedRow struct {
@@ -435,22 +302,22 @@ func (s *Service) fetchChampionsSpeedMetaUncached(ctx context.Context, cacheKey 
 		res   resolvedSpeedMetaForm
 	}
 	planned := make([]plannedRow, 0, len(usageRows)+16)
-	targetFormIDs := make([]int, 0, len(baseFormIDs)+16)
+	targetFormIDs := make([]int, 0, len(usageRows)+16)
 	switchedFormIDs := make([]int, 0, 16)
 	emittedFormIDs := make(map[int]bool, len(usageRows)+16)
 
 	for _, r := range usageRows {
-		p, okP := pokeMap[r.PokemonID]
-		baseForm, okF := formByID[r.FormID]
+		p, okP := batch.pokeMap[r.PokemonID]
+		baseForm, okF := batch.formByID[r.FormID]
 		if !okP || !okF {
 			continue
 		}
 		resolvedList := resolveSpeedMetaForms(
 			baseForm,
-			itemsByUID[r.ID],
-			itemFormMap,
-			itemNameByID,
-			existingFormIDs,
+			batch.itemsByUID[r.ID],
+			batch.itemFormMap,
+			batch.itemNameByID,
+			batch.existingFormIDs,
 			emittedFormIDs,
 		)
 		for _, rf := range resolvedList {
@@ -462,171 +329,49 @@ func (s *Service) fetchChampionsSpeedMetaUncached(ctx context.Context, cacheKey 
 		}
 	}
 
-	statsMap, err := s.currentFormStatsMap(ctx, targetFormIDs)
-	if err != nil {
-		return nil, err
-	}
-	imgMap, err := s.officialImagesMap(ctx, targetFormIDs)
-	if err != nil {
-		return nil, err
-	}
-	var switchedAbilityMap map[int]*formAbilityAgg
+	// Wave 3: batch load effective form stats, images, and switched-form abilities concurrently.
+	var (
+		statsMap           map[int]*StatBlock
+		imgMap             map[int]*ImageAsset
+		switchedAbilityMap map[int]*formAbilityAgg
+	)
+	g3, gctx3 := errgroup.WithContext(ctx)
+	g3.Go(func() error {
+		var err error
+		statsMap, err = s.championsFormStatsMap(gctx3, targetFormIDs)
+		return err
+	})
+	g3.Go(func() error {
+		var err error
+		imgMap, err = s.officialImagesMap(gctx3, targetFormIDs)
+		return err
+	})
 	if len(switchedFormIDs) > 0 {
-		switchedAbilityMap, err = s.currentFormAbilitiesMap(ctx, switchedFormIDs)
-		if err != nil {
-			return nil, err
-		}
+		g3.Go(func() error {
+			var err error
+			switchedAbilityMap, err = s.championsFormAbilitiesMap(gctx3, switchedFormIDs)
+			return err
+		})
+	}
+	if err := g3.Wait(); err != nil {
+		return nil, err
 	}
 
 	entries := make([]ChampionsSpeedMetaEntry, 0, len(planned))
 	for _, pl := range planned {
-		r := pl.usage
-		p := pl.poke
-		f := pl.res.form
-		st := statsMap[f.ID]
+		st := statsMap[pl.res.form.ID]
 		if st == nil || st.Spe <= 0 {
 			continue
 		}
-
-		// Aggregate speed nature direction distribution
-		var plusPct, neutralPct, minusPct float64
-		topNature := ""
-		topNatureDir := "neutral"
-		for i, nr := range naturesByUID[r.ID] {
-			nd, ok := utils.NatureDefs[nr.NatureID]
-			dir := "neutral"
-			if ok {
-				if nd.UpStatID == 6 {
-					dir = "up"
-					plusPct += nr.Percentage
-				} else if nd.DownStatID == 6 {
-					dir = "down"
-					minusPct += nr.Percentage
-				} else {
-					neutralPct += nr.Percentage
-				}
-			} else {
-				neutralPct += nr.Percentage
-			}
-			if i == 0 {
-				if ok {
-					topNature = nd.NameZh
-				}
-				topNatureDir = dir
-			}
-		}
-
-		// Collapse spreads sharing the same Speed SP
-		speBuckets := make(map[int]float64)
-		for _, sr := range spreadsByUID[r.ID] {
-			speBuckets[sr.Spe] += sr.Percentage
-		}
-		topSpreads := make([]ChampionsSpeedMetaSpread, 0, len(speBuckets))
-		for spe, pct := range speBuckets {
-			topSpreads = append(topSpreads, ChampionsSpeedMetaSpread{
-				Spe:   spe,
-				Usage: roundUsagePct(pct),
-			})
-		}
-		sort.Slice(topSpreads, func(i, j int) bool {
-			if topSpreads[i].Usage != topSpreads[j].Usage {
-				return topSpreads[i].Usage > topSpreads[j].Usage
-			}
-			return topSpreads[i].Spe > topSpreads[j].Spe
-		})
-		if len(topSpreads) > 3 {
-			topSpreads = topSpreads[:3]
-		}
-
-		// Mega/Primal forms must hold their required stone, so Scarf/Booster/Iron Ball cannot apply.
-		isBoundItemForm := pl.res.fromItemSwitch || (f.RequiredItemID != nil && *f.RequiredItemID > 0)
-		var scarfPct, boosterPct, ironBallPct float64
-		if !isBoundItemForm {
-			for _, ir := range itemsByUID[r.ID] {
-				it, ok := itemMap[ir.ItemID]
-				if !ok {
-					continue
-				}
-				switch {
-				case it.NameZh == "讲究围巾":
-					scarfPct += ir.Percentage
-				case it.NameZh == "驱劲能量":
-					boosterPct += ir.Percentage
-				case speedMetaIronBallItems[it.NameZh]:
-					ironBallPct += ir.Percentage
-				}
-			}
-		}
-
-		// Speed abilities: for switched Mega/Primal forms, inspect the target form's own abilities
-		// instead of inheriting pre-Mega usage abilities (e.g. Mega Venusaur loses Chlorophyll;
-		// Mega Swampert gains Swift Swim).
-		var speedAbs []ChampionsSpeedMetaAbility
-		if pl.res.fromItemSwitch {
-			if agg := switchedAbilityMap[f.ID]; agg != nil {
-				seenAb := make(map[string]bool)
-				for _, name := range agg.Abilities {
-					if speedMetaTrackedAbilities[name] && !seenAb[name] {
-						seenAb[name] = true
-						speedAbs = append(speedAbs, ChampionsSpeedMetaAbility{NameZh: name, Usage: 100})
-					}
-				}
-				if agg.Hidden != "" && speedMetaTrackedAbilities[agg.Hidden] && !seenAb[agg.Hidden] {
-					speedAbs = append(speedAbs, ChampionsSpeedMetaAbility{NameZh: agg.Hidden, Usage: 100})
-				}
-			}
-		} else {
-			for _, ar := range abilitiesByUID[r.ID] {
-				name := abilityNameByID[ar.AbilityID]
-				if !speedMetaTrackedAbilities[name] || ar.Percentage <= 0 {
-					continue
-				}
-				speedAbs = append(speedAbs, ChampionsSpeedMetaAbility{
-					NameZh: name,
-					Usage:  roundUsagePct(ar.Percentage),
-				})
-			}
-			sort.Slice(speedAbs, func(i, j int) bool {
-				return speedAbs[i].Usage > speedAbs[j].Usage
-			})
-		}
-
-		var imgURL string
-		if img := imgMap[f.ID]; img != nil {
-			imgURL = img.URL
-		}
-		var formName string
-		if f.IsDefault == 0 {
-			if f.DisplayNameZh != nil && *f.DisplayNameZh != "" {
-				formName = *f.DisplayNameZh
-			} else {
-				formName = f.NameZh
-			}
-		}
-
-		entries = append(entries, ChampionsSpeedMetaEntry{
-			PokemonID:        p.ID,
-			FormID:           f.ID,
-			DexNumber:        p.DexNumber,
-			NameZh:           p.NameZh,
-			FormName:         formName,
-			UsageRank:        r.Rank,
-			BaseSpe:          st.Spe,
-			ImageURL:         imgURL,
-			TopNature:        topNature,
-			TopNatureSpeDir:  topNatureDir,
-			PlusNaturePct:    roundUsagePct(plusPct),
-			NeutralNaturePct: roundUsagePct(neutralPct),
-			MinusNaturePct:   roundUsagePct(minusPct),
-			TopSpreads:       topSpreads,
-			ScarfPct:         roundUsagePct(scarfPct),
-			BoosterPct:       roundUsagePct(boosterPct),
-			IronBallPct:      roundUsagePct(ironBallPct),
-			SpeedAbilities:   speedAbs,
-			ResolvedItemName: pl.res.resolvedItemName,
-			ItemUsagePct:     pl.res.itemUsagePct,
-			IsSecondaryForm:  pl.res.isSecondary,
-		})
+		entries = append(entries, buildSpeedMetaEntry(
+			pl.usage,
+			pl.poke,
+			pl.res,
+			st.Spe,
+			imgMap[pl.res.form.ID],
+			batch,
+			switchedAbilityMap[pl.res.form.ID],
+		))
 	}
 
 	s.speedMetaCache.Set(cacheKey, entries)

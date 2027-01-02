@@ -1,9 +1,9 @@
-import { type RefObject } from "react";
+import { memo, type RefObject } from "react";
 import type { PokemonCardSummary } from "@pokemon-localdex/store-types";
 import { TYPE_BG_RGB } from "@pokemon-localdex/store-types/constants";
 import ExternalImage from "../ExternalImage.tsx";
-import TypeChip from "../TypeChip.jsx";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
+import TypeChip from "../TypeChip.tsx";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
 import { getShortFormName } from "./formUtils";
 
 const EAGER_CARD_IMAGE_COUNT = 16;
@@ -21,7 +21,7 @@ interface PokedexCardListProps {
   activeCardRef: RefObject<HTMLButtonElement | null>;
 }
 
-export default function PokedexCardList({
+function PokedexCardList({
   displayList,
   loading,
   hasSelection,
@@ -112,3 +112,5 @@ export default function PokedexCardList({
     </div>
   );
 }
+
+export default memo(PokedexCardList);

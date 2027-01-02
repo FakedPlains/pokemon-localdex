@@ -139,7 +139,7 @@ var (
 	reTogglePBaseIdx   = regexp.MustCompile(`toggle-p-(\d+)base`)
 	reToggleCBaseIdx   = regexp.MustCompile(`toggle-(\d+)base`)
 	reToggleFormClass  = regexp.MustCompile(`^form(\d+)$`)
-	reStatGenMarker    = regexp.MustCompile(`[（(]?(第[一二三四五六七八九十]+世代(?:起|之前|以前)?)[）)]?`)
+	reStatGenMarker    = regexp.MustCompile(`[（(]?(第[一二三四五六七八九十]+世代(?:起|之前|以前|前)?)[）)]?`)
 	reStatHP           = regexp.MustCompile(`(?:ＨＰ|HP)\s*[：:]\s*(\d+)`)
 	reStatAtk          = regexp.MustCompile(`攻击\s*[：:]\s*(\d+)`)
 	reStatDef          = regexp.MustCompile(`防御\s*[：:]\s*(\d+)`)
@@ -279,12 +279,12 @@ func NormalizePokemonDetailPage(page *snapshot.RawPage, seed PokemonSeed) Pokemo
 	// 2. Category, height, weight from infobox
 	extractInfoboxMeta(doc, &payload)
 
-	// 3. Default abilities & historical type/ability changes
-	parsedAb := ParsePokemonAbilities(page.HTML)
+	// 3. Default abilities & historical type/ability changes (reuse parsed DOM)
+	parsedAb := parsePokemonAbilitiesFromDoc(doc, page.HTML)
 	payload.Abilities = parsedAb.Abilities
 	payload.HiddenAbility = parsedAb.HiddenAbility
 	payload.AbilityChanges = parsedAb.Changes
-	payload.TypeChanges = ExtractTypeChanges(page.HTML, seed.NameZh)
+	payload.TypeChanges = extractTypeChangesFromDoc(doc, seed.NameZh)
 
 	// 4. Multi-form HTML toggle extraction (types, per-form abilities, per-form & per-gen stats)
 	extraForms, baseStatVariants := extractFormsFromHTML(doc, seed.NameZh)
@@ -375,8 +375,8 @@ func NormalizePokemonDetailPage(page *snapshot.RawPage, seed PokemonSeed) Pokemo
 		forms = append(forms, ef)
 	}
 
-	// 7. Resolve base & per-form images (official, shinyOfficial, sprite, shinySprite)
-	baseImgs, formImgs := ResolvePokemonImageAssets(page.HTML, seed.DexNumber, seed.NameZh, seed.NameEn, forms)
+	// 7. Resolve base & per-form images (official, shinyOfficial, sprite, shinySprite) reusing parsed DOM
+	baseImgs, formImgs := resolvePokemonImageAssetsFromDoc(doc, seed.DexNumber, seed.NameZh, seed.NameEn, forms)
 	payload.Images = baseImgs
 	forms[0].Images = baseImgs
 	for i := 1; i < len(forms); i++ {

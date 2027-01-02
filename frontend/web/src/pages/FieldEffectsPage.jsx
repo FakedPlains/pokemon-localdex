@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
-import { useApi } from "../hooks/useApi.js";
+import { unifiedApi } from "../utils/api.ts";
+import { useApi } from "../hooks/useApi.ts";
 import { CatalogListSkeleton } from "../components/Skeleton.tsx";
 import PageSearchInput from "../components/PageSearchInput.tsx";
 import FieldEffectDetailContent from "../components/catalog/FieldEffectDetailContent.jsx";

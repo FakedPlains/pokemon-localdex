@@ -3,6 +3,7 @@ package wiki52poke
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -70,13 +71,20 @@ var (
 	reFormSlug     = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
+// getFormRules loads embedded form_name_rules.json once and fails fast on corrupt
+// compile-time rules so broken JSON or regex patterns never silently degrade to empty matching.
 func getFormRules() *formNameRules {
 	rulesOnce.Do(func() {
-		_ = json.Unmarshal(formNameRulesJSON, &loadedRules)
+		if err := json.Unmarshal(formNameRulesJSON, &loadedRules); err != nil {
+			panic(fmt.Errorf("wiki52poke: parse embedded form_name_rules.json: %w", err))
+		}
 		for i := range loadedRules.FormSuffixRules {
-			if re, err := regexp.Compile(loadedRules.FormSuffixRules[i].Pattern); err == nil {
-				loadedRules.FormSuffixRules[i].re = re
+			pattern := loadedRules.FormSuffixRules[i].Pattern
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				panic(fmt.Errorf("wiki52poke: compile formSuffixRules[%d] pattern %q: %w", i, pattern, err))
 			}
+			loadedRules.FormSuffixRules[i].re = re
 		}
 	})
 	return &loadedRules
@@ -334,13 +342,16 @@ func ChampionsFormCodeToFormType(formCode, nameZh string) string {
 	if strings.Contains(label, "阿罗拉") || code == "A" {
 		return "alola"
 	}
+	if code == "GZ" || ((strings.Contains(label, "伽勒尔") || code == "G") && strings.Contains(label, "达摩模式")) {
+		return "galar-zen"
+	}
 	if strings.Contains(label, "伽勒尔") || code == "G" {
 		return "galar"
 	}
 	if strings.Contains(label, "洗翠") {
 		return "hisui"
 	}
-	if strings.Contains(label, "帕底亚") {
+	if strings.Contains(label, "帕底亚") || code == "P" || code == "PC" || code == "PB" || code == "PA" {
 		switch {
 		case strings.Contains(label, "斗战种") || code == "PC":
 			return "paldea-combat"

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import { proxyImageUrl } from "../../utils/imageProxy.ts";
 import { isCorsSafeImageUrl } from "../../utils/pokemonTheme.ts";
 
 export function resolveDrawerImageAsset(images, mode) {
@@ -49,6 +49,7 @@ export default function DrawerImage({ images, mode, onModeChange, onArtworkReady
             alt={src.alt || ""}
             decoding="async"
             fetchpriority="high"
+            referrerPolicy="no-referrer"
             crossOrigin={useCors ? "anonymous" : undefined}
             onLoad={handleLoad}
             onError={handleError}

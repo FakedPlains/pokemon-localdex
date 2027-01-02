@@ -92,7 +92,7 @@ func (s *Store) FindAbilitiesByIDs(ctx context.Context, abilityIDs []int) ([]Abi
 
 func (s *Store) ListAllAbilitiesForResolve(ctx context.Context) ([]AbilityModel, error) {
 	var rows []AbilityModel
-	err := s.gdb.WithContext(ctx).Select("id", "name_zh", "name_ja", "name_en").Find(&rows).Error
+	err := s.gdb.WithContext(ctx).Select("id", "name_zh", "name_ja", "name_en").Order("id ASC").Find(&rows).Error
 	return rows, err
 }
 

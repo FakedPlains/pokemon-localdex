@@ -436,13 +436,16 @@ export default function PokemonDetailPage() {
           {(currentForm?.category || detail.category) && (
             <Text className='pd-hero-meta-text'>{currentForm?.category || detail.category}</Text>
           )}
-          {(currentForm?.heightM ?? detail.heightM) && (
-            <Text className='pd-hero-meta-text'>{currentForm?.heightM ?? detail.heightM}m</Text>
-          )}
+          {(() => {
+            const h = currentForm?.heightM ?? detail.heightM
+            return typeof h === 'number' && h > 0 ? (
+              <Text className='pd-hero-meta-text'>{h}m</Text>
+            ) : null
+          })()}
           {(() => {
             const isGmax = currentForm?.formCategory === 'gigantamax' || currentForm?.formType === 'gmax'
             const w = currentForm?.weightKg != null ? currentForm.weightKg : (isGmax ? null : detail.weightKg)
-            return w ? <Text className='pd-hero-meta-text'>{w}kg</Text> : null
+            return typeof w === 'number' && w > 0 ? <Text className='pd-hero-meta-text'>{w}kg</Text> : null
           })()}
         </View>
       </View>

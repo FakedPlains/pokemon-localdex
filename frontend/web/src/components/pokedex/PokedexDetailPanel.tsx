@@ -26,6 +26,7 @@ interface PokedexDetailPanelProps {
   usageError?: string | null;
   usageSettledKey?: string;
   usageIsFallback?: boolean;
+  usageProvisional?: boolean;
   usageFallbackFormId?: number | null;
   onFormIdChange?: (formId: number | null) => void;
   onSelectPokemon?: (pokemonId: number, formId?: number) => void;
@@ -51,24 +52,27 @@ export default function PokedexDetailPanel({
   usageError = null,
   usageSettledKey = "",
   usageIsFallback = false,
+  usageProvisional = false,
   usageFallbackFormId = null,
   onFormIdChange,
   onSelectPokemon,
 }: PokedexDetailPanelProps) {
   const isSwitchingDetail = Boolean(detail && detailLoading);
-  const showSwitchingPill = useDelayedLoading(isSwitchingDetail, 280);
+  // Staggered ahead of PokedexPage's SWITCH_SKELETON_GRACE_MS (380ms) so the subtle pill
+  // actually appears during 120–380ms transitions before falling back to a full skeleton.
+  const showSwitchingPill = useDelayedLoading(isSwitchingDetail, 120);
 
   return (
-    <AnimatePresence mode="wait">
+    <AnimatePresence mode={hideClose ? "wait" : "popLayout"}>
       {hasSelection && (
         <motion.div
           key="detail-panel"
           className="dex-detail-panel"
           ref={detailRef}
-          initial={{ opacity: 0, y: 24, scale: 0.97 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 16, scale: 0.98 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: 0, x: 18, scale: 0.99 }}
+          animate={{ opacity: 1, x: 0, scale: 1 }}
+          exit={{ opacity: 0, x: 12, scale: 0.99, pointerEvents: "none", transition: { duration: 0.14, ease: [0.4, 0, 1, 1] } }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
         >
           {!hideClose && (
             <button className="dex-detail-close" onClick={onClose} title="关闭详情">
@@ -99,6 +103,7 @@ export default function PokedexDetailPanel({
                   usageError={usageError}
                   usageSettledKey={usageSettledKey}
                   usageIsFallback={usageIsFallback}
+                  usageProvisional={usageProvisional}
                   usageFallbackFormId={usageFallbackFormId}
                   onFormIdChange={onFormIdChange}
                   onSelectPokemon={onSelectPokemon}

@@ -79,6 +79,37 @@ func cloneSeasonSummaries(src []ChampionsSeasonSummary) []ChampionsSeasonSummary
 	return out
 }
 
+// isKnownChampionsSeason checks whether seasonID exists in the cached Champions season catalog.
+// Why: Small per-season caches (usageListCache, speedMetaCache, metaOpponentsCache) must not
+// cache empty slices for nonexistent seasonIDs, otherwise a handful of arbitrary probes can
+// evict all hot season entries (cache eviction amplification).
+func (s *Service) isKnownChampionsSeason(ctx context.Context, seasonID int) bool {
+	if seasonID <= 0 {
+		return false
+	}
+	if cached, ok := s.seasonsCache.Get(seasonsCacheKey); ok {
+		for _, season := range cached {
+			if season.ID == seasonID {
+				return true
+			}
+		}
+		return false
+	}
+	if s.store == nil {
+		return false
+	}
+	seasons, err := s.ListChampionsSeasons(ctx)
+	if err != nil {
+		return false
+	}
+	for _, season := range seasons {
+		if season.ID == seasonID {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) fetchChampionsSeasonsUncached(ctx context.Context) ([]ChampionsSeasonSummary, error) {
 	seasons, err := s.store.ListChampionsSeasons(ctx)
 	if err != nil {

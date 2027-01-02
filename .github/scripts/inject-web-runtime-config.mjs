@@ -72,7 +72,8 @@ for (const file of htmlFiles) {
   }
   const hasPreconnect = html.includes(`rel="preconnect" href="${escapedOrigin}"`);
   const replacement = `${hasPreconnect ? "" : preconnectTags}<script>${configJs}</script>`;
-  fs.writeFileSync(filePath, html.replace(scriptRe, replacement), "utf8");
+  // Use a replacer function so literal `$` characters in API URLs never trigger $&/$' expansion.
+  fs.writeFileSync(filePath, html.replace(scriptRe, () => replacement), "utf8");
 }
 
 console.log(

@@ -153,6 +153,34 @@ export function clearApiCache(pathPrefix?: string): void {
   }
 }
 
+function getContentType(response: Response): string {
+  return (response.headers?.get?.("content-type") || "").toLowerCase();
+}
+
+function isJsonResponse(response: Response): boolean {
+  const ct = getContentType(response);
+  // Treat missing Content-Type permissively (e.g., stripped headers or minimal test stubs),
+  // but reject explicit non-JSON MIME types such as text/html gateway error pages.
+  if (!ct) return true;
+  return ct.includes("application/json") || ct.includes("+json");
+}
+
+function mapHttpStatusError(status: number): { code: number; msg: string } {
+  if (status === 429) {
+    return { code: API_CODE.TOO_MANY_REQUESTS, msg: "请求过于频繁，请稍后重试" };
+  }
+  if (status === 413) {
+    return { code: API_CODE.PAYLOAD_TOO_LARGE, msg: "请求体过大" };
+  }
+  if (status === 404) {
+    return { code: API_CODE.NOT_FOUND, msg: "请求的接口不存在" };
+  }
+  if (status === 502 || status === 503 || status === 504 || status >= 520) {
+    return { code: API_CODE.SERVICE_UNAVAILABLE, msg: "服务暂时不可用，请稍后重试" };
+  }
+  return { code: API_CODE.INTERNAL_ERROR, msg: `请求失败 (${status})` };
+}
+
 /**
  * 底层 fetch 实现：拼接 /api 前缀、仅在带 body 时设置 JSON 请求头、
  * 统一解析并拦截非 0 业务码。仅供 unifiedApi 内部使用。
@@ -171,20 +199,47 @@ async function rawApi<T>(path: string, options?: ApiRequestOptions): Promise<Api
     headers,
   });
 
+  const jsonLike = isJsonResponse(response);
+
   if (!response.ok) {
-    const text = await response.text();
-    throw new ApiError(text || `请求失败 (${response.status})`, API_CODE.INTERNAL_ERROR, response.status);
+    if (jsonLike) {
+      try {
+        const errBody = (await response.json()) as Partial<ApiResponse<unknown>>;
+        if (errBody && typeof errBody === "object" && typeof errBody.msg === "string" && errBody.msg.trim()) {
+          const code = typeof errBody.code === "number" ? errBody.code : mapHttpStatusError(response.status).code;
+          throw new ApiError(errBody.msg.trim(), code, response.status);
+        }
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+      }
+    }
+    const mapped = mapHttpStatusError(response.status);
+    throw new ApiError(mapped.msg, mapped.code, response.status);
   }
 
-  const envelope = (await response.json()) as Partial<ApiResponse<T>>;
-  if (typeof envelope?.code === "number" && envelope.code !== API_CODE.OK) {
+  if (!jsonLike) {
+    throw new ApiError("服务返回格式异常，请稍后重试", API_CODE.INTERNAL_ERROR, response.status);
+  }
+
+  let envelope: Partial<ApiResponse<T>>;
+  try {
+    envelope = (await response.json()) as Partial<ApiResponse<T>>;
+  } catch {
+    throw new ApiError("服务返回格式异常，请稍后重试", API_CODE.INTERNAL_ERROR, response.status);
+  }
+
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
+    throw new ApiError("服务返回格式异常，请稍后重试", API_CODE.INTERNAL_ERROR, response.status);
+  }
+
+  if (typeof envelope.code === "number" && envelope.code !== API_CODE.OK) {
     throw new ApiError(envelope.msg || "请求失败", envelope.code, response.status);
   }
 
   return {
-    code: typeof envelope?.code === "number" ? envelope.code : API_CODE.OK,
-    msg: typeof envelope?.msg === "string" ? envelope.msg : "success",
-    data: envelope?.data as T,
+    code: typeof envelope.code === "number" ? envelope.code : API_CODE.OK,
+    msg: typeof envelope.msg === "string" ? envelope.msg : "success",
+    data: envelope.data as T,
   };
 }
 

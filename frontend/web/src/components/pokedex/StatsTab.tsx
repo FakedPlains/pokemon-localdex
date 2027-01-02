@@ -1,13 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { PokemonUsageData, PokemonUsageItem } from "@pokemon-localdex/store-types";
 import { calcChampionsStat, calcClassicStat } from "../../utils/statCalcModel";
 import InlineStatCalculator from "./InlineStatCalculator";
 import TeamPickerModal from "./TeamPickerModal.jsx";
 import MetaDamagePreview from "./MetaDamagePreview";
-import SpeedTierPanel, { type SpeedTuneApplyPayload } from "./SpeedTierPanel";
+import type { SpeedTuneApplyPayload } from "./SpeedTierPanel";
 import UsagePresetsSection from "./UsagePresetsSection";
 import { useStatsWorkbench, type BattleLoadout, type StatApplyPreset } from "./useStatsWorkbench";
 import type { PokemonDetail, DisplayVariant } from "./types";
+
+// Keep SpeedTierPanel + speedTierModel (~1,700 lines) out of the detail panel's initial
+// module evaluation; preload on hover/focus of the speed trigger button.
+let speedTierPanelPromise: Promise<typeof import("./SpeedTierPanel")> | null = null;
+function loadSpeedTierPanel() {
+  if (!speedTierPanelPromise) {
+    speedTierPanelPromise = import("./SpeedTierPanel").catch((err) => {
+      speedTierPanelPromise = null;
+      throw err;
+    });
+  }
+  return speedTierPanelPromise;
+}
+const SpeedTierPanel = lazy(loadSpeedTierPanel);
 
 export { TypeCoverageSummary } from "./TypeCoverageSummary";
 export type { BattleLoadout, BattleLoadoutMove, StatApplyPreset } from "./useStatsWorkbench";
@@ -21,6 +35,7 @@ interface StatsTabProps {
   usageData?: PokemonUsageData | null;
   loadout: BattleLoadout;
   applyPreset: StatApplyPreset | null;
+  onPresetConsumed?: (nonce?: number) => void;
   onApplyNature: (natureName: string) => void;
   onApplySpread: (spread: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number }) => void;
   onApplySpeedTarget: (payload: SpeedTuneApplyPayload) => void;
@@ -40,6 +55,7 @@ export default function StatsTab({
   usageData = null,
   loadout,
   applyPreset,
+  onPresetConsumed,
   onApplyNature,
   onApplySpread,
   onApplySpeedTarget,
@@ -114,10 +130,17 @@ export default function StatsTab({
     if (preview.mode) setSpeedPanelOpen(false);
   }, [preview.mode]);
 
+  const preloadSpeedTierPanel = useCallback(() => {
+    loadSpeedTierPanel().catch(() => {});
+  }, []);
+
   const toggleSpeedPanel = useCallback(() => {
     setSpeedPanelOpen((open) => {
       const next = !open;
-      if (next) preview.reset();
+      if (next) {
+        loadSpeedTierPanel().catch(() => {});
+        preview.reset();
+      }
       return next;
     });
   }, [preview]);
@@ -159,6 +182,7 @@ export default function StatsTab({
           onChange={setCalcValues}
           controlsPortal={controlsNode}
           applyPreset={applyPreset}
+          onPresetConsumed={onPresetConsumed}
           speedPanelOpen={speedPanelOpen}
           onToggleSpeedPanel={toggleSpeedPanel}
         />
@@ -257,6 +281,8 @@ export default function StatsTab({
             className={`dex-damage-seg-btn${speedPanelOpen ? " is-active" : ""}`}
             title="实时查看当前速度在环境中的超车位置与多维修正"
             aria-pressed={speedPanelOpen}
+            onPointerEnter={preloadSpeedTierPanel}
+            onFocus={preloadSpeedTierPanel}
             onClick={toggleSpeedPanel}
           >
             速度对比
@@ -283,27 +309,40 @@ export default function StatsTab({
       </div>
 
       {speedPanelOpen && (
-        <SpeedTierPanel
-          resetKey={resetKey}
-          pokemonId={detail.id}
-          formId={display.form?.id ?? null}
-          pokemonName={displayNameZh}
-          baseStats={stats}
-          formAbilities={formAbilities}
-          statMode={statMode}
-          level={activeLevel}
-          currentNature={activeNatureName}
-          currentIv={activeSpeIv}
-          currentValue={activeSpeInvest}
-          rawSpeed={rawSpeed}
-          loadoutItemName={loadout.itemName}
-          loadoutAbilityName={loadout.abilityName}
-          championsSeasonId={championsSeasonId}
-          battleFormat={battleFormat}
-          onApplySpeedTarget={onApplySpeedTarget}
-          onSelectPokemon={onSelectPokemon}
-          onClose={() => setSpeedPanelOpen(false)}
-        />
+        <Suspense
+          fallback={
+            <div
+              className="dex-speed-tier"
+              role="status"
+              aria-live="polite"
+              style={{ minHeight: 120, placeItems: "center", color: "var(--muted)", fontSize: 13 }}
+            >
+              <span>正在载入速度对比…</span>
+            </div>
+          }
+        >
+          <SpeedTierPanel
+            resetKey={resetKey}
+            pokemonId={detail.id}
+            formId={display.form?.id ?? null}
+            pokemonName={displayNameZh}
+            baseStats={stats}
+            formAbilities={formAbilities}
+            statMode={statMode}
+            level={activeLevel}
+            currentNature={activeNatureName}
+            currentIv={activeSpeIv}
+            currentValue={activeSpeInvest}
+            rawSpeed={rawSpeed}
+            loadoutItemName={loadout.itemName}
+            loadoutAbilityName={loadout.abilityName}
+            championsSeasonId={championsSeasonId}
+            battleFormat={battleFormat}
+            onApplySpeedTarget={onApplySpeedTarget}
+            onSelectPokemon={onSelectPokemon}
+            onClose={() => setSpeedPanelOpen(false)}
+          />
+        </Suspense>
       )}
 
       {preview.mode && (

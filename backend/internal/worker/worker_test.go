@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -511,6 +512,7 @@ func TestDexSyncPipelineOrderedExecutionAndUnknownAbilityLoop(t *testing.T) {
 	p := defaultDexSyncPipelineParams()
 	p.Mode = "targeted"
 	p.DexNumbers = []int{26}
+	p.AbilityNames = []string{"静电"}
 	p.Steps = []string{"pokemon-sync", "ability-sync"}
 
 	sum, err := executeDexSyncPipeline(context.Background(), sched, p)
@@ -518,7 +520,7 @@ func TestDexSyncPipelineOrderedExecutionAndUnknownAbilityLoop(t *testing.T) {
 		t.Fatalf("executeDexSyncPipeline: %v", err)
 	}
 	wantCalls := []string{
-		"ability-sync:targeted:",
+		"ability-sync:targeted:静电",
 		"pokemon-sync:targeted",
 		"ability-sync:targeted:雷霆跃迁",
 		"pokemon-sync:targeted",
@@ -749,4 +751,405 @@ func TestWorkerDefaultsNotPollutedByInvalidTriggers(t *testing.T) {
 	if observed.AutoBackfill == nil || !*observed.AutoBackfill || observed.SyncLearnsets == nil || !*observed.SyncLearnsets {
 		t.Fatalf("default *bool fields were flipped: autoBackfill=%v syncLearnsets=%v", observed.AutoBackfill, observed.SyncLearnsets)
 	}
+}
+
+func TestDexSyncPipelineMissingAndAllModeSafety(t *testing.T) {
+	registerPipelineStubs := func(
+		t *testing.T,
+		pokeFn func(context.Context, pokemonSyncJobParams) (any, error),
+		evoCalls *[]evolutionSyncJobParams,
+		lsCalls *[]learnsetSyncJobParams,
+		abCalls *[]baseEntityJobParams,
+	) *scheduler.Scheduler {
+		t.Helper()
+		sched, err := scheduler.New(scheduler.Config{Timezone: "Asia/Shanghai"}, nil)
+		if err != nil {
+			t.Fatalf("scheduler.New: %v", err)
+		}
+		for _, name := range []string{"ability-sync", "item-sync", "move-sync", "field-effect-sync"} {
+			jobName := name
+			if err := scheduler.Register(sched, scheduler.JobConfig[baseEntityJobParams]{
+				Name:     jobName,
+				Defaults: defaultBaseEntityJobParams,
+				Validate: baseEntityJobParams.Validate,
+				Fn: func(_ context.Context, p baseEntityJobParams) (any, error) {
+					if jobName == "ability-sync" && abCalls != nil {
+						*abCalls = append(*abCalls, p)
+					}
+					return &datasync.EntitySyncSummary{Mode: p.Mode}, nil
+				},
+			}); err != nil {
+				t.Fatalf("register %s: %v", jobName, err)
+			}
+		}
+		if err := scheduler.Register(sched, scheduler.JobConfig[pokemonSyncJobParams]{
+			Name:     "pokemon-sync",
+			Defaults: defaultPokemonSyncJobParams,
+			Validate: pokemonSyncJobParams.Validate,
+			Fn:       pokeFn,
+		}); err != nil {
+			t.Fatalf("register pokemon-sync: %v", err)
+		}
+		if err := scheduler.Register(sched, scheduler.JobConfig[formItemSyncJobParams]{
+			Name:     "form-item-sync",
+			Defaults: defaultFormItemSyncJobParams,
+			Validate: formItemSyncJobParams.Validate,
+			Fn: func(_ context.Context, _ formItemSyncJobParams) (any, error) {
+				return &datasync.FormItemSyncSummary{}, nil
+			},
+		}); err != nil {
+			t.Fatalf("register form-item-sync: %v", err)
+		}
+		if err := scheduler.Register(sched, scheduler.JobConfig[evolutionSyncJobParams]{
+			Name:     "evolution-sync",
+			Defaults: defaultEvolutionSyncJobParams,
+			Validate: evolutionSyncJobParams.Validate,
+			Fn: func(_ context.Context, p evolutionSyncJobParams) (any, error) {
+				if evoCalls != nil {
+					*evoCalls = append(*evoCalls, p)
+				}
+				return &datasync.EvolutionSyncSummary{}, nil
+			},
+		}); err != nil {
+			t.Fatalf("register evolution-sync: %v", err)
+		}
+		if err := scheduler.Register(sched, scheduler.JobConfig[learnsetSyncJobParams]{
+			Name:     "learnset-sync",
+			Defaults: defaultLearnsetSyncJobParams,
+			Validate: learnsetSyncJobParams.Validate,
+			Fn: func(_ context.Context, p learnsetSyncJobParams) (any, error) {
+				if lsCalls != nil {
+					*lsCalls = append(*lsCalls, p)
+				}
+				return &datasync.LearnsetSyncSummary{}, nil
+			},
+		}); err != nil {
+			t.Fatalf("register learnset-sync: %v", err)
+		}
+		return sched
+	}
+
+	t.Run("default missing mode with 0 new pokemon skips evolution-sync and learnset-sync", func(t *testing.T) {
+		var evoCalls []evolutionSyncJobParams
+		var lsCalls []learnsetSyncJobParams
+		sched := registerPipelineStubs(t, func(_ context.Context, p pokemonSyncJobParams) (any, error) {
+			return &datasync.PokemonSyncSummary{Mode: p.Mode, Matched: 0, Upserted: 0}, nil
+		}, &evoCalls, &lsCalls, nil)
+
+		p := defaultDexSyncPipelineParams()
+		if err := p.Validate(); err != nil {
+			t.Fatalf("default params Validate: %v", err)
+		}
+		sum, err := executeDexSyncPipeline(context.Background(), sched, p)
+		if err != nil {
+			t.Fatalf("executeDexSyncPipeline: %v", err)
+		}
+		if len(evoCalls) != 0 || len(lsCalls) != 0 {
+			t.Fatalf("expected 0 Layer 2 calls when 0 new pokemon synced, got evo=%+v ls=%+v", evoCalls, lsCalls)
+		}
+		skippedJobs := map[string]bool{}
+		for _, step := range sum.Steps {
+			if m, ok := step.Result.(map[string]any); ok && m["skipped"] == true {
+				skippedJobs[step.Job] = true
+			}
+		}
+		if !skippedJobs["evolution-sync"] || !skippedJobs["learnset-sync"] {
+			t.Fatalf("expected evolution-sync and learnset-sync recorded as skipped, steps=%+v", sum.Steps)
+		}
+	})
+
+	t.Run("missing mode with new pokemon and unknownAbilities backfills targeted without refreshRaw and scopes Layer 2", func(t *testing.T) {
+		var pokeCalls []pokemonSyncJobParams
+		var evoCalls []evolutionSyncJobParams
+		var lsCalls []learnsetSyncJobParams
+		var abCalls []baseEntityJobParams
+
+		sched := registerPipelineStubs(t, func(_ context.Context, p pokemonSyncJobParams) (any, error) {
+			pokeCalls = append(pokeCalls, p)
+			if len(pokeCalls) == 1 {
+				return &datasync.PokemonSyncSummary{
+					Mode:                     p.Mode,
+					Upserted:                 2,
+					SyncedDexNumbers:         []int{1026, 1027},
+					UnknownAbilities:         []string{"雷霆跃迁"},
+					UnknownAbilityDexNumbers: []int{1027},
+				}, nil
+			}
+			return &datasync.PokemonSyncSummary{
+				Mode:             p.Mode,
+				Upserted:         1,
+				SyncedDexNumbers: p.DexNumbers,
+			}, nil
+		}, &evoCalls, &lsCalls, &abCalls)
+
+		p := defaultDexSyncPipelineParams()
+		if _, err := executeDexSyncPipeline(context.Background(), sched, p); err != nil {
+			t.Fatalf("executeDexSyncPipeline: %v", err)
+		}
+		if len(pokeCalls) != 2 {
+			t.Fatalf("expected 2 pokemon-sync calls, got %d: %+v", len(pokeCalls), pokeCalls)
+		}
+		reRun := pokeCalls[1]
+		if reRun.Mode != "targeted" || len(reRun.DexNumbers) != 1 || reRun.DexNumbers[0] != 1027 || reRun.RefreshRaw {
+			t.Fatalf("expected targeted backfill for [1027] with refreshRaw=false, got %+v", reRun)
+		}
+		if len(evoCalls) != 1 || len(evoCalls[0].DexNumbers) != 2 || evoCalls[0].DexNumbers[0] != 1026 || evoCalls[0].DexNumbers[1] != 1027 {
+			t.Fatalf("expected evolution-sync scoped to [1026 1027], got %+v", evoCalls)
+		}
+		if len(lsCalls) != 1 || len(lsCalls[0].DexNumbers) != 2 || lsCalls[0].DexNumbers[0] != 1026 || lsCalls[0].DexNumbers[1] != 1027 {
+			t.Fatalf("expected learnset-sync scoped to [1026 1027], got %+v", lsCalls)
+		}
+	})
+
+	t.Run("all mode unknownAbilities backfill runs targeted for affected species only", func(t *testing.T) {
+		var pokeCalls []pokemonSyncJobParams
+		sched := registerPipelineStubs(t, func(_ context.Context, p pokemonSyncJobParams) (any, error) {
+			pokeCalls = append(pokeCalls, p)
+			if len(pokeCalls) == 1 {
+				return &datasync.PokemonSyncSummary{
+					Mode:                     p.Mode,
+					Upserted:                 1025,
+					SyncedDexNumbers:         []int{1, 26},
+					UnknownAbilities:         []string{"雷霆跃迁"},
+					UnknownAbilityDexNumbers: []int{26},
+				}, nil
+			}
+			return &datasync.PokemonSyncSummary{Mode: p.Mode, Upserted: 1, SyncedDexNumbers: p.DexNumbers}, nil
+		}, nil, nil, nil)
+
+		p := defaultDexSyncPipelineParams()
+		p.Mode = "all"
+		p.Steps = []string{"pokemon-sync"}
+		if _, err := executeDexSyncPipeline(context.Background(), sched, p); err != nil {
+			t.Fatalf("executeDexSyncPipeline: %v", err)
+		}
+		if len(pokeCalls) != 2 {
+			t.Fatalf("expected 2 pokemon-sync calls, got %d", len(pokeCalls))
+		}
+		if pokeCalls[1].Mode != "targeted" || len(pokeCalls[1].DexNumbers) != 1 || pokeCalls[1].DexNumbers[0] != 26 || pokeCalls[1].RefreshRaw {
+			t.Fatalf("all-mode backfill must target [26] with refreshRaw=false (never re-scrape all), got %+v", pokeCalls[1])
+		}
+	})
+
+	t.Run("missing mode skipping pokemon-sync without filter is rejected by Validate", func(t *testing.T) {
+		p := defaultDexSyncPipelineParams()
+		p.Steps = []string{"evolution-sync", "learnset-sync"}
+		if err := p.Validate(); err == nil {
+			t.Fatal("expected Validate error when missing mode runs Layer 2 without pokemon-sync or explicit filter")
+		}
+		p.StartDex = 1026
+		if err := p.Validate(); err != nil {
+			t.Fatalf("expected Validate to pass with explicit startDex, got %v", err)
+		}
+	})
+
+	t.Run("targeted mode without filter skips Layer 2 instead of full scrape", func(t *testing.T) {
+		var evoCalls []evolutionSyncJobParams
+		var lsCalls []learnsetSyncJobParams
+		sched := registerPipelineStubs(t, func(_ context.Context, p pokemonSyncJobParams) (any, error) {
+			return &datasync.PokemonSyncSummary{Mode: p.Mode}, nil
+		}, &evoCalls, &lsCalls, nil)
+
+		p := defaultDexSyncPipelineParams()
+		p.Mode = "targeted"
+		p.Steps = []string{"evolution-sync", "learnset-sync"}
+		if _, err := executeDexSyncPipeline(context.Background(), sched, p); err != nil {
+			t.Fatalf("executeDexSyncPipeline: %v", err)
+		}
+		if len(evoCalls) != 0 || len(lsCalls) != 0 {
+			t.Fatalf("targeted mode without filter must skip Layer 2, got evo=%+v ls=%+v", evoCalls, lsCalls)
+		}
+	})
+
+	t.Run("targeted mode rejects ambiguous names across entity kinds and scopes pokemonNames cleanly", func(t *testing.T) {
+		ambiguous := defaultDexSyncPipelineParams()
+		ambiguous.Mode = "targeted"
+		ambiguous.Names = []string{"皮卡丘"}
+		if err := ambiguous.Validate(); err == nil {
+			t.Fatal("expected Validate error when ambiguous names spans multiple entity steps")
+		}
+
+		// Single-entity steps still accept shorthand `names`.
+		singleStep := defaultDexSyncPipelineParams()
+		singleStep.Mode = "targeted"
+		singleStep.Steps = []string{"ability-sync"}
+		singleStep.Names = []string{"冠军之力"}
+		if err := singleStep.Validate(); err != nil {
+			t.Fatalf("single-entity shorthand names should validate, got %v", err)
+		}
+
+		// Entity-scoped `pokemonNames` runs pokemon/evolution/learnset and skips unrelated dictionary steps.
+		var pokeCalls []pokemonSyncJobParams
+		var evoCalls []evolutionSyncJobParams
+		var lsCalls []learnsetSyncJobParams
+		var abCalls []baseEntityJobParams
+		sched := registerPipelineStubs(t, func(_ context.Context, p pokemonSyncJobParams) (any, error) {
+			pokeCalls = append(pokeCalls, p)
+			return &datasync.PokemonSyncSummary{Mode: p.Mode, Upserted: 1, SyncedDexNumbers: []int{25}}, nil
+		}, &evoCalls, &lsCalls, &abCalls)
+
+		scoped := defaultDexSyncPipelineParams()
+		scoped.Mode = "targeted"
+		scoped.PokemonNames = []string{"皮卡丘"}
+		if err := scoped.Validate(); err != nil {
+			t.Fatalf("scoped pokemonNames Validate: %v", err)
+		}
+		if _, err := executeDexSyncPipeline(context.Background(), sched, scoped); err != nil {
+			t.Fatalf("executeDexSyncPipeline(scoped): %v", err)
+		}
+		if len(abCalls) != 0 {
+			t.Fatalf("ability-sync must be skipped when only pokemonNames is set, got %+v", abCalls)
+		}
+		if len(pokeCalls) != 1 || len(pokeCalls[0].Names) != 1 || pokeCalls[0].Names[0] != "皮卡丘" {
+			t.Fatalf("pokemon-sync must receive pokemonNames=[皮卡丘], got %+v", pokeCalls)
+		}
+		if len(evoCalls) != 1 || len(lsCalls) != 1 {
+			t.Fatalf("evolution-sync and learnset-sync must run for pokemonNames, got evo=%d ls=%d", len(evoCalls), len(lsCalls))
+		}
+	})
+
+	t.Run("targeted refreshGen skips item-sync cleanly and forwards refreshGen to supported entities", func(t *testing.T) {
+		var abCalls []baseEntityJobParams
+		sched := registerPipelineStubs(t, func(_ context.Context, p pokemonSyncJobParams) (any, error) {
+			return &datasync.PokemonSyncSummary{Mode: p.Mode}, nil
+		}, nil, nil, &abCalls)
+
+		p := defaultDexSyncPipelineParams()
+		p.Mode = "targeted"
+		p.Steps = []string{"ability-sync", "item-sync"}
+		p.RefreshGen = 10
+		if err := p.Validate(); err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+		summary, err := executeDexSyncPipeline(context.Background(), sched, p)
+		if err != nil {
+			t.Fatalf("executeDexSyncPipeline(refreshGen): %v", err)
+		}
+		if len(abCalls) != 1 || abCalls[0].RefreshGen != 10 {
+			t.Fatalf("ability-sync must receive refreshGen=10, got %+v", abCalls)
+		}
+		var itemSkipped bool
+		for _, step := range summary.Steps {
+			if step.Job == "item-sync" {
+				if m, ok := step.Result.(map[string]any); ok && m["skipped"] == true {
+					itemSkipped = true
+				}
+			}
+		}
+		if !itemSkipped {
+			t.Fatalf("expected item-sync to be skipped in targeted refreshGen-only pipeline, got steps=%+v", summary.Steps)
+		}
+	})
+}
+
+func TestItemSyncRejectsRefreshGenAtTriggerValidation(t *testing.T) {
+	sched, err := scheduler.New(scheduler.Config{Timezone: "Asia/Shanghai"}, nil)
+	if err != nil {
+		t.Fatalf("scheduler.New: %v", err)
+	}
+	mod := newBaseEntityJobModule(itemSyncJobSpec)
+	if err := mod.Register(sched, Config{RawDir: t.TempDir()}, nil, nil, nil); err != nil {
+		t.Fatalf("Register item-sync: %v", err)
+	}
+	if _, err := sched.RunJobWithParams("item-sync", "manual", `{"refreshGen":99}`); !errors.Is(err, scheduler.ErrInvalidParams) {
+		t.Fatalf("expected ErrInvalidParams for item-sync refreshGen=99, got %v", err)
+	}
+}
+
+func TestDexSyncFilterValidationRejectsInvalidDexNumbersAndBlankNames(t *testing.T) {
+	t.Run("dexNumbers <= 0 rejected across pipeline and species jobs", func(t *testing.T) {
+		for _, bad := range [][]int{{0}, {-1}, {25, 0}} {
+			pp := defaultDexSyncPipelineParams()
+			pp.Mode = "missing"
+			pp.Steps = []string{"evolution-sync"}
+			pp.DexNumbers = bad
+			if err := pp.Validate(); err == nil {
+				t.Fatalf("dexSyncPipelineParams.Validate() should reject dexNumbers=%v", bad)
+			}
+
+			pokeP := defaultPokemonSyncJobParams()
+			pokeP.DexNumbers = bad
+			if err := pokeP.Validate(); err == nil {
+				t.Fatalf("pokemonSyncJobParams.Validate() should reject dexNumbers=%v", bad)
+			}
+
+			evoP := defaultEvolutionSyncJobParams()
+			evoP.DexNumbers = bad
+			if err := evoP.Validate(); err == nil {
+				t.Fatalf("evolutionSyncJobParams.Validate() should reject dexNumbers=%v", bad)
+			}
+
+			lsP := defaultLearnsetSyncJobParams()
+			lsP.DexNumbers = bad
+			if err := lsP.Validate(); err == nil {
+				t.Fatalf("learnsetSyncJobParams.Validate() should reject dexNumbers=%v", bad)
+			}
+		}
+	})
+
+	t.Run("missing mode rejects blank-only pokemonNames or shorthand names for Layer 2", func(t *testing.T) {
+		p := defaultDexSyncPipelineParams()
+		p.Mode = "missing"
+		p.Steps = []string{"evolution-sync"}
+		p.PokemonNames = []string{"  ", "\t"}
+		if err := p.Validate(); err == nil {
+			t.Fatal("expected Validate error when missing mode has only blank pokemonNames")
+		}
+
+		p2 := defaultDexSyncPipelineParams()
+		p2.Mode = "missing"
+		p2.Steps = []string{"learnset-sync"}
+		p2.Names = []string{"   "}
+		if err := p2.Validate(); err == nil {
+			t.Fatal("expected Validate error when missing mode has only blank shorthand names")
+		}
+	})
+
+	t.Run("targeted mode skips Layer 2 for blank-only pokemonNames and trims valid names", func(t *testing.T) {
+		var lsCalls []learnsetSyncJobParams
+		sched, err := scheduler.New(scheduler.Config{Timezone: "Asia/Shanghai"}, nil)
+		if err != nil {
+			t.Fatalf("scheduler.New: %v", err)
+		}
+		if err := scheduler.Register(sched, scheduler.JobConfig[learnsetSyncJobParams]{
+			Name:     "learnset-sync",
+			Defaults: defaultLearnsetSyncJobParams,
+			Validate: learnsetSyncJobParams.Validate,
+			Fn: func(_ context.Context, p learnsetSyncJobParams) (any, error) {
+				lsCalls = append(lsCalls, p)
+				return &datasync.LearnsetSyncSummary{}, nil
+			},
+		}); err != nil {
+			t.Fatalf("register learnset-sync: %v", err)
+		}
+
+		blank := defaultDexSyncPipelineParams()
+		blank.Mode = "targeted"
+		blank.Steps = []string{"learnset-sync"}
+		blank.PokemonNames = []string{"  ", ""}
+		if err := blank.Validate(); err != nil {
+			t.Fatalf("targeted blank Validate: %v", err)
+		}
+		sum, err := executeDexSyncPipeline(context.Background(), sched, blank)
+		if err != nil {
+			t.Fatalf("executeDexSyncPipeline(blank): %v", err)
+		}
+		if len(lsCalls) != 0 {
+			t.Fatalf("blank-only pokemonNames must skip learnset-sync, got calls=%+v", lsCalls)
+		}
+		if len(sum.Steps) != 1 || sum.Steps[0].Job != "learnset-sync" {
+			t.Fatalf("expected 1 skipped learnset-sync step, got %+v", sum.Steps)
+		}
+
+		trimmed := defaultDexSyncPipelineParams()
+		trimmed.Mode = "targeted"
+		trimmed.Steps = []string{"learnset-sync"}
+		trimmed.PokemonNames = []string{" 皮卡丘 ", "  "}
+		if _, err := executeDexSyncPipeline(context.Background(), sched, trimmed); err != nil {
+			t.Fatalf("executeDexSyncPipeline(trimmed): %v", err)
+		}
+		if len(lsCalls) != 1 || len(lsCalls[0].Names) != 1 || lsCalls[0].Names[0] != "皮卡丘" {
+			t.Fatalf("expected trimmed pokemonNames=[皮卡丘], got %+v", lsCalls)
+		}
+	})
 }

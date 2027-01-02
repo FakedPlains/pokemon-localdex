@@ -1,4 +1,4 @@
-import { getTypeChips } from "../utils/helpers.js";
+import { getTypeChips } from "../utils/helpers.ts";
 
 interface TypeChipProps {
   /** 属性，可为单个属性名或属性名数组 */

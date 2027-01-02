@@ -1,7 +1,7 @@
 import { forwardRef, useState } from "react";
 import PokemonEditor from "../PokemonEditor.jsx";
 import PokemonPickerList from "../PokemonPickerList.jsx";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
 
 /**
  * 宝可梦配置两步编辑器壳组件（步骤 1 选宝可梦 → 步骤 2 配招与配点）

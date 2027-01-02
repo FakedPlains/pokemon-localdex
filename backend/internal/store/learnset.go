@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -57,10 +58,11 @@ func applyLearnsetVersionFilter(tx *gorm.DB, gameVersionCode *string) *gorm.DB {
 	if gameVersionCode == nil {
 		return tx
 	}
-	if *gameVersionCode == "" {
+	norm := utils.NormalizeGameVersionCode(*gameVersionCode)
+	if norm == "" {
 		return tx.Where("(game_version_code IS NULL OR game_version_code = '')")
 	}
-	return tx.Where("game_version_code = ?", *gameVersionCode)
+	return tx.Where("game_version_code = ?", norm)
 }
 
 // ── Single-Table Queries ──
@@ -188,6 +190,14 @@ func (s *Store) ReplacePokemonMovesForGeneration(ctx context.Context, pokemonID,
 		r.ID = 0
 		r.PokemonID = pokemonID
 		r.Generation = generation
+		if r.GameVersionCode != nil {
+			norm := utils.NormalizeGameVersionCode(*r.GameVersionCode)
+			if norm == "" {
+				r.GameVersionCode = nil
+			} else {
+				r.GameVersionCode = &norm
+			}
+		}
 		prepared[i] = r
 	}
 	for _, batch := range chunkSlice(prepared, inChunkSize) {

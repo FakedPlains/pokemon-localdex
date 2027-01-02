@@ -1,7 +1,6 @@
 package wiki52poke
 
 import (
-	"github.com/fakedplains/pokemon-localdex/internal/source/snapshot"
 	"fmt"
 	"regexp"
 	"sort"
@@ -9,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/fakedplains/pokemon-localdex/internal/source/snapshot"
 )
 
 // LearnsetEntry represents one move learned by a Pokemon form in a generation.
@@ -74,6 +74,8 @@ var learnsetGameVersionPatterns = []struct {
 	{"太阳／月亮", "SM"},
 	{"太阳/月亮", "SM"},
 	{"零之秘宝", "SVT"},
+	{"蓝之圆盘", "SVT"},
+	{"碧之假面", "SVT"},
 	{"黑2白2", "B2W2"},
 	{"黑2／白2", "B2W2"},
 	{"黑2/白2", "B2W2"},
@@ -82,6 +84,15 @@ var learnsetGameVersionPatterns = []struct {
 	{"红绿", "RG"},
 	{"红／绿", "RG"},
 	{"红/绿", "RG"},
+	{"红蓝", "RB"},
+	{"红／蓝", "RB"},
+	{"红/蓝", "RB"},
+	{"红·蓝", "RB"},
+	{"宝可梦 蓝", "B"},
+	{"宝可梦蓝", "B"},
+	{"口袋妖怪 蓝", "B"},
+	{"口袋妖怪蓝", "B"},
+	{"蓝版", "B"},
 	{"金银", "GS"},
 	{"金／银", "GS"},
 	{"金/银", "GS"},
@@ -99,7 +110,6 @@ var learnsetGameVersionPatterns = []struct {
 	{"朱紫", "SV"},
 	{"朱／紫", "SV"},
 	{"朱/紫", "SV"},
-	{"蓝", "B"},
 }
 
 // ParseLearnsetPage parses a 52Poké generation learnset page into per-form move slices.
@@ -121,12 +131,11 @@ func ParseLearnsetPage(page *snapshot.RawPage, generation int) map[string][]Lear
 
 	formMap, isVarform := detectLearnsetFormMap(content)
 	if len(formMap) > 0 {
-		var result map[string][]LearnsetEntry
+		matcher := matchToggleContainer
 		if isVarform {
-			result = parseVarformLearnsetPage(content, formMap)
-		} else {
-			result = parseToggleLearnsetPage(content, formMap)
+			matcher = matchVarformContainer
 		}
+		result := parseMultiFormLearnsetPage(content, formMap, matcher)
 		for k, v := range result {
 			result[k] = dedupeLearnsetEntries(v)
 		}
@@ -201,78 +210,128 @@ func detectLearnsetFormMap(content *goquery.Selection) (map[string]string, bool)
 	return nil, false
 }
 
-func parseSingleFormLearnsetPage(content *goquery.Selection) []LearnsetEntry {
-	var results []LearnsetEntry
+// walkLearnsetHeadings traverses h3/h4/h5 headings once, tracking the active gameVersion
+// across sections (h3 resets h3Version; any h4 computes its version from its own title or
+// h3Version without inheriting an earlier sibling h4 version, and propagates that version
+// to child h5 headings) and invokes onSection for every learn-method or "form-change" heading.
+func walkLearnsetHeadings(
+	content *goquery.Selection,
+	onSection func(heading *goquery.Selection, method, gameVersion string),
+) {
+	h3Version := ""
 	gameVersion := ""
 
-	content.Find("h4, h5").Each(func(_ int, h *goquery.Selection) {
+	content.Find("h3, h4, h5").Each(func(_ int, h *goquery.Selection) {
 		text := ToSimplified(CleanInlineText(h.Text()))
 		if text == "" {
 			return
 		}
-		nodeName := goquery.NodeName(h)
-		if nodeName == "h4" {
-			gameVersion = extractLearnsetGameVersion(text)
-			if method := headingToLearnMethod(text); method != "" {
-				for _, tbl := range collectMoveTablesAfter(h) {
-					results = append(results, extractMovesFromTable(tbl, method, gameVersion)...)
+		switch goquery.NodeName(h) {
+		case "h3":
+			h3Version = extractLearnsetGameVersion(text)
+			gameVersion = h3Version
+		case "h4":
+			gv := extractLearnsetGameVersion(text)
+			method := learnsetSectionMethod(text)
+			if method != "" {
+				ver := gv
+				if ver == "" {
+					ver = h3Version
 				}
+				// Propagate this h4's resolved version to nested h5 headings (e.g. "形态变化");
+				// any subsequent sibling h4 independently recomputes ver from its own title or h3Version.
+				gameVersion = ver
+				onSection(h, method, ver)
+				return
 			}
-			return
-		}
-		if nodeName == "h5" {
-			if method := headingToLearnMethod(text); method != "" {
-				for _, tbl := range collectMoveTablesAfter(h) {
-					results = append(results, extractMovesFromTable(tbl, method, gameVersion)...)
-				}
-			} else if isFormChangeHeading(text) {
-				for _, tbl := range collectMoveTablesAfter(h) {
-					results = append(results, extractFormChangeMoves(tbl, gameVersion)...)
-				}
+			// Non-method h4 starts a new section: overwrite gameVersion (resetting to h3Version
+			// when no version is detected) so an earlier version header never leaks across sections.
+			if gv != "" {
+				gameVersion = gv
+			} else {
+				gameVersion = h3Version
+			}
+		case "h5":
+			if method := learnsetSectionMethod(text); method != "" {
+				onSection(h, method, gameVersion)
 			}
 		}
 	})
+}
 
+func learnsetSectionMethod(text string) string {
+	if method := headingToLearnMethod(text); method != "" {
+		return method
+	}
+	if isFormChangeHeading(text) {
+		return "form-change"
+	}
+	return ""
+}
+
+func parseSingleFormLearnsetPage(content *goquery.Selection) []LearnsetEntry {
+	var results []LearnsetEntry
+	walkLearnsetHeadings(content, func(h *goquery.Selection, method, gameVersion string) {
+		for _, tbl := range collectMoveTablesAfter(h) {
+			if method == "form-change" {
+				results = append(results, extractFormChangeMoves(tbl, gameVersion)...)
+			} else {
+				results = append(results, extractMovesFromTable(tbl, method, gameVersion)...)
+			}
+		}
+	})
 	return results
 }
 
-func parseVarformLearnsetPage(content *goquery.Selection, formMap map[string]string) map[string][]LearnsetEntry {
+// formContainerMatcher extracts the formMap key from a per-form wrapper div
+// ("varform*" for _toggle blocks, "toggle-*" for toggle-content blocks).
+type formContainerMatcher func(sib *goquery.Selection) (string, bool)
+
+func matchVarformContainer(sib *goquery.Selection) (string, bool) {
+	if !sib.HasClass("_toggle") {
+		return "", false
+	}
+	clsAttr, _ := sib.Attr("class")
+	for _, c := range strings.Fields(clsAttr) {
+		if strings.HasPrefix(c, "varform") {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+func matchToggleContainer(sib *goquery.Selection) (string, bool) {
+	if !sib.HasClass("toggle-content") {
+		return "", false
+	}
+	clsAttr, _ := sib.Attr("class")
+	for _, c := range strings.Fields(clsAttr) {
+		if reToggleNumCls.MatchString(c) {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+func parseMultiFormLearnsetPage(
+	content *goquery.Selection,
+	formMap map[string]string,
+	matchContainer formContainerMatcher,
+) map[string][]LearnsetEntry {
 	result := make(map[string][]LearnsetEntry, len(formMap))
 	for _, name := range formMap {
 		result[name] = nil
 	}
-	gameVersion := ""
-
-	content.Find("h4, h5").Each(func(_ int, h *goquery.Selection) {
-		text := ToSimplified(CleanInlineText(h.Text()))
-		if text == "" {
-			return
-		}
-		nodeName := goquery.NodeName(h)
-		if nodeName == "h4" {
-			if gv := extractLearnsetGameVersion(text); gv != "" {
-				gameVersion = gv
-			}
-			if method := headingToLearnMethod(text); method != "" {
-				collectVarformTables(h, formMap, method, gameVersion, result)
-			}
-			return
-		}
-		if nodeName == "h5" {
-			if method := headingToLearnMethod(text); method != "" {
-				collectVarformTables(h, formMap, method, gameVersion, result)
-			} else if isFormChangeHeading(text) {
-				collectVarformTables(h, formMap, "form-change", gameVersion, result)
-			}
-		}
+	walkLearnsetHeadings(content, func(h *goquery.Selection, method, gameVersion string) {
+		collectMultiFormTables(h, formMap, matchContainer, method, gameVersion, result)
 	})
-
 	return result
 }
 
-func collectVarformTables(
+func collectMultiFormTables(
 	heading *goquery.Selection,
 	formMap map[string]string,
+	matchContainer formContainerMatcher,
 	method, gameVersion string,
 	result map[string][]LearnsetEntry,
 ) {
@@ -286,108 +345,25 @@ func collectVarformTables(
 		if name == "h2" || name == "h3" || name == "h4" || name == "h5" {
 			break
 		}
-		if name == "div" && sib.HasClass("_toggle") {
-			clsAttr, _ := sib.Attr("class")
-			var vfCls string
-			for _, c := range strings.Fields(clsAttr) {
-				if strings.HasPrefix(c, "varform") {
-					vfCls = c
-					break
+		if name == "div" {
+			key, matched := matchContainer(sib)
+			if !matched {
+				continue
+			}
+			formName, ok := formMap[key]
+			if !ok {
+				continue
+			}
+			sib.Find("table").Each(func(_ int, tbl *goquery.Selection) {
+				if !isMoveTable(tbl) {
+					return
 				}
-			}
-			if formName, ok := formMap[vfCls]; ok {
-				sib.Find("table").Each(func(_ int, tbl *goquery.Selection) {
-					if !isMoveTable(tbl) {
-						return
-					}
-					if method == "form-change" {
-						result[formName] = append(result[formName], extractFormChangeMoves(tbl, gameVersion)...)
-					} else {
-						result[formName] = append(result[formName], extractMovesFromTable(tbl, method, gameVersion)...)
-					}
-				})
-			}
-		} else if name == "table" && isMoveTable(sib) {
-			if method == "form-change" {
-				dispatchFormChangeMoves(extractFormChangeMoves(sib, gameVersion), formNames, result)
-			} else {
-				moves := extractMovesFromTable(sib, method, gameVersion)
-				for _, fn := range formNames {
-					result[fn] = append(result[fn], moves...)
+				if method == "form-change" {
+					result[formName] = append(result[formName], extractFormChangeMoves(tbl, gameVersion)...)
+				} else {
+					result[formName] = append(result[formName], extractMovesFromTable(tbl, method, gameVersion)...)
 				}
-			}
-		}
-	}
-}
-
-func parseToggleLearnsetPage(content *goquery.Selection, formMap map[string]string) map[string][]LearnsetEntry {
-	result := make(map[string][]LearnsetEntry, len(formMap))
-	for _, name := range formMap {
-		result[name] = nil
-	}
-	gameVersion := ""
-
-	content.Find("h4, h5").Each(func(_ int, h *goquery.Selection) {
-		text := ToSimplified(CleanInlineText(h.Text()))
-		if text == "" {
-			return
-		}
-		nodeName := goquery.NodeName(h)
-		if nodeName == "h4" {
-			if gv := extractLearnsetGameVersion(text); gv != "" {
-				gameVersion = gv
-			}
-			return
-		}
-		if nodeName == "h5" {
-			if method := headingToLearnMethod(text); method != "" {
-				collectToggleTables(h, formMap, method, gameVersion, result)
-			} else if isFormChangeHeading(text) {
-				collectToggleTables(h, formMap, "form-change", gameVersion, result)
-			}
-		}
-	})
-
-	return result
-}
-
-func collectToggleTables(
-	heading *goquery.Selection,
-	formMap map[string]string,
-	method, gameVersion string,
-	result map[string][]LearnsetEntry,
-) {
-	formNames := make([]string, 0, len(result))
-	for name := range result {
-		formNames = append(formNames, name)
-	}
-
-	for sib := heading.Next(); sib.Length() > 0; sib = sib.Next() {
-		name := goquery.NodeName(sib)
-		if name == "h2" || name == "h3" || name == "h4" || name == "h5" {
-			break
-		}
-		if name == "div" && sib.HasClass("toggle-content") {
-			clsAttr, _ := sib.Attr("class")
-			var toggleCls string
-			for _, c := range strings.Fields(clsAttr) {
-				if reToggleNumCls.MatchString(c) {
-					toggleCls = c
-					break
-				}
-			}
-			if formName, ok := formMap[toggleCls]; ok {
-				sib.Find("table").Each(func(_ int, tbl *goquery.Selection) {
-					if !isMoveTable(tbl) {
-						return
-					}
-					if method == "form-change" {
-						result[formName] = append(result[formName], extractFormChangeMoves(tbl, gameVersion)...)
-					} else {
-						result[formName] = append(result[formName], extractMovesFromTable(tbl, method, gameVersion)...)
-					}
-				})
-			}
+			})
 		} else if name == "table" && isMoveTable(sib) {
 			if method == "form-change" {
 				dispatchFormChangeMoves(extractFormChangeMoves(sib, gameVersion), formNames, result)
@@ -612,6 +588,10 @@ func extractLearnsetGameVersion(text string) string {
 		if strings.Contains(simplified, p.Pattern) {
 			return p.Code
 		}
+	}
+	// Match bare Gen 1 Blue ("《蓝》") only on exact title to avoid false matches like "蓝之圆盘".
+	if simplified == "蓝" {
+		return "B"
 	}
 	return ""
 }

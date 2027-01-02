@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { STAT_KEYS, natureNameToId } from "@pokemon-localdex/store-types/constants";
 import type { PokemonUsageData, QuickDamageSelfOverrides } from "@pokemon-localdex/store-types";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
+import { computeStatVariantDiff, getPokemonPreviewImage } from "../../utils/helpers.ts";
 import { createTeamMemberSnapshot, saveBoxConfig, saveTeam } from "../../utils/teamStorage.js";
 import { flyPokemonToBox } from "../../utils/boxFly.ts";
 import { primeEntityCache } from "../../utils/entityHydration.ts";
@@ -313,6 +313,7 @@ export function useStatsWorkbench({
   const activeStatVariantIndex = useMemo(() => {
     if (!hasStatVariants) return -1;
     const gen = display.generation;
+    const ver = (display.gameVersionCode || "").trim();
     const latestMainlineIdx = (() => {
       let idx = -1;
       let maxGen = -1;
@@ -325,6 +326,14 @@ export function useStatsWorkbench({
       }
       return idx >= 0 ? idx : statVariants.length - 1;
     })();
+    if (ver) {
+      const exactIdx = statVariants.findIndex(
+        (v) => (v.gameVersionCode || "").trim() === ver && (gen === undefined || v.generation === gen),
+      );
+      if (exactIdx >= 0) return exactIdx;
+      const verIdx = statVariants.findIndex((v) => (v.gameVersionCode || "").trim() === ver);
+      if (verIdx >= 0) return verIdx;
+    }
     if (gen === undefined) return latestMainlineIdx;
     if (gen === 99) {
       const champIdx = statVariants.findIndex((v) => v.generation === 99);
@@ -340,26 +349,12 @@ export function useStatsWorkbench({
       }
     }
     return bestIdx >= 0 ? bestIdx : latestMainlineIdx;
-  }, [statVariants, hasStatVariants, display.generation]);
+  }, [statVariants, hasStatVariants, display.generation, display.gameVersionCode]);
 
-  const diffStats = useMemo(() => {
-    if (!hasStatVariants || activeStatVariantIndex < 0) return null;
-    const otherIndex = activeStatVariantIndex === statVariants.length - 1
-      ? activeStatVariantIndex - 1
-      : activeStatVariantIndex + 1;
-    if (otherIndex < 0 || otherIndex >= statVariants.length) return null;
-    const current = statVariants[activeStatVariantIndex]?.baseStats;
-    const other = statVariants[otherIndex]?.baseStats;
-    if (!current || !other) return null;
-    const diff: Record<string, number> = {};
-    let hasDiff = false;
-    for (const key of STAT_KEYS) {
-      const d = (current[key] || 0) - (other[key] || 0);
-      diff[key] = d;
-      if (d !== 0) hasDiff = true;
-    }
-    return hasDiff ? diff : null;
-  }, [statVariants, activeStatVariantIndex, hasStatVariants]);
+  const diffStats = useMemo(
+    () => (hasStatVariants ? computeStatVariantDiff(statVariants, activeStatVariantIndex) : null),
+    [statVariants, activeStatVariantIndex, hasStatVariants],
+  );
 
   return {
     stats,

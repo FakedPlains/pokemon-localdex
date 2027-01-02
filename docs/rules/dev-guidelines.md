@@ -131,7 +131,7 @@
 ### 6.3 CSS 模块化与防坑规范
 - 全部 CSS 放在 `frontend/web/src/styles/`，通过 `index.css` 汇总导入 Vite 打包，**禁止把应用 CSS 放进 `public/`**。
 - 遵循模块前缀命名空间：`shared-`、`nav-`、`pokedex-`、`stat-calc-`、`move-`、`ability-`、`item-`、`team-`、`box-`、`modal-`、`editor-`、`btd-`、`dc-`、`ko-`、`type-chart-`。
-- 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；响应式 `@media` 集中放进 `responsive.css`。
+- 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；全站公共布局断点放 `base.css` / `mobile.css`，**模块级响应式 `@media` 就近收口在对应模块 CSS 末尾**（避免跨文件割裂与层叠顺序污染）。
 - **禁止新增裸 `<button>`、裸 `<select>` 或依赖旧全局 `.secondary`**：历史 `nav.css` 对裸 `button` / `input` / `select` 声明了大内边距（`12px 14px` / `12px 16px`）、厚渐变背景与 `14px` 圆角；新增任何按钮必须显式挂载模块前缀类并声明 `padding`、`font-size`、`border-radius`、`background` 与 `:hover` 态；所有下拉选择统一复用 `CustomSelect` / `SearchSelect`，禁止使用原生 `<select>`；内嵌于复合搜索胶囊内的 `<input>` 必须显式重置 `padding: 0; width: auto; border-radius: 0;` 避免文字错位溢出背景。
 - **固定尺寸小图标按钮必须清零内边距并优先用 SVG**：所有固定宽高图标按钮（菜单、清除、关闭等）必须显式声明 `padding: 0; line-height: 1; display: grid; place-items: center;`（避免被全局 `button` 的 `padding` 挤偏），图标优先使用固定 `viewBox` 的内联 SVG（`display: block`），禁止依赖 `⋯` / `✕` 等 Unicode 字符排版居中。
 - **滚动/裁剪容器内的浮层必须 Portal 固定定位**：位于 `overflow: hidden / auto / scroll` 容器（如侧栏列表、表格行、可滚卡片）内的下拉菜单或气泡，严禁直接用容器内 `position: absolute`（0–1 条数据或首尾项必被裁切并撑出滚动条）；必须使用 `createPortal(..., document.body)` + `position: fixed` 按触发按钮 `getBoundingClientRect()` 定位（含贴底自动向上翻折，以及点击外部 / `Esc` / 滚动关闭）。
@@ -190,3 +190,4 @@
 - [ ] **复杂代码注释**：复杂逻辑已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 9 条补充必要注释（英文为主、关键中文领域词括注），且已同步更新或清理过时注释
 - [ ] **性能、安全、入参校验与响应信封**：前后端改动已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 5、10 条兼顾性能与安全，后端接口入参已做必要校验，响应符合统一 `{"code", "msg", "data"}`（列表 `data.list` / 空结果返回成功）约定
 - [ ] **代码规模、克制抽象与 Go 规范**：新增/重构源码文件尽量控制在 500–600 行以内，已合并实质重复且无为了抽象而抽象的冗余层，Go 代码符合 Google Go Style 与本规范第四节要求
+- [ ] **技术方案留痕与编码后自查 Review**：本次技术方案已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 0 条落盘至 `docs/plans/` 并更新状态；编码后已按第 13 条完成 BUG/边界、性能与安全、架构合理性及规范一致性自查 Review，发现的问题已当场修复并复测

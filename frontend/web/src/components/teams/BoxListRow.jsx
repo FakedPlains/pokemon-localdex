@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
-import { unifiedApi } from "../../utils/api.js";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
+import { unifiedApi } from "../../utils/api.ts";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
 import ExternalImage from "../ExternalImage.tsx";
 import { calculateFinalStat } from "../../utils/statCalcModel";
 

@@ -113,6 +113,7 @@ func (s *Store) ListAllMovesForResolve(ctx context.Context) ([]MoveModel, error)
 	var rows []MoveModel
 	err := s.gdb.WithContext(ctx).
 		Select("id", "name_zh", "name_ja", "name_en", "type_name", "category", "power").
+		Order("id ASC").
 		Find(&rows).Error
 	return rows, err
 }

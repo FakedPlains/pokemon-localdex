@@ -53,7 +53,7 @@
 
 | 表名 | 核心职责 | 关键字段与约束 |
 | --- | --- | --- |
-| `evolution_chains` | 进化链与形态变化链 | `chain_id`, `from_pokemon_id`, `to_pokemon_id`, `from_form_id`, `to_form_id`, `stage`, `evolution_method`, `evolution_condition`, `evolution_item`, `evolution_level` |
+| `evolution_chains` | 纯物种进化链有向边表（每连通家族唯一规范 `chain_id = MIN(pokemon_id)`） | `chain_id`, `from_pokemon_id` (`NOT NULL`), `to_pokemon_id` (`NOT NULL`), `from_form_id` (`NULL`=默认形态), `to_form_id` (`NULL`=默认形态), `stage`, `sort_order`, `evolution_method`, `evolution_condition`, `evolution_item`, `evolution_level`；约束 `CHECK (from_pokemon_id <> to_pokemon_id)` 与 `UNIQUE NULLS NOT DISTINCT (from_pokemon_id, from_form_id, to_pokemon_id, to_form_id)`；Mega/超极巨/原始回归/合体/究极爆发不在本表持久化，查询时由 `pokemon_forms` + `items` 动态组装 |
 | `pokemon_moves` | 宝可梦可学招式表（按形态 × 世代 × 版本 × 学习方式） | `pokemon_id`, `form_id`, `move_id`, `move_name_zh`, `generation` (`1..9`, `99`=Champions), `game_version_code`, `learn_method`, `level`, `tm_number`；非默认形态与默认形态一致时仅存默认形态，查询时回退 |
 
 ### 2.5 对战机制与场地效果表（8 张）

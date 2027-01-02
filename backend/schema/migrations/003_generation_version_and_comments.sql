@@ -2,15 +2,21 @@
 -- Migration 003:
 --   1. Unify pokemon_form_{stats,types,abilities} from (generation_start, generation_end)
 --      to non-null (generation, game_version_code) effective-from + version-override keys.
---   2. Normalize game_version_code NOT NULL DEFAULT '' and UNIQUE(..., generation, game_version_code)
---      on ability_generation_records, item_generation_records, and field_effect_generation_records.
+--   2. Canonicalize game_version_code casing/aliases (matching utils.NormalizeGameVersionCode)
+--      across all 4 *_generation_records, pokemon_form_{stats,types,abilities}, and pokemon_moves
+--      (former 005), and enforce NOT NULL DEFAULT '' + composite UNIQUE on
+--      ability_generation_records, item_generation_records, and field_effect_generation_records.
 --   3. Add UNIQUE(name_zh) natural key on items.
 --   4. Add nullable structured_data JSONB column to all four *_generation_records tables
 --      for native table/stat-card/collapsible rendering on Web.
 --   5. Add form-level metadata columns (category, height_m, weight_kg, introduced_generation)
 --      to pokemon_forms, repair legacy boundary pokemon.introduced_generation (#1..#1025),
 --      and backfill default forms + unambiguous regional/mechanic forms.
---   6. Add comprehensive PostgreSQL COMMENT ON TABLE / COLUMN for all 34 tables.
+--   6. Refactor evolution_chains into a canonical, deduplicated species-evolution edge table
+--      (former 004 / DATA-01: drop synthetic form-change & null-source rows, normalize default
+--      form pointers to NULL, deduplicate edges, reassign canonical chain_id = MIN(pokemon_id)
+--      and sort_order, enforce NOT NULL / no-self-loop CHECK / UNIQUE NULLS NOT DISTINCT).
+--   7. Add comprehensive PostgreSQL COMMENT ON TABLE / COLUMN for all 34 tables.
 --
 -- Idempotent upgrade script for existing PostgreSQL 16+ instances.
 -- Run with: psql "$DATABASE_URL" -f backend/schema/migrations/003_generation_version_and_comments.sql
@@ -21,20 +27,86 @@ BEGIN;
 SET LOCAL TIME ZONE 'Asia/Shanghai';
 
 -- ============================================================
--- 1. Normalize *_generation_records (game_version_code NOT NULL DEFAULT '' + composite UNIQUE)
+-- 1. Normalize *_generation_records (canonical game_version_code + NOT NULL DEFAULT '' + composite UNIQUE)
 -- ============================================================
+CREATE OR REPLACE FUNCTION pg_temp.normalize_game_version_code(raw TEXT)
+RETURNS TEXT
+LANGUAGE SQL
+IMMUTABLE
+AS $$
+  SELECT CASE LOWER(BTRIM(COALESCE(raw, '')))
+    WHEN ''       THEN ''
+    WHEN 'rg'     THEN 'RG'
+    WHEN 'rbg'    THEN 'RG'
+    WHEN 'rb'     THEN 'RB'
+    WHEN 'b'      THEN 'B'
+    WHEN 'y'      THEN 'Y'
+    WHEN 'gs'     THEN 'GS'
+    WHEN 'c'      THEN 'C'
+    WHEN 'rs'     THEN 'RS'
+    WHEN 'e'      THEN 'E'
+    WHEN 'frlg'   THEN 'FRLG'
+    WHEN 'dp'     THEN 'DP'
+    WHEN 'pt'     THEN 'Pt'
+    WHEN 'hgss'   THEN 'HGSS'
+    WHEN 'bw'     THEN 'BW'
+    WHEN 'b2w2'   THEN 'B2W2'
+    WHEN 'xy'     THEN 'XY'
+    WHEN 'oras'   THEN 'ORAS'
+    WHEN 'sm'     THEN 'SM'
+    WHEN 'usum'   THEN 'USUM'
+    WHEN 'lple'   THEN 'LPLE'
+    WHEN 'lgpe'   THEN 'LPLE'
+    WHEN 'swsh'   THEN 'SWSH'
+    WHEN 'swshe'  THEN 'SWSHE'
+    WHEN 'bdsp'   THEN 'BDSP'
+    WHEN 'la'     THEN 'LA'
+    WHEN 'sv'     THEN 'SV'
+    WHEN 'svt'    THEN 'SVT'
+    WHEN 'sv-dlc' THEN 'SVT'
+    WHEN 'za'     THEN 'ZA'
+    WHEN 'champ'  THEN 'CHAMP'
+    ELSE BTRIM(raw)
+  END
+$$;
+
 DO $$
 DECLARE
   con_name TEXT;
 BEGIN
+  -- 1.0 move_generation_records (canonicalize legacy lowercase/alias game_version_code)
+  DELETE FROM move_generation_records
+  WHERE id IN (
+    SELECT id FROM (
+      SELECT id,
+             ROW_NUMBER() OVER (
+               PARTITION BY move_id, generation, pg_temp.normalize_game_version_code(game_version_code)
+               ORDER BY (CASE WHEN game_version_code = pg_temp.normalize_game_version_code(game_version_code) THEN 0 ELSE 1 END) ASC, id DESC
+             ) AS rn
+      FROM move_generation_records
+    ) ranked
+    WHERE rn > 1
+  );
+  UPDATE move_generation_records
+  SET game_version_code = pg_temp.normalize_game_version_code(game_version_code)
+  WHERE game_version_code IS DISTINCT FROM pg_temp.normalize_game_version_code(game_version_code);
+
   -- 1.1 ability_generation_records
-  UPDATE ability_generation_records SET game_version_code = '' WHERE game_version_code IS NULL;
-  DELETE FROM ability_generation_records a
-  USING ability_generation_records b
-  WHERE a.ability_id = b.ability_id
-    AND a.generation = b.generation
-    AND a.game_version_code = b.game_version_code
-    AND a.id < b.id;
+  DELETE FROM ability_generation_records
+  WHERE id IN (
+    SELECT id FROM (
+      SELECT id,
+             ROW_NUMBER() OVER (
+               PARTITION BY ability_id, generation, pg_temp.normalize_game_version_code(game_version_code)
+               ORDER BY (CASE WHEN game_version_code = pg_temp.normalize_game_version_code(game_version_code) THEN 0 ELSE 1 END) ASC, id DESC
+             ) AS rn
+      FROM ability_generation_records
+    ) ranked
+    WHERE rn > 1
+  );
+  UPDATE ability_generation_records
+  SET game_version_code = pg_temp.normalize_game_version_code(game_version_code)
+  WHERE game_version_code IS DISTINCT FROM pg_temp.normalize_game_version_code(game_version_code);
 
   ALTER TABLE ability_generation_records
     ALTER COLUMN game_version_code SET DEFAULT '',
@@ -56,13 +128,21 @@ BEGIN
     UNIQUE (ability_id, generation, game_version_code);
 
   -- 1.2 item_generation_records
-  UPDATE item_generation_records SET game_version_code = '' WHERE game_version_code IS NULL;
-  DELETE FROM item_generation_records a
-  USING item_generation_records b
-  WHERE a.item_id = b.item_id
-    AND a.generation = b.generation
-    AND a.game_version_code = b.game_version_code
-    AND a.id < b.id;
+  DELETE FROM item_generation_records
+  WHERE id IN (
+    SELECT id FROM (
+      SELECT id,
+             ROW_NUMBER() OVER (
+               PARTITION BY item_id, generation, pg_temp.normalize_game_version_code(game_version_code)
+               ORDER BY (CASE WHEN game_version_code = pg_temp.normalize_game_version_code(game_version_code) THEN 0 ELSE 1 END) ASC, id DESC
+             ) AS rn
+      FROM item_generation_records
+    ) ranked
+    WHERE rn > 1
+  );
+  UPDATE item_generation_records
+  SET game_version_code = pg_temp.normalize_game_version_code(game_version_code)
+  WHERE game_version_code IS DISTINCT FROM pg_temp.normalize_game_version_code(game_version_code);
 
   ALTER TABLE item_generation_records
     ALTER COLUMN game_version_code SET DEFAULT '',
@@ -84,13 +164,21 @@ BEGIN
     UNIQUE (item_id, generation, game_version_code);
 
   -- 1.3 field_effect_generation_records
-  UPDATE field_effect_generation_records SET game_version_code = '' WHERE game_version_code IS NULL;
-  DELETE FROM field_effect_generation_records a
-  USING field_effect_generation_records b
-  WHERE a.field_effect_id = b.field_effect_id
-    AND a.generation = b.generation
-    AND a.game_version_code = b.game_version_code
-    AND a.id < b.id;
+  DELETE FROM field_effect_generation_records
+  WHERE id IN (
+    SELECT id FROM (
+      SELECT id,
+             ROW_NUMBER() OVER (
+               PARTITION BY field_effect_id, generation, pg_temp.normalize_game_version_code(game_version_code)
+               ORDER BY (CASE WHEN game_version_code = pg_temp.normalize_game_version_code(game_version_code) THEN 0 ELSE 1 END) ASC, id DESC
+             ) AS rn
+      FROM field_effect_generation_records
+    ) ranked
+    WHERE rn > 1
+  );
+  UPDATE field_effect_generation_records
+  SET game_version_code = pg_temp.normalize_game_version_code(game_version_code)
+  WHERE game_version_code IS DISTINCT FROM pg_temp.normalize_game_version_code(game_version_code);
 
   ALTER TABLE field_effect_generation_records
     ALTER COLUMN game_version_code SET DEFAULT '',
@@ -499,6 +587,215 @@ WHERE pf.pokemon_id = p.id
   );
 
 -- ============================================================
+-- 5.3 Canonicalize game_version_code on pokemon_form_{stats,types,abilities} and pokemon_moves
+--     (former 005_normalize_game_version_codes.sql; runs unconditionally so instances that
+--     already migrated off generation_start still canonicalize legacy aliases/casing)
+-- ============================================================
+
+-- pokemon_form_stats
+DELETE FROM pokemon_form_stats
+WHERE id IN (
+  SELECT id FROM (
+    SELECT id,
+           ROW_NUMBER() OVER (
+             PARTITION BY form_id, generation, pg_temp.normalize_game_version_code(game_version_code)
+             ORDER BY (CASE WHEN game_version_code = pg_temp.normalize_game_version_code(game_version_code) THEN 0 ELSE 1 END) ASC, id DESC
+           ) AS rn
+    FROM pokemon_form_stats
+  ) ranked
+  WHERE rn > 1
+);
+UPDATE pokemon_form_stats
+SET game_version_code = pg_temp.normalize_game_version_code(game_version_code)
+WHERE game_version_code IS DISTINCT FROM pg_temp.normalize_game_version_code(game_version_code);
+
+-- pokemon_form_types
+DELETE FROM pokemon_form_types
+WHERE id IN (
+  SELECT id FROM (
+    SELECT id,
+           ROW_NUMBER() OVER (
+             PARTITION BY form_id, generation, pg_temp.normalize_game_version_code(game_version_code), slot
+             ORDER BY (CASE WHEN game_version_code = pg_temp.normalize_game_version_code(game_version_code) THEN 0 ELSE 1 END) ASC, id DESC
+           ) AS rn
+    FROM pokemon_form_types
+  ) ranked
+  WHERE rn > 1
+);
+UPDATE pokemon_form_types
+SET game_version_code = pg_temp.normalize_game_version_code(game_version_code)
+WHERE game_version_code IS DISTINCT FROM pg_temp.normalize_game_version_code(game_version_code);
+
+-- pokemon_form_abilities
+DELETE FROM pokemon_form_abilities
+WHERE id IN (
+  SELECT id FROM (
+    SELECT id,
+           ROW_NUMBER() OVER (
+             PARTITION BY form_id, generation, pg_temp.normalize_game_version_code(game_version_code), slot
+             ORDER BY (CASE WHEN game_version_code = pg_temp.normalize_game_version_code(game_version_code) THEN 0 ELSE 1 END) ASC, id DESC
+           ) AS rn
+    FROM pokemon_form_abilities
+  ) ranked
+  WHERE rn > 1
+);
+UPDATE pokemon_form_abilities
+SET game_version_code = pg_temp.normalize_game_version_code(game_version_code)
+WHERE game_version_code IS DISTINCT FROM pg_temp.normalize_game_version_code(game_version_code);
+
+-- pokemon_moves (nullable game_version_code; keep NULL as NULL, canonicalize non-empty values)
+DELETE FROM pokemon_moves
+WHERE id IN (
+  SELECT id FROM (
+    SELECT id,
+           ROW_NUMBER() OVER (
+             PARTITION BY
+               form_id,
+               move_name_zh,
+               generation,
+               pg_temp.normalize_game_version_code(game_version_code),
+               learn_method,
+               COALESCE(level, -1),
+               COALESCE(tm_number, '')
+             ORDER BY (CASE WHEN COALESCE(game_version_code, '') = pg_temp.normalize_game_version_code(game_version_code) THEN 0 ELSE 1 END) ASC, id DESC
+           ) AS rn
+    FROM pokemon_moves
+  ) ranked
+  WHERE rn > 1
+);
+UPDATE pokemon_moves
+SET game_version_code = NULLIF(pg_temp.normalize_game_version_code(game_version_code), '')
+WHERE game_version_code IS NOT NULL
+  AND game_version_code IS DISTINCT FROM NULLIF(pg_temp.normalize_game_version_code(game_version_code), '');
+
+-- ============================================================
+-- 5.4 Refactor evolution_chains into a canonical, deduplicated species-evolution edge table
+--     (former 004_refactor_evolution_chains.sql / DATA-01)
+-- ============================================================
+
+-- 1. Drop synthetic form-change edges and legacy stage=0 root placeholder rows.
+DELETE FROM evolution_chains
+WHERE from_pokemon_id IS NULL
+   OR from_pokemon_id = to_pokemon_id
+   OR LOWER(COALESCE(evolution_method, '')) IN ('mega', 'gigantamax', 'primal', 'fusion', 'ultra-burst');
+
+-- 2. Canonicalize default-form pointers to NULL so edges match service/frontend semantics.
+UPDATE evolution_chains e
+SET from_form_id = NULL
+FROM pokemon_forms f
+WHERE e.from_form_id = f.id
+  AND f.is_default = 1;
+
+UPDATE evolution_chains e
+SET to_form_id = NULL
+FROM pokemon_forms f
+WHERE e.to_form_id = f.id
+  AND f.is_default = 1;
+
+-- 3. Deduplicate identical directed evolution edges across legacy per-species chains,
+--    retaining the row with the richest condition/level/item/method metadata.
+WITH ranked AS (
+  SELECT
+    id,
+    ROW_NUMBER() OVER (
+      PARTITION BY from_pokemon_id, COALESCE(from_form_id, 0), to_pokemon_id, COALESCE(to_form_id, 0)
+      ORDER BY
+        (CASE WHEN COALESCE(BTRIM(evolution_condition), '') <> '' THEN 1 ELSE 0 END) DESC,
+        (CASE WHEN evolution_level IS NOT NULL THEN 1 ELSE 0 END) DESC,
+        (CASE WHEN COALESCE(BTRIM(evolution_item), '') <> '' THEN 1 ELSE 0 END) DESC,
+        (CASE WHEN COALESCE(BTRIM(evolution_method), '') NOT IN ('', 'other') THEN 1 ELSE 0 END) DESC,
+        (CASE WHEN stage > 0 THEN 1 ELSE 0 END) DESC,
+        id ASC
+    ) AS rn
+  FROM evolution_chains
+)
+DELETE FROM evolution_chains e
+USING ranked r
+WHERE e.id = r.id
+  AND r.rn > 1;
+
+-- 4. Reassign canonical chain_id = MIN(pokemon_id) per undirected connected component
+--    and normalize deterministic sort_order within each family.
+WITH RECURSIVE undirected(a, b) AS (
+  SELECT from_pokemon_id, to_pokemon_id FROM evolution_chains
+  UNION
+  SELECT to_pokemon_id, from_pokemon_id FROM evolution_chains
+),
+reach(src, dst) AS (
+  SELECT a, a FROM undirected
+  UNION
+  SELECT r.src, u.b
+  FROM reach r
+  JOIN undirected u ON u.a = r.dst
+),
+canonical_chain AS (
+  SELECT src AS pokemon_id, MIN(dst) AS chain_id
+  FROM reach
+  GROUP BY src
+)
+UPDATE evolution_chains e
+SET chain_id = c.chain_id
+FROM canonical_chain c
+WHERE e.from_pokemon_id = c.pokemon_id
+  AND e.chain_id IS DISTINCT FROM c.chain_id;
+
+WITH ordered AS (
+  SELECT
+    id,
+    ROW_NUMBER() OVER (
+      PARTITION BY chain_id
+      ORDER BY
+        stage ASC,
+        from_pokemon_id ASC,
+        COALESCE(from_form_id, 0) ASC,
+        to_pokemon_id ASC,
+        COALESCE(to_form_id, 0) ASC,
+        id ASC
+    ) AS new_sort_order
+  FROM evolution_chains
+)
+UPDATE evolution_chains e
+SET sort_order = o.new_sort_order
+FROM ordered o
+WHERE e.id = o.id
+  AND e.sort_order IS DISTINCT FROM o.new_sort_order;
+
+-- 5. Enforce schema constraints idempotently.
+ALTER TABLE evolution_chains
+  ALTER COLUMN from_pokemon_id SET NOT NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = current_schema()
+      AND t.relname = 'evolution_chains'
+      AND c.conname = 'evolution_chains_no_self_loop'
+  ) THEN
+    ALTER TABLE evolution_chains
+      ADD CONSTRAINT evolution_chains_no_self_loop
+      CHECK (from_pokemon_id <> to_pokemon_id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = current_schema()
+      AND t.relname = 'evolution_chains'
+      AND c.conname = 'evolution_chains_edge_uniq'
+  ) THEN
+    ALTER TABLE evolution_chains
+      ADD CONSTRAINT evolution_chains_edge_uniq
+      UNIQUE NULLS NOT DISTINCT (from_pokemon_id, from_form_id, to_pokemon_id, to_form_id);
+  END IF;
+END $$;
+
+-- ============================================================
 -- 6. Apply PostgreSQL COMMENT ON TABLE / COLUMN for all 34 tables (idempotent)
 -- ============================================================
 
@@ -641,16 +938,16 @@ COMMENT ON COLUMN pokemon_form_images.image_kind IS '图片类型（official=官
 COMMENT ON COLUMN pokemon_form_images.url IS '规范化后的原图绝对 URL';
 COMMENT ON COLUMN pokemon_form_images.alt IS '图片替代文本';
 
-COMMENT ON TABLE evolution_chains IS '宝可梦进化链与形态变化链边表';
+COMMENT ON TABLE evolution_chains IS '宝可梦纯物种进化链边表（每连通家族唯一规范 chain_id；形态变化查询时由 pokemon_forms 动态组装）';
 COMMENT ON COLUMN evolution_chains.id IS '自增主键';
-COMMENT ON COLUMN evolution_chains.chain_id IS '进化链分组编号';
-COMMENT ON COLUMN evolution_chains.from_pokemon_id IS '进化前物种 ID（逻辑 FK -> pokemon.id，根节点 stage=0 时可为 NULL）';
+COMMENT ON COLUMN evolution_chains.chain_id IS '规范进化家族编号（该连通进化家族中最小的 pokemon_id）';
+COMMENT ON COLUMN evolution_chains.from_pokemon_id IS '进化前物种 ID（逻辑 FK -> pokemon.id，非空且不等于 to_pokemon_id）';
 COMMENT ON COLUMN evolution_chains.to_pokemon_id IS '进化后物种 ID（逻辑 FK -> pokemon.id）';
-COMMENT ON COLUMN evolution_chains.from_form_id IS '进化前形态 ID（逻辑 FK -> pokemon_forms.id，可空）';
-COMMENT ON COLUMN evolution_chains.to_form_id IS '进化后形态 ID（逻辑 FK -> pokemon_forms.id，可空）';
-COMMENT ON COLUMN evolution_chains.stage IS '进化阶段（0=基础未进化/形态变化，1=一阶进化，2=二阶进化）';
-COMMENT ON COLUMN evolution_chains.sort_order IS '同链展示排序值（升序）';
-COMMENT ON COLUMN evolution_chains.evolution_method IS '进化方式分类（如 level-up/item/trade/mega/gigantamax）';
+COMMENT ON COLUMN evolution_chains.from_form_id IS '进化前非默认形态 ID（逻辑 FK -> pokemon_forms.id，NULL 表示默认形态）';
+COMMENT ON COLUMN evolution_chains.to_form_id IS '进化后非默认形态 ID（逻辑 FK -> pokemon_forms.id，NULL 表示默认形态）';
+COMMENT ON COLUMN evolution_chains.stage IS '进化阶段（1=一阶进化，2=二阶进化；链首 stage=0 由查询层自动补齐）';
+COMMENT ON COLUMN evolution_chains.sort_order IS '同家族展示排序值（升序）';
+COMMENT ON COLUMN evolution_chains.evolution_method IS '进化方式分类（如 level-up/item/trade/friendship/other）';
 COMMENT ON COLUMN evolution_chains.evolution_condition IS '进化条件描述文本';
 COMMENT ON COLUMN evolution_chains.evolution_item IS '所需进化道具中文名';
 COMMENT ON COLUMN evolution_chains.evolution_level IS '所需进化等级';

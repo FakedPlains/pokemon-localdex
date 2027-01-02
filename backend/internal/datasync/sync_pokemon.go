@@ -28,8 +28,8 @@ type PokemonSource interface {
 type PokemonSyncRepo interface {
 	WithTx(ctx context.Context, fn func(tx PokemonSyncRepo) error) error
 	ListAllPokemonForResolve(ctx context.Context) ([]store.PokemonModel, error)
-	ListFormsByPokemonID(ctx context.Context, pokemonID int, defaultFirst bool) ([]store.PokemonFormModel, error)
-	BatchFindAbilityIDsByNameZh(ctx context.Context, names []string) (map[string]int, error)
+	ListFormsByPokemonIDs(ctx context.Context, pokemonIDs []int) ([]store.PokemonFormModel, error)
+	ListAllAbilitiesForResolve(ctx context.Context) ([]store.AbilityModel, error)
 	UpsertPokemon(ctx context.Context, row *store.PokemonModel) (int, error)
 	UpsertPokemonForm(ctx context.Context, row *store.PokemonFormModel) (int, error)
 	UpsertPokemonFormStats(ctx context.Context, rows []store.PokemonFormStatModel) error
@@ -61,15 +61,17 @@ type PokemonSyncRequest struct {
 // UnknownAbilities lists ability names referenced by parsed forms that are not yet in `abilities`,
 // allowing an orchestrator to run ability-sync and backfill cleanly.
 type PokemonSyncSummary struct {
-	DryRun           bool     `json:"dryRun,omitempty"`
-	Mode             string   `json:"mode"`
-	Fetched          int      `json:"fetched"`
-	Matched          int      `json:"matched"`
-	Upserted         int      `json:"upserted"`
-	FormsUpserted    int      `json:"formsUpserted"`
-	Skipped          int      `json:"skipped"`
-	UnknownAbilities []string `json:"unknownAbilities,omitempty"`
-	Errors           []string `json:"errors,omitempty"`
+	DryRun                   bool     `json:"dryRun,omitempty"`
+	Mode                     string   `json:"mode"`
+	Fetched                  int      `json:"fetched"`
+	Matched                  int      `json:"matched"`
+	Upserted                 int      `json:"upserted"`
+	FormsUpserted            int      `json:"formsUpserted"`
+	Skipped                  int      `json:"skipped"`
+	SyncedDexNumbers         []int    `json:"syncedDexNumbers,omitempty"`
+	UnknownAbilities         []string `json:"unknownAbilities,omitempty"`
+	UnknownAbilityDexNumbers []int    `json:"unknownAbilityDexNumbers,omitempty"`
+	Errors                   []string `json:"errors,omitempty"`
 }
 
 // PokemonSyncService synchronizes pokemon, pokemon_forms, and form subtables independently.
@@ -127,16 +129,44 @@ func (s *PokemonSyncService) Sync(ctx context.Context, req PokemonSyncRequest) (
 	summary.Matched = len(selected)
 	summary.Skipped = max(0, summary.Fetched-summary.Matched)
 
+	// Preload existing forms for all selected species and the full ability dictionary
+	// once outside the loop to eliminate ~2N per-species DB round-trips.
+	formsByPokemonID := make(map[int][]store.PokemonFormModel, len(selected))
+	abIDByName := make(map[string]int)
+	if len(selected) > 0 {
+		selectedDexIDs := make([]int, 0, len(selected))
+		for _, seed := range selected {
+			selectedDexIDs = append(selectedDexIDs, seed.DexNumber)
+		}
+		allForms, err := s.repo.ListFormsByPokemonIDs(ctx, selectedDexIDs)
+		if err != nil {
+			return summary, fmt.Errorf("preload pokemon forms: %w", err)
+		}
+		for _, f := range allForms {
+			formsByPokemonID[f.PokemonID] = append(formsByPokemonID[f.PokemonID], f)
+		}
+		allAbilities, err := s.repo.ListAllAbilitiesForResolve(ctx)
+		if err != nil {
+			return summary, fmt.Errorf("preload abilities: %w", err)
+		}
+		for _, a := range allAbilities {
+			if a.NameZh == "" || a.ID <= 0 {
+				continue
+			}
+			if cur, exists := abIDByName[a.NameZh]; !exists || a.ID < cur {
+				abIDByName[a.NameZh] = a.ID
+			}
+		}
+	}
+
+	syncedDexSet := make(map[int]bool)
 	unknownAbSet := make(map[string]bool)
+	unknownAbDexSet := make(map[int]bool)
 	for _, seed := range selected {
 		if err := ctx.Err(); err != nil {
 			return summary, err
 		}
-		existingForms, err := s.repo.ListFormsByPokemonID(ctx, seed.DexNumber, true)
-		if err != nil {
-			recordSyncError(s.logf, "POKEMON-SYNC", &summary.Errors, fmt.Sprintf("#%d %s: list forms: %v", seed.DexNumber, seed.NameZh, err))
-			continue
-		}
+		existingForms := formsByPokemonID[seed.DexNumber]
 		existingNameEn := buildExistingFormNameEnMap(existingForms)
 		detail, err := s.source.FetchPokemonDetail(ctx, seed, existingNameEn)
 		if err != nil {
@@ -147,22 +177,22 @@ func (s *PokemonSyncService) Sync(ctx context.Context, req PokemonSyncRequest) (
 			continue
 		}
 
-		// Batch-resolve every ability name referenced by this species in a single store call.
 		abNames := collectPokemonAbilityNames(detail)
-		abIDByName, err := s.repo.BatchFindAbilityIDsByNameZh(ctx, abNames)
-		if err != nil {
-			recordSyncError(s.logf, "POKEMON-SYNC", &summary.Errors, fmt.Sprintf("#%d %s: lookup abilities: %v", detail.DexNumber, detail.NameZh, err))
-			continue
-		}
+		hasUnknownAb := false
 		for _, abName := range abNames {
 			if abIDByName[abName] <= 0 {
 				unknownAbSet[abName] = true
+				hasUnknownAb = true
 			}
+		}
+		if hasUnknownAb {
+			unknownAbDexSet[detail.DexNumber] = true
 		}
 
 		if req.DryRun {
 			summary.Upserted++
 			summary.FormsUpserted += len(detail.Forms)
+			syncedDexSet[detail.DexNumber] = true
 			continue
 		}
 
@@ -173,14 +203,29 @@ func (s *PokemonSyncService) Sync(ctx context.Context, req PokemonSyncRequest) (
 		}
 		summary.Upserted++
 		summary.FormsUpserted += formsCount
+		syncedDexSet[detail.DexNumber] = true
 	}
 
+	if len(syncedDexSet) > 0 {
+		summary.SyncedDexNumbers = make([]int, 0, len(syncedDexSet))
+		for dex := range syncedDexSet {
+			summary.SyncedDexNumbers = append(summary.SyncedDexNumbers, dex)
+		}
+		sort.Ints(summary.SyncedDexNumbers)
+	}
 	if len(unknownAbSet) > 0 {
 		summary.UnknownAbilities = make([]string, 0, len(unknownAbSet))
 		for name := range unknownAbSet {
 			summary.UnknownAbilities = append(summary.UnknownAbilities, name)
 		}
 		sort.Strings(summary.UnknownAbilities)
+	}
+	if len(unknownAbDexSet) > 0 {
+		summary.UnknownAbilityDexNumbers = make([]int, 0, len(unknownAbDexSet))
+		for dex := range unknownAbDexSet {
+			summary.UnknownAbilityDexNumbers = append(summary.UnknownAbilityDexNumbers, dex)
+		}
+		sort.Ints(summary.UnknownAbilityDexNumbers)
 	}
 
 	s.logf("[POKEMON-SYNC] mode=%s fetched=%d matched=%d upserted=%d forms=%d unknownAbilities=%d errors=%d dryRun=%v",
@@ -217,7 +262,9 @@ func selectPokemonSeeds(
 		}
 	}
 	_, nameSet := normalizeTargetNames(req.Names)
-	hasExplicitFilter := len(dexSet) > 0 || len(nameSet) > 0 || req.StartDex > 0 || req.EndDex > 0
+	// Fail closed when any non-empty filter slice is supplied so all-invalid inputs never
+	// widen into an unfiltered scope.
+	hasExplicitFilter := len(req.DexNumbers) > 0 || len(req.Names) > 0 || req.StartDex > 0 || req.EndDex > 0
 
 	selected := make([]wiki52poke.PokemonSeed, 0, len(seeds))
 	for _, seed := range seeds {
@@ -225,21 +272,27 @@ func selectPokemonSeeds(
 			continue
 		}
 		normName := strings.TrimSpace(norm.NFKC.String(seed.NameZh))
+		matchesFilter := func() bool {
+			inRange := (req.StartDex > 0 || req.EndDex > 0) &&
+				(req.StartDex <= 0 || seed.DexNumber >= req.StartDex) &&
+				(req.EndDex <= 0 || seed.DexNumber <= req.EndDex)
+			return dexSet[seed.DexNumber] || nameSet[normName] || inRange
+		}
 		switch mode {
 		case "all":
 			selected = append(selected, seed)
 		case "missing":
 			if _, exists := existingByDex[seed.DexNumber]; !exists {
-				selected = append(selected, seed)
+				// Intersect missing species with explicit scope filters (e.g. startDex=1026) when provided.
+				if !hasExplicitFilter || matchesFilter() {
+					selected = append(selected, seed)
+				}
 			}
 		case "targeted":
 			if !hasExplicitFilter {
 				continue
 			}
-			inRange := (req.StartDex > 0 || req.EndDex > 0) &&
-				(req.StartDex <= 0 || seed.DexNumber >= req.StartDex) &&
-				(req.EndDex <= 0 || seed.DexNumber <= req.EndDex)
-			if dexSet[seed.DexNumber] || nameSet[normName] || inRange {
+			if matchesFilter() {
 				selected = append(selected, seed)
 			}
 		}
@@ -428,261 +481,4 @@ func (s *PokemonSyncService) persistPokemonDetailTx(
 		return nil
 	})
 	return formsWritten, err
-}
-
-func buildMainlineFormTypeRows(
-	formID int,
-	primary, secondary string,
-	isDefault bool,
-	changes []wiki52poke.TypeChange,
-) []store.PokemonFormTypeModel {
-	if primary == "" {
-		return nil
-	}
-	if secondary == primary {
-		secondary = ""
-	}
-
-	var applicable []wiki52poke.TypeChange
-	for _, ch := range changes {
-		if ch.BeforeGeneration <= 1 || ch.PrimaryType == "" {
-			continue
-		}
-		if !isDefault && !ch.ApplyToAllForms {
-			continue
-		}
-		sec := ch.SecondaryType
-		if sec == ch.PrimaryType {
-			sec = ""
-		}
-		// Skip no-op history (e.g. Rotom default form is Electric/Ghost in both Gen 4 and Gen 5+).
-		if ch.PrimaryType == primary && sec == secondary {
-			continue
-		}
-		ch.SecondaryType = sec
-		applicable = append(applicable, ch)
-	}
-
-	var rows []store.PokemonFormTypeModel
-	appendSlice := func(gen int, p, s string) {
-		rows = append(rows, store.PokemonFormTypeModel{
-			FormID:          formID,
-			TypeName:        p,
-			Slot:            1,
-			Generation:      gen,
-			GameVersionCode: "",
-		})
-		if s != "" && s != p {
-			rows = append(rows, store.PokemonFormTypeModel{
-				FormID:          formID,
-				TypeName:        s,
-				Slot:            2,
-				Generation:      gen,
-				GameVersionCode: "",
-			})
-		}
-	}
-
-	if len(applicable) == 0 {
-		appendSlice(0, primary, secondary)
-		return rows
-	}
-
-	sort.SliceStable(applicable, func(i, j int) bool {
-		return applicable[i].BeforeGeneration < applicable[j].BeforeGeneration
-	})
-	appendSlice(0, applicable[0].PrimaryType, applicable[0].SecondaryType)
-	for i := 1; i < len(applicable); i++ {
-		if applicable[i].PrimaryType == applicable[i-1].PrimaryType &&
-			applicable[i].SecondaryType == applicable[i-1].SecondaryType {
-			continue
-		}
-		appendSlice(applicable[i-1].BeforeGeneration, applicable[i].PrimaryType, applicable[i].SecondaryType)
-	}
-	appendSlice(applicable[len(applicable)-1].BeforeGeneration, primary, secondary)
-	return rows
-}
-
-func buildMainlineFormAbilityRows(
-	formID int,
-	abilities []string,
-	hiddenAbility string,
-	isDefault bool,
-	changes []wiki52poke.AbilityChange,
-	abIDByName map[string]int,
-) []store.PokemonFormAbilityModel {
-	var normalChanges, hiddenChanges []wiki52poke.AbilityChange
-	genSet := map[int]bool{0: true}
-	for _, ch := range changes {
-		if ch.BeforeGeneration <= 1 || ch.Ability == "" {
-			continue
-		}
-		if !isDefault && !ch.ApplyToAllForms {
-			continue
-		}
-		genSet[ch.BeforeGeneration] = true
-		if ch.IsHidden {
-			hiddenChanges = append(hiddenChanges, ch)
-		} else {
-			normalChanges = append(normalChanges, ch)
-		}
-	}
-
-	var rows []store.PokemonFormAbilityModel
-	appendGroup := func(gen int, normalAbs []string, hidden string) {
-		slot := 1
-		for _, abName := range normalAbs {
-			var abID *int
-			if id := abIDByName[abName]; id > 0 {
-				v := id
-				abID = &v
-			}
-			rows = append(rows, store.PokemonFormAbilityModel{
-				FormID:          formID,
-				AbilityID:       abID,
-				AbilityNameZh:   abName,
-				Slot:            slot,
-				IsHidden:        0,
-				Generation:      gen,
-				GameVersionCode: "",
-			})
-			slot++
-		}
-		if hidden != "" {
-			var abID *int
-			if id := abIDByName[hidden]; id > 0 {
-				v := id
-				abID = &v
-			}
-			rows = append(rows, store.PokemonFormAbilityModel{
-				FormID:          formID,
-				AbilityID:       abID,
-				AbilityNameZh:   hidden,
-				Slot:            slot,
-				IsHidden:        1,
-				Generation:      gen,
-				GameVersionCode: "",
-			})
-		}
-	}
-
-	if len(normalChanges) == 0 && len(hiddenChanges) == 0 {
-		appendGroup(0, abilities, hiddenAbility)
-		return rows
-	}
-
-	sort.SliceStable(normalChanges, func(i, j int) bool {
-		return normalChanges[i].BeforeGeneration < normalChanges[j].BeforeGeneration
-	})
-	sort.SliceStable(hiddenChanges, func(i, j int) bool {
-		return hiddenChanges[i].BeforeGeneration < hiddenChanges[j].BeforeGeneration
-	})
-	gens := make([]int, 0, len(genSet))
-	for g := range genSet {
-		gens = append(gens, g)
-	}
-	sort.Ints(gens)
-
-	prevSig := ""
-	for _, g := range gens {
-		// Resolve active normal abilities at generation g: earliest normal change whose BeforeGeneration > g.
-		activeNormal := abilities
-		for _, ch := range normalChanges {
-			if g < ch.BeforeGeneration {
-				activeNormal = []string{ch.Ability}
-				break
-			}
-		}
-		// Resolve active hidden ability at generation g: earliest hidden change whose BeforeGeneration > g.
-		activeHidden := hiddenAbility
-		for _, ch := range hiddenChanges {
-			if g < ch.BeforeGeneration {
-				activeHidden = ch.Ability
-				break
-			}
-		}
-		sig := strings.Join(activeNormal, ",") + "|" + activeHidden
-		if sig == prevSig {
-			continue
-		}
-		prevSig = sig
-		appendGroup(g, activeNormal, activeHidden)
-	}
-	return rows
-}
-
-type existingFormMatcher struct {
-	speciesName string
-	forms       []store.PokemonFormModel
-	byType      map[string]store.PokemonFormModel
-	byLabel     map[string]store.PokemonFormModel
-	defaultForm *store.PokemonFormModel
-	used        map[int]bool
-}
-
-func newExistingFormMatcher(forms []store.PokemonFormModel, speciesName string) *existingFormMatcher {
-	m := &existingFormMatcher{
-		speciesName: speciesName,
-		forms:       forms,
-		byType:      make(map[string]store.PokemonFormModel, len(forms)),
-		byLabel:     make(map[string]store.PokemonFormModel, len(forms)*2),
-		used:        make(map[int]bool, len(forms)),
-	}
-	for _, f := range forms {
-		if f.FormType != "" {
-			m.byType[f.FormType] = f
-		}
-		if disp := derefStr(f.DisplayNameZh); disp != "" {
-			m.byLabel[disp] = f
-		}
-		if f.NameZh != "" {
-			if _, ok := m.byLabel[f.NameZh]; !ok {
-				m.byLabel[f.NameZh] = f
-			}
-		}
-		if f.IsDefault == 1 {
-			cp := f
-			m.defaultForm = &cp
-		}
-	}
-	return m
-}
-
-func (m *existingFormMatcher) match(formType, displayZh, canonicalZh string, isDefault bool) int {
-	if isDefault && m.defaultForm != nil && !m.used[m.defaultForm.ID] {
-		m.used[m.defaultForm.ID] = true
-		return m.defaultForm.ID
-	}
-	if ex, ok := m.byType[formType]; ok && !m.used[ex.ID] {
-		m.used[ex.ID] = true
-		return ex.ID
-	}
-	if displayZh != "" {
-		if ex, ok := m.byLabel[displayZh]; ok && !m.used[ex.ID] {
-			m.used[ex.ID] = true
-			return ex.ID
-		}
-	}
-	if canonicalZh != "" {
-		if ex, ok := m.byLabel[canonicalZh]; ok && !m.used[ex.ID] {
-			m.used[ex.ID] = true
-			return ex.ID
-		}
-	}
-	if !isDefault {
-		compact := normalizeFormCompact(displayZh, m.speciesName)
-		if compact != "" {
-			for _, ex := range m.forms {
-				if ex.IsDefault == 1 || m.used[ex.ID] {
-					continue
-				}
-				if normalizeFormCompact(derefStr(ex.DisplayNameZh), m.speciesName) == compact ||
-					normalizeFormCompact(ex.NameZh, m.speciesName) == compact {
-					m.used[ex.ID] = true
-					return ex.ID
-				}
-			}
-		}
-	}
-	return 0
 }

@@ -45,6 +45,38 @@ function inferSiteOrigin(apiBase) {
   }
 }
 
+const USAGE =
+  "Usage: node scripts/warm-image-cache.mjs [--source URL] [--targets URL1,URL2] [--concurrency 1..32] [--no-forms] [--shiny] [--no-items] [--limit N] [--dry-run]";
+
+function failArg(msg) {
+  console.error(`[Warm] Argument error: ${msg}\n${USAGE}`);
+  process.exit(2);
+}
+
+function parseIntArg(flag, raw, minVal, maxVal) {
+  if (!raw || !/^\d+$/.test(raw.trim())) {
+    failArg(`${flag} requires a non-negative integer (got ${JSON.stringify(raw)})`);
+  }
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (parsed < minVal || (maxVal !== undefined && parsed > maxVal)) {
+    failArg(`${flag} must be between ${minVal} and ${maxVal ?? "∞"} (got ${parsed})`);
+  }
+  return parsed;
+}
+
+function validateHttpUrl(flag, raw) {
+  const cleaned = String(raw || "").trim().replace(/\/+$/, "");
+  try {
+    const u = new URL(cleaned);
+    if (u.protocol !== "http:" && u.protocol !== "https:") {
+      failArg(`${flag} must be an http(s) URL (got ${JSON.stringify(raw)})`);
+    }
+    return cleaned;
+  } catch {
+    failArg(`${flag} is not a valid URL (got ${JSON.stringify(raw)})`);
+  }
+}
+
 function parseArgs(argv) {
   const opts = {
     source: DEFAULT_SOURCE,
@@ -58,17 +90,23 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--source" && argv[i + 1]) {
-      opts.source = argv[++i].trim().replace(/\/+$/, "");
-    } else if (arg === "--targets" && argv[i + 1]) {
-      opts.targets = argv[++i]
+    if (arg === "--source") {
+      if (i + 1 >= argv.length) failArg("--source requires a URL value");
+      opts.source = validateHttpUrl("--source", argv[++i]);
+    } else if (arg === "--targets") {
+      if (i + 1 >= argv.length) failArg("--targets requires a comma-separated URL list");
+      const rawTargets = argv[++i]
         .split(",")
-        .map((s) => s.trim().replace(/\/+$/, ""))
+        .map((s) => s.trim())
         .filter(Boolean);
-    } else if (arg === "--concurrency" && argv[i + 1]) {
-      opts.concurrency = Math.max(1, Math.min(32, Number.parseInt(argv[++i], 10) || 8));
-    } else if (arg === "--limit" && argv[i + 1]) {
-      opts.limit = Math.max(0, Number.parseInt(argv[++i], 10) || 0);
+      if (rawTargets.length === 0) failArg("--targets must contain at least one URL");
+      opts.targets = rawTargets.map((t) => validateHttpUrl("--targets", t));
+    } else if (arg === "--concurrency") {
+      if (i + 1 >= argv.length) failArg("--concurrency requires a value");
+      opts.concurrency = parseIntArg("--concurrency", argv[++i], 1, 32);
+    } else if (arg === "--limit") {
+      if (i + 1 >= argv.length) failArg("--limit requires a value");
+      opts.limit = parseIntArg("--limit", argv[++i], 0);
     } else if (arg === "--no-forms") {
       opts.includeForms = false;
     } else if (arg === "--shiny") {
@@ -78,13 +116,32 @@ function parseArgs(argv) {
     } else if (arg === "--dry-run") {
       opts.dryRun = true;
     } else if (arg === "-h" || arg === "--help") {
-      console.log(
-        "Usage: node scripts/warm-image-cache.mjs [--source URL] [--targets URL1,URL2] [--concurrency 8] [--no-forms] [--shiny] [--no-items] [--limit N] [--dry-run]",
-      );
+      console.log(USAGE);
       process.exit(0);
+    } else {
+      failArg(`unknown option or argument ${JSON.stringify(arg)}`);
     }
   }
   return opts;
+}
+
+const MAX_WARM_RETRIES = 3;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function computeRetryDelayMs(resp, attempt) {
+  const retryAfter = resp?.headers?.get("retry-after");
+  if (retryAfter) {
+    const sec = Number(retryAfter);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(30_000, Math.round(sec * 1000));
+    }
+  }
+  const base = 1000 * 2 ** attempt;
+  const jitter = Math.floor(Math.random() * 400);
+  return Math.min(15_000, base + jitter);
 }
 
 function isProxyableImage(rawUrl) {
@@ -211,12 +268,14 @@ async function warmTarget(targetBase, imageUrls, concurrency) {
     miss: 0,
     notFound: 0,
     rateLimited: 0,
+    retried: 0,
     failed: 0,
     bytes: 0,
   };
   const startedAt = Date.now();
+  let completed = 0;
 
-  await runPool(imageUrls, concurrency, async (imgUrl, idx) => {
+  await runPool(imageUrls, concurrency, async (imgUrl) => {
     const proxyUrl = `${targetBase}/api/image-proxy?url=${encodeURIComponent(imgUrl)}`;
     const headers = {
       Accept: "image/avif,image/webp,image/png,image/*,*/*;q=0.8",
@@ -225,39 +284,70 @@ async function warmTarget(targetBase, imageUrls, concurrency) {
     // identically to browser crossOrigin="anonymous" requests.
     if (origin) headers.Origin = origin;
 
-    try {
-      const resp = await fetch(proxyUrl, { headers, signal: AbortSignal.timeout(20_000) });
-      const buf = await resp.arrayBuffer();
-      stats.bytes += buf.byteLength;
-      const cacheStatus = (
-        resp.headers.get("cf-cache-status") ||
-        resp.headers.get("eo-cache-status") ||
-        ""
-      ).toUpperCase();
+    let lastStatus = 0;
+    let succeeded = false;
+    for (let attempt = 0; attempt <= MAX_WARM_RETRIES; attempt++) {
+      try {
+        const resp = await fetch(proxyUrl, { headers, signal: AbortSignal.timeout(20_000) });
+        const buf = await resp.arrayBuffer();
+        stats.bytes += buf.byteLength;
+        lastStatus = resp.status;
 
-      if (resp.status === 200) {
-        stats.ok += 1;
-        if (cacheStatus === "HIT") stats.hit += 1;
-        else stats.miss += 1;
-      } else if (resp.status === 404) {
-        stats.notFound += 1;
-      } else if (resp.status === 429) {
-        stats.rateLimited += 1;
-      } else {
-        stats.failed += 1;
+        if (resp.status === 200) {
+          const cacheStatus = (
+            resp.headers.get("cf-cache-status") ||
+            resp.headers.get("eo-cache-status") ||
+            ""
+          ).toUpperCase();
+          stats.ok += 1;
+          if (cacheStatus === "HIT") stats.hit += 1;
+          else stats.miss += 1;
+          succeeded = true;
+          break;
+        }
+        if (resp.status === 404) {
+          stats.notFound += 1;
+          succeeded = true;
+          break;
+        }
+        const retryable = resp.status === 429 || resp.status >= 500;
+        if (retryable && attempt < MAX_WARM_RETRIES) {
+          stats.retried += 1;
+          await sleep(computeRetryDelayMs(resp, attempt));
+          continue;
+        }
+        break;
+      } catch {
+        lastStatus = 0;
+        if (attempt < MAX_WARM_RETRIES) {
+          stats.retried += 1;
+          await sleep(computeRetryDelayMs(null, attempt));
+          continue;
+        }
       }
-    } catch {
-      stats.failed += 1;
     }
 
-    if ((idx + 1) % 200 === 0 || idx + 1 === imageUrls.length) {
+    if (!succeeded) {
+      if (lastStatus === 429) stats.rateLimited += 1;
+      else stats.failed += 1;
+    }
+
+    completed += 1;
+    if (completed % 200 === 0 && completed < stats.total) {
       const sec = ((Date.now() - startedAt) / 1000).toFixed(1);
       const mb = (stats.bytes / (1024 * 1024)).toFixed(2);
       console.log(
-        `[Warm ${targetBase}] ${idx + 1}/${stats.total} ok=${stats.ok} (hit=${stats.hit}, miss=${stats.miss}) 404=${stats.notFound} 429=${stats.rateLimited} err=${stats.failed} ${mb}MB (${sec}s)`,
+        `[Warm ${targetBase}] ${completed}/${stats.total} ok=${stats.ok} (hit=${stats.hit}, miss=${stats.miss}) 404=${stats.notFound} 429=${stats.rateLimited} err=${stats.failed} retried=${stats.retried} ${mb}MB (${sec}s)`,
       );
     }
   });
+
+  // Always emit the exact final summary after all concurrent pool workers finish.
+  const sec = ((Date.now() - startedAt) / 1000).toFixed(1);
+  const mb = (stats.bytes / (1024 * 1024)).toFixed(2);
+  console.log(
+    `[Warm ${targetBase}] DONE ${stats.total}/${stats.total} ok=${stats.ok} (hit=${stats.hit}, miss=${stats.miss}) 404=${stats.notFound} 429=${stats.rateLimited} err=${stats.failed} retried=${stats.retried} ${mb}MB (${sec}s)`,
+  );
 
   return stats;
 }
@@ -276,8 +366,21 @@ async function main() {
 
   // Warm targets sequentially so the first target populates the shared VPS disk
   // cache and subsequent targets (e.g. EdgeOne) backfill directly from VPS disk.
+  let totalFailed = 0;
+  let totalRateLimited = 0;
+  let totalOk = 0;
   for (const target of opts.targets) {
-    await warmTarget(target, imageUrls, opts.concurrency);
+    const stats = await warmTarget(target, imageUrls, opts.concurrency);
+    totalFailed += stats.failed;
+    totalRateLimited += stats.rateLimited;
+    totalOk += stats.ok;
+  }
+
+  if (totalFailed > 0 || totalRateLimited > 0 || (imageUrls.length > 0 && totalOk === 0)) {
+    console.error(
+      `[Warm] Completed with errors: ok=${totalOk} failed=${totalFailed} rateLimited=${totalRateLimited}`,
+    );
+    process.exitCode = 1;
   }
 }
 

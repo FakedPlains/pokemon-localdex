@@ -17,7 +17,7 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 | 原始快照目录 | `WORKER_RAW_DIR` / `RAW_DIR` | `data/raw` | 其下按数据源分子目录 |
 | 时区 | `WORKER_TZ` / `CRAWLER_TZ` / `TZ` | `Asia/Shanghai` | Cron 与时间窗口都用此时区 |
 | 监听地址 | `WORKER_HTTP_ADDR` / `CRAWLER_HTTP_ADDR` | `:3031` | 空字符串则不启 HTTP |
-| 触发令牌 | `WORKER_TRIGGER_TOKEN` / `CRAWLER_TRIGGER_TOKEN` | 空 | 非空时 `POST /trigger` 必须带令牌 |
+| 触发令牌 | `WORKER_TRIGGER_TOKEN` / `CRAWLER_TRIGGER_TOKEN` | 空 | 非空时 `GET /status` 与 `POST /trigger` 必须带令牌 |
 | 任务文件 | `WORKER_JOBS_CONFIG` | 空 | `jobs.json` 路径 |
 | 内联任务 | `WORKER_JOBS_JSON` | 空 | 与文件合并，同名任务以内联覆盖 |
 
@@ -89,6 +89,8 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 | `jobCount` | number | 已注册任务数 |
 
 ### 2.2 `GET /status`
+
+**鉴权**（仅当配置了触发令牌）：与 `POST /trigger` 一致，须携带 `Authorization: Bearer <token>` 或 `X-Trigger-Token: <token>`，失败返回 `401` `{ "error": "unauthorized" }`（`/healthz` 保持匿名供容器健康探针调用）。
 
 成功 `200`：
 
@@ -297,19 +299,29 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 
 全部默认 `enabled: true`、`schedule: ""`（仅手动或流水线触发），原始快照目录 `<WORKER_RAW_DIR>/wiki52poke`：
 
-- **词典类（`ability-sync` / `item-sync` / `move-sync` / `field-effect-sync`）**：params 为 `mode`（`missing`/`targeted`/`all`）、`names`、`refreshGen`、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `EntitySyncSummary`。
-- **`pokemon-sync`**：params 为 `mode`、`dexNumbers`、`names`、`startDex`、`endDex`、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `PokemonSyncSummary`（含 `formsUpserted` 与 `unknownAbilities`）。
+- **词典类（`ability-sync` / `item-sync` / `move-sync` / `field-effect-sync`）**：params 为 `mode`（`missing`/`targeted`/`all`）、`names`、`refreshGen`（`item-sync` 因 52Poké 道具列表页无初登场世代列，显式拒绝 `refreshGen > 0`，`dex-sync-pipeline` 在仅传 `refreshGen` 的 `targeted` 模式下会自动跳过 `item-sync`）、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `EntitySyncSummary`。
+- **`pokemon-sync`**：params 为 `mode`、`dexNumbers`（正整数）、`names`、`startDex`、`endDex`、`limit`、`dryRun`、`refreshRaw`、`interval`（`missing` 模式同时传过滤条件时按「库中缺失 ∩ 显式过滤」筛选）；返回 `PokemonSyncSummary`（含 `formsUpserted`、`syncedDexNumbers`、`unknownAbilities` 与 `unknownAbilityDexNumbers`）。
 - **`form-item-sync`**：params 为 `includeDerived`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`；返回 `FormItemSyncSummary`。
-- **`evolution-sync`**：params 为 `dexNumbers`、`names`、`startDex`、`endDex`、`limit`、`includeFormChanges`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`；返回 `EvolutionSyncSummary`（含 `skippedEmpty`，当上游解析为空时保护库内已有进化链不被清空，且链替换在单事务 `WithTx` 内原子执行）。
-- **`learnset-sync`**：params 为 `dexNumbers`、`names`、`startDex`、`endDex`、`generations`（默认 `[99]`）、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `LearnsetSyncSummary`。
+- **`evolution-sync`**：params 为 `dexNumbers`（正整数）、`names`、`startDex`、`endDex`、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `EvolutionSyncSummary`（含 `skippedEmpty`；空过滤命中 0 条时直接早返回零写库，上游解析为空时保护库内已有进化链不被清空，同连通进化家族在单事务 `WithTx` 内先读取库中重叠家族行做非破坏性归并——保留未触及的兄弟/地区分支、刷新命中边并重算规范 `chain_id = MIN(pokemon_id)` 后原子写回；Mega/超极巨等形态变化不再落库，改为查询时由 `pokemon_forms` 动态组装）。
+- **`learnset-sync`**：params 为 `dexNumbers`（正整数）、`names`、`startDex`、`endDex`、`generations`（默认 `[99]`）、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `LearnsetSyncSummary`。
 
 ### 3.5 `dex-sync-pipeline`（通用顺序编排任务）
 
 面向新世代发布（如 Gen 10）或按需多步补全。默认 `enabled: true`、`schedule: ""`。
 
-**执行顺序**（即使 `steps` 传入乱序也会强制按依赖拓扑排序）：`ability-sync` → `item-sync` → `move-sync` →（可选 `field-effect-sync`）→ `pokemon-sync`（若产出 `unknownAbilities` 自动触发 `ability-sync(names)` + 二次 `pokemon-sync`）→ `form-item-sync` → `evolution-sync` → `learnset-sync`。
+**执行顺序**（即使 `steps` 传入乱序也会强制按依赖拓扑排序）：`ability-sync` → `item-sync` → `move-sync` →（可选 `field-effect-sync`）→ `pokemon-sync`（若产出 `unknownAbilities` 自动触发 `ability-sync(mode=targeted, names)`，再以 `mode=targeted` + `refreshRaw=false` 仅针对 `unknownAbilityDexNumbers` 二次回填 `pokemon-sync`）→ `form-item-sync` → `evolution-sync` → `learnset-sync`。
 
-**params**：`mode`（默认 `missing`）、`steps`（可选步骤白名单子集）、`includeFieldEffects`、`dexNumbers`、`names`、`startDex`、`endDex`、`refreshGen`、`generations`（默认 `[99]`）、`limit`、`stopOnError`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`。
+**定向过滤与防跨实体误抓**：
+- 跨实体步骤组合下必须使用实体专属定向字段：`pokemonNames`（作用于 `pokemon-sync`/`evolution-sync`/`learnset-sync`）、`abilityNames`、`itemNames`、`moveNames`、`fieldEffectNames`；通用简写 `names` 仅允许在 `steps` 全部属于单一实体类别时使用，跨多类实体传入 `names` 会在校验阶段直接拒绝。
+- `mode: "targeted"` 下，无对应过滤条件的步骤（含未显式列入 `steps` 的全局 `form-item-sync`）自动跳过并记录 `skipped: true`。
+
+**Layer 2（`evolution-sync` / `learnset-sync`）范围推导与防呆**：
+- `dexNumbers` 强制校验全部元素为正整数（`> 0`）；`names` / `pokemonNames` 等名称列表统一 `TrimSpace` 并忽略纯空白项，避免非法过滤值绕过防呆退化为全库抓取。
+- `mode: "missing"`（默认）：若本轮包含 `pokemon-sync`，Layer 2 自动收敛为本轮 `pokemon-sync` 实际同步的 `syncedDexNumbers`（新增 0 只时直接跳过，记 `skipped: true`，不扫描全库）；若 `steps` 跳过 `pokemon-sync` 且未提供任何有效过滤条件（正整数 `dexNumbers`/非空 `pokemonNames`/`names`/`startDex`/`endDex`），启动前参数校验直接拒绝。
+- `mode: "targeted"`：未提供任何有效过滤条件时跳过 Layer 2（与 Layer 0/1 行为一致），防止无过滤退化为全库抓取。
+- `mode: "all"`：透传过滤条件（无过滤即全量）。
+
+**params**：`mode`（默认 `missing`）、`steps`（可选步骤白名单子集）、`includeFieldEffects`、`dexNumbers`、`names`（仅单实体 `steps` 简写）、`pokemonNames`、`abilityNames`、`itemNames`、`moveNames`、`fieldEffectNames`、`startDex`、`endDex`、`refreshGen`、`generations`（默认 `[99]`）、`limit`、`stopOnError`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`。
 
 **`lastRun.result`**：`DexSyncPipelineSummary`（`dryRun?`、`mode`、`steps: PipelineStepResult[]`）。
 

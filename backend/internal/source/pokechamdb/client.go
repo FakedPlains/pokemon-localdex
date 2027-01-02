@@ -44,6 +44,7 @@ func NewClient(rawDir string, refreshRaw bool, interval time.Duration) *Client {
 			HTTPClient:      &http.Client{Timeout: DefaultTimeout},
 			Accept:          "application/json,text/html,*/*",
 			MaxRetries:      1,
+			AllowedHosts:    []string{".pokechamdb.com"},
 		},
 	}
 }

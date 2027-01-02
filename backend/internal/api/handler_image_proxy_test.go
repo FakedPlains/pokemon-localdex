@@ -373,6 +373,41 @@ func TestImageProxyDesensitizedErrorsAndTimeoutMapping(t *testing.T) {
 	if body504["error"] != msgImageProxyTimeout {
 		t.Fatalf("504 error = %q, want %q", body504["error"], msgImageProxyTimeout)
 	}
+
+	// 3. Cacheable 404 must emit Vary: Origin so non-Origin misses cannot poison CORS CDN cache.
+	notFoundClient := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Header:     http.Header{"Content-Type": []string{"text/plain"}},
+				Body:       io.NopCloser(strings.NewReader("missing")),
+			}, nil
+		}),
+	}
+	srv404 := NewServer(nil, Config{
+		ImageProxy:          imageproxy.New(imageproxy.Config{CacheDir: t.TempDir(), Client: notFoundClient}),
+		ImageProxyRateLimit: -1,
+		AllowedOrigins:      []string{"https://pokechampdex.win"},
+	})
+	rec404 := httptest.NewRecorder()
+	srv404.Handler().ServeHTTP(rec404, httptest.NewRequest(http.MethodGet, "/api/image-proxy?url=https%3A%2F%2Fs1.52poke.com%2Fwiki%2F404.png", nil))
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("404 => code=%d, want 404", rec404.Code)
+	}
+	if rec404.Header().Get("Cache-Control") != imageProxyNotFoundCacheHdr {
+		t.Fatalf("404 Cache-Control = %q, want %q", rec404.Header().Get("Cache-Control"), imageProxyNotFoundCacheHdr)
+	}
+	hasVaryOrigin := false
+	for _, v := range rec404.Header().Values("Vary") {
+		for _, part := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), "Origin") {
+				hasVaryOrigin = true
+			}
+		}
+	}
+	if !hasVaryOrigin {
+		t.Fatalf("404 missing Vary: Origin header (Vary=%v)", rec404.Header().Values("Vary"))
+	}
 }
 
 func TestServerRecoveryWrittenGuardAndTruncateLogURI(t *testing.T) {

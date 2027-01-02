@@ -236,15 +236,56 @@ export function buildPokemonGenerationOptions(detail: PokemonDetail): number[] {
   return result;
 }
 
+export interface ParsedGenerationSelection {
+  generation: number;
+  gameVersionCode: string;
+}
+
+/**
+ * 解析世代/版本复合选择值（兼容纯数字如 `9`/`"99"` 与复合键如 `"8|LA"`/`"9|ZA"`）。
+ */
+export function parseGenerationSelection(
+  raw: number | string | null | undefined,
+): ParsedGenerationSelection {
+  if (raw == null || raw === "") {
+    return { generation: 0, gameVersionCode: "" };
+  }
+  if (typeof raw === "number") {
+    return {
+      generation: Number.isFinite(raw) && raw > 0 ? raw : 0,
+      gameVersionCode: "",
+    };
+  }
+  const str = String(raw).trim();
+  if (!str) return { generation: 0, gameVersionCode: "" };
+  const pipeIdx = str.indexOf("|");
+  if (pipeIdx >= 0) {
+    const genNum = Number(str.slice(0, pipeIdx).trim());
+    const ver = str.slice(pipeIdx + 1).trim();
+    return {
+      generation: Number.isFinite(genNum) && genNum >= 0 ? genNum : 0,
+      gameVersionCode: ver,
+    };
+  }
+  const genNum = Number(str);
+  return {
+    generation: Number.isFinite(genNum) && genNum > 0 ? genNum : 0,
+    gameVersionCode: "",
+  };
+}
+
 /**
  * 根据生效世代与版本覆盖模型（generation + gameVersionCode）从 variants 中选择匹配变体：
- * - 未指定 gen 时，取主系列（gameVersionCode 为空且 generation < 99）中 generation 最大者；
+ * - 指定非空 `gameVersionCode` 时，优先精确匹配 `(generation, gameVersionCode)` 或同 `gameVersionCode` 覆写，
+ *   该维度无对应版本覆写时回退到同世代主系列（或 Champions）；
+ * - 未指定 gen 且无版本码时，取主系列（gameVersionCode 为空且 generation < 99）中 generation 最大者；
  * - gen === 99 (Champions) 时，优先匹配 generation === 99，未命中则回退到最新主系列；
  * - 主系列 gen (1..N) 时，取主系列中满足 v.generation <= gen 的最大 generation（生效起点语义）。
  */
 function _resolveVariantForGeneration<T extends GenerationVariant>(
   variants: T[] | undefined,
   gen: number,
+  gameVersionCode = "",
 ): T | undefined {
   if (!variants || variants.length === 0) return undefined;
 
@@ -253,6 +294,20 @@ function _resolveVariantForGeneration<T extends GenerationVariant>(
     .filter(isMainline)
     .sort((a, b) => Number(a.generation ?? 0) - Number(b.generation ?? 0));
   const latestMainline = mainline.length > 0 ? mainline[mainline.length - 1] : variants[variants.length - 1];
+
+  const ver = gameVersionCode.trim();
+  if (ver) {
+    const exactBoth = gen > 0
+      ? variants.find((v) => (v.gameVersionCode || "").trim() === ver && Number(v.generation ?? 0) === gen)
+      : undefined;
+    if (exactBoth) return exactBoth;
+    const byVer = variants.find((v) => (v.gameVersionCode || "").trim() === ver);
+    if (byVer) return byVer;
+    if (ver === "CHAMP" || gen === CHAMPIONS_GENERATION) {
+      const champFallback = variants.find((v) => Number(v.generation ?? 0) === CHAMPIONS_GENERATION);
+      if (champFallback) return champFallback;
+    }
+  }
 
   if (!gen) return latestMainline;
 
@@ -297,35 +352,50 @@ export function buildPokemonFormOptions(
     return [fallback];
   }
 
-  const gen = Number(generation || 0);
+  const { generation: gen, gameVersionCode } = parseGenerationSelection(generation);
 
   // 每个形态只有一条记录，直接映射
   return forms.map((form) => {
     const resolved: FormOption = { ...form, id: form.id };
 
-    // 如果有世代种族值变体，根据当前世代选择
+    // 如果有世代种族值变体，根据当前世代/版本选择
     if (form.statVariants && form.statVariants.length > 0) {
-      const sv = _resolveVariantForGeneration<StatVariant>(form.statVariants, gen);
+      const sv = _resolveVariantForGeneration<StatVariant>(form.statVariants, gen, gameVersionCode);
       if (sv) resolved.baseStats = sv.baseStats;
     }
 
-    // 如果有世代属性变体，根据当前世代选择
+    // 如果有世代属性变体，根据当前世代/版本选择
     if (form.typeVariants && form.typeVariants.length > 0) {
-      const tv = _resolveVariantForGeneration<TypeVariant>(form.typeVariants, gen);
+      const tv = _resolveVariantForGeneration<TypeVariant>(form.typeVariants, gen, gameVersionCode);
       if (tv) {
         resolved.primaryType = tv.primaryType;
         resolved.secondaryType = tv.secondaryType;
       }
     }
 
-    // 如果有世代特性变体，根据当前世代选择
+    // 如果有世代特性变体，根据当前世代/版本选择
     if (form.abilityVariants && form.abilityVariants.length > 0) {
-      const av = _resolveVariantForGeneration<AbilityVariant>(form.abilityVariants, gen);
+      const av = _resolveVariantForGeneration<AbilityVariant>(form.abilityVariants, gen, gameVersionCode);
       if (av) resolved.abilities = av.abilities;
     }
 
     return resolved;
   });
+}
+
+function hasVersionOverrideInDetail(detail: PokemonDetail, versionCode: string): boolean {
+  if (!versionCode) return false;
+  for (const form of detail.forms || []) {
+    const all: GenerationVariant[] = [
+      ...(form.statVariants || []),
+      ...(form.typeVariants || []),
+      ...(form.abilityVariants || []),
+    ];
+    if (all.some((v) => (v.gameVersionCode || "").trim() === versionCode)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function resolvePokemonDisplayVariant(
@@ -335,15 +405,36 @@ export function resolvePokemonDisplayVariant(
   globalGeneration: number | string | null | undefined,
 ): DisplayVariant {
   const genOptions = buildPokemonGenerationOptions(detail);
+  const parsedRequested = parseGenerationSelection(detailGeneration || globalGeneration);
   let generation: number | undefined;
+  let gameVersionCode: string | undefined;
+
   if (genOptions.length === 0) {
     generation = undefined;
   } else {
-    const requested = Number(detailGeneration || globalGeneration || 0);
-    generation = (requested && genOptions.includes(requested)) ? requested : genOptions[genOptions.length - 1];
+    // Default to the latest mainline generation (< 99) so non-Champions views never auto-select Champions (99);
+    // fall back to the trailing option only when Champions is the sole available variant.
+    const latestMainline = [...genOptions].reverse().find((g) => g < CHAMPIONS_GENERATION);
+    const defaultGeneration = latestMainline ?? genOptions[genOptions.length - 1];
+    if (parsedRequested.gameVersionCode && hasVersionOverrideInDetail(detail, parsedRequested.gameVersionCode)) {
+      gameVersionCode = parsedRequested.gameVersionCode;
+      if (parsedRequested.generation > 0 && genOptions.includes(parsedRequested.generation)) {
+        generation = parsedRequested.generation;
+      } else if (parsedRequested.gameVersionCode === "CHAMP" && genOptions.includes(CHAMPIONS_GENERATION)) {
+        generation = CHAMPIONS_GENERATION;
+      } else {
+        generation = parsedRequested.generation > 0 ? parsedRequested.generation : defaultGeneration;
+      }
+    } else {
+      const requested = parsedRequested.generation;
+      generation = (requested && genOptions.includes(requested)) ? requested : defaultGeneration;
+    }
   }
 
-  const formOptions = buildPokemonFormOptions(detail, generation);
+  const formSelectionKey = gameVersionCode
+    ? `${generation ?? 0}|${gameVersionCode}`
+    : generation;
+  const formOptions = buildPokemonFormOptions(detail, formSelectionKey);
   // detailForm 为数字 formId 或 null；通过 formId 匹配
   const selectedForm = (detailForm != null
     ? formOptions.find((f) => String(f.id) === String(detailForm))
@@ -388,6 +479,7 @@ export function resolvePokemonDisplayVariant(
 
   return {
     generation,
+    gameVersionCode,
     form: selectedForm,
     formOptions,
     generationOptions: genOptions,
@@ -406,6 +498,8 @@ export function resolvePokemonDisplayVariant(
 
 export interface FormGenerationOption {
   key: string;
+  /** Unique selection token passed to onDetailGenerationChange ("9", "99", or "8|LA"). */
+  value: string;
   generation: number;
   gameVersionCode?: string;
   targetGen: number;
@@ -421,11 +515,13 @@ export interface FormGenerationSwitcher {
 /**
  * 汇总当前形态在属性 / 特性 / 种族值三个维度上的全部跨世代断点，
  * 生成供 Hero 卡片统一展示的世代切换选项（一处切换同时联动属性、特性、种族值与克制速览）。
+ * 支持纯数字世代（如 `9`/`99`）与版本覆写复合值（如 `"8|LA"`）。
  * 若当前形态在三类维度上均无多世代变体，返回 null。
  */
 export function buildFormGenerationSwitcher(
   form: FormOption | null | undefined,
-  activeGeneration?: number,
+  activeGeneration?: number | string,
+  activeGameVersionCode?: string,
 ): FormGenerationSwitcher | null {
   if (!form) return null;
 
@@ -483,35 +579,53 @@ export function buildFormGenerationSwitcher(
     } else {
       label = `第 ${v.generation}–${nextGen - 1} 世代`;
     }
+    const targetGen = v.generation > 0 ? v.generation : 1;
     options.push({
       key: `${v.generation}|`,
+      value: String(targetGen),
       generation: v.generation,
-      targetGen: v.generation > 0 ? v.generation : 1,
+      targetGen,
       label,
     });
   }
 
   for (const v of special) {
     const isChamp = v.generation === CHAMPIONS_GENERATION || v.gameVersionCode === "CHAMP";
+    const targetGen = isChamp ? CHAMPIONS_GENERATION : (v.generation > 0 ? v.generation : CHAMPIONS_GENERATION);
     options.push({
       key: `${v.generation}|${v.gameVersionCode}`,
+      value: isChamp ? String(CHAMPIONS_GENERATION) : `${v.generation}|${v.gameVersionCode}`,
       generation: v.generation,
       gameVersionCode: v.gameVersionCode || undefined,
-      targetGen: isChamp ? CHAMPIONS_GENERATION : (v.generation > 0 ? v.generation : CHAMPIONS_GENERATION),
+      targetGen,
       label: isChamp ? "Champions" : v.gameVersionCode,
     });
   }
 
+  const parsedActive = parseGenerationSelection(activeGeneration);
+  const resolvedActiveVer = (activeGameVersionCode || parsedActive.gameVersionCode || "").trim();
+  const resolvedActiveGen = parsedActive.generation;
+
   const latestMainlineIdx = mainline.length > 0 ? mainline.length - 1 : options.length - 1;
   let activeIndex = latestMainlineIdx;
-  if (activeGeneration !== undefined) {
-    if (activeGeneration === CHAMPIONS_GENERATION) {
+  if (resolvedActiveVer) {
+    const exactIdx = options.findIndex(
+      (o) =>
+        (o.gameVersionCode || "") === resolvedActiveVer &&
+        (resolvedActiveGen <= 0 || o.generation === resolvedActiveGen),
+    );
+    const verIdx = exactIdx >= 0
+      ? exactIdx
+      : options.findIndex((o) => (o.gameVersionCode || "") === resolvedActiveVer);
+    activeIndex = verIdx >= 0 ? verIdx : latestMainlineIdx;
+  } else if (activeGeneration !== undefined && resolvedActiveGen > 0) {
+    if (resolvedActiveGen === CHAMPIONS_GENERATION) {
       const champIdx = options.findIndex((o) => o.generation === CHAMPIONS_GENERATION);
       activeIndex = champIdx >= 0 ? champIdx : latestMainlineIdx;
     } else {
       let bestIdx = -1;
       for (let i = 0; i < mainline.length; i++) {
-        if (options[i].generation <= activeGeneration) {
+        if (options[i].generation <= resolvedActiveGen) {
           bestIdx = i;
         }
       }
@@ -520,4 +634,53 @@ export function buildFormGenerationSwitcher(
   }
 
   return { changedDimensions, options, activeIndex };
+}
+
+/**
+ * Compute per-stat deltas for the currently active stat variant without mixing mainline
+ * snapshots with Champions (gen=99) or version-scoped overrides:
+ * - Mainline variant: diffs only against an adjacent mainline variant (previous mainline when
+ *   available, otherwise next mainline; returns null if mainline has only 1 snapshot).
+ * - Champions / version override: diffs against the latest mainline snapshot (`current - latestMainline`).
+ */
+export function computeStatVariantDiff(
+  statVariants: StatVariant[] | null | undefined,
+  activeIndex: number,
+): Record<string, number> | null {
+  if (!statVariants || statVariants.length <= 1 || activeIndex < 0 || activeIndex >= statVariants.length) {
+    return null;
+  }
+  const active = statVariants[activeIndex];
+  if (!active?.baseStats) return null;
+
+  const isMainline = (v: StatVariant) =>
+    !(v.gameVersionCode || "").trim() && Number(v.generation ?? 0) < CHAMPIONS_GENERATION;
+
+  const mainlineIndices = statVariants
+    .map((v, idx) => ({ v, idx }))
+    .filter(({ v }) => isMainline(v))
+    .sort((a, b) => Number(a.v.generation ?? 0) - Number(b.v.generation ?? 0))
+    .map(({ idx }) => idx);
+
+  let baselineIndex = -1;
+  if (isMainline(active)) {
+    const pos = mainlineIndices.indexOf(activeIndex);
+    if (mainlineIndices.length <= 1 || pos < 0) return null;
+    baselineIndex = pos > 0 ? mainlineIndices[pos - 1] : mainlineIndices[pos + 1];
+  } else {
+    if (mainlineIndices.length === 0) return null;
+    baselineIndex = mainlineIndices[mainlineIndices.length - 1];
+  }
+
+  const baseline = statVariants[baselineIndex]?.baseStats;
+  if (!baseline) return null;
+
+  const diff: Record<string, number> = {};
+  let hasDiff = false;
+  for (const key of STAT_KEYS) {
+    const d = (active.baseStats[key] || 0) - (baseline[key] || 0);
+    diff[key] = d;
+    if (d !== 0) hasDiff = true;
+  }
+  return hasDiff ? diff : null;
 }

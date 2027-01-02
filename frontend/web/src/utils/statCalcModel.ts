@@ -170,3 +170,73 @@ export function convertSpsToEvs(sps: Record<string, number>): Record<string, num
   }
   return converted;
 }
+
+export interface StatModeSwitchSkip {
+  skipSps: boolean;
+  skipNature: boolean;
+}
+
+export interface PresetModeSwitchSource {
+  nature?: string;
+  sps?: Record<string, number>;
+  spsPatch?: Partial<Record<string, number>>;
+  preserveMode?: boolean;
+}
+
+/**
+ * Computes which Champions fields a preset owns when injected while currently in Classic mode
+ * (so the immediately following `classic -> champions` auto-switch preserves the preset values
+ * without permanently suppressing subsequent manual mode switches).
+ */
+export function getPresetModeSwitchSkip(
+  preset: PresetModeSwitchSource | null | undefined,
+  currentMode: "classic" | "champions",
+): StatModeSwitchSkip | null {
+  if (!preset || preset.preserveMode || currentMode !== "classic") return null;
+  const skipSps = Boolean(
+    (preset.sps && Object.keys(preset.sps).length > 0) || preset.spsPatch,
+  );
+  const skipNature = Boolean(preset.nature);
+  if (!skipSps && !skipNature) return null;
+  return { skipSps, skipNature };
+}
+
+export interface StatModeSwitchConversion {
+  sps?: Record<string, number>;
+  champNature?: string;
+  evs?: Record<string, number>;
+  ivs?: Record<string, number>;
+  level?: number;
+  nature?: string;
+}
+
+/**
+ * Computes the state updates for a `classic <-> champions` mode transition, honoring any
+ * one-shot skip flags recorded when a Champions preset triggered the switch from Classic mode.
+ */
+export function convertStatsForModeSwitch(params: {
+  targetMode: "classic" | "champions";
+  evs: Record<string, number>;
+  nature: string;
+  sps: Record<string, number>;
+  champNature: string;
+  skip?: StatModeSwitchSkip | null;
+}): StatModeSwitchConversion {
+  const { targetMode, evs, nature, sps, champNature, skip } = params;
+  if (targetMode === "champions") {
+    const out: StatModeSwitchConversion = {};
+    if (!skip?.skipSps) {
+      out.sps = convertEvsToSps(evs);
+    }
+    if (!skip?.skipNature) {
+      out.champNature = nature;
+    }
+    return out;
+  }
+  return {
+    evs: convertSpsToEvs(sps),
+    ivs: Object.fromEntries(STAT_KEYS.map((k) => [k, IV_MAX])),
+    level: 50,
+    nature: champNature,
+  };
+}

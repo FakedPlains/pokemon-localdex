@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"slices"
+
+	"github.com/fakedplains/pokemon-localdex/internal/store"
 )
 
 // ── Pokemon & Form DTOs ──
@@ -237,17 +239,29 @@ func (s *Service) formTypeSet(ctx context.Context, types []string) (map[int]bool
 	return set, nil
 }
 
-func (s *Service) currentFormStatsMap(ctx context.Context, formIDs []int) (map[int]*StatBlock, error) {
-	rows, err := s.store.ListFormStatsByFormIDs(ctx, formIDs, true)
-	if err != nil {
-		return nil, err
-	}
+func buildFormStatsMap(rows []store.PokemonFormStatModel) map[int]*StatBlock {
 	result := make(map[int]*StatBlock, len(rows))
 	for _, r := range rows {
 		sb := &StatBlock{HP: r.HP, Atk: r.Atk, Def: r.Def, SpA: r.SpA, SpD: r.SpD, Spe: r.Spe}
 		result[r.FormID] = sb
 	}
-	return result, nil
+	return result
+}
+
+func (s *Service) currentFormStatsMap(ctx context.Context, formIDs []int) (map[int]*StatBlock, error) {
+	rows, err := s.store.ListFormStatsByFormIDs(ctx, formIDs, true)
+	if err != nil {
+		return nil, err
+	}
+	return buildFormStatsMap(rows), nil
+}
+
+func (s *Service) championsFormStatsMap(ctx context.Context, formIDs []int) (map[int]*StatBlock, error) {
+	rows, err := s.store.ListChampionsFormStatsByFormIDs(ctx, formIDs)
+	if err != nil {
+		return nil, err
+	}
+	return buildFormStatsMap(rows), nil
 }
 
 func (s *Service) currentFormTypesMap(ctx context.Context, formIDs []int) (map[int][]string, error) {
@@ -265,12 +279,8 @@ func (s *Service) currentFormTypesMap(ctx context.Context, formIDs []int) (map[i
 	return result, nil
 }
 
-func (s *Service) currentFormAbilitiesMap(ctx context.Context, formIDs []int) (map[int]*formAbilityAgg, error) {
-	rows, err := s.store.ListFormAbilitiesByFormIDs(ctx, formIDs, true)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[int]*formAbilityAgg, len(formIDs))
+func buildFormAbilitiesMap(rows []store.PokemonFormAbilityModel, capHint int) map[int]*formAbilityAgg {
+	result := make(map[int]*formAbilityAgg, capHint)
 	for _, r := range rows {
 		agg, ok := result[r.FormID]
 		if !ok {
@@ -285,7 +295,23 @@ func (s *Service) currentFormAbilitiesMap(ctx context.Context, formIDs []int) (m
 			agg.Abilities = append(agg.Abilities, r.AbilityNameZh)
 		}
 	}
-	return result, nil
+	return result
+}
+
+func (s *Service) currentFormAbilitiesMap(ctx context.Context, formIDs []int) (map[int]*formAbilityAgg, error) {
+	rows, err := s.store.ListFormAbilitiesByFormIDs(ctx, formIDs, true)
+	if err != nil {
+		return nil, err
+	}
+	return buildFormAbilitiesMap(rows, len(formIDs)), nil
+}
+
+func (s *Service) championsFormAbilitiesMap(ctx context.Context, formIDs []int) (map[int]*formAbilityAgg, error) {
+	rows, err := s.store.ListChampionsFormAbilitiesByFormIDs(ctx, formIDs)
+	if err != nil {
+		return nil, err
+	}
+	return buildFormAbilitiesMap(rows, len(formIDs)), nil
 }
 
 func (s *Service) officialImagesMap(ctx context.Context, formIDs []int) (map[int]*ImageAsset, error) {

@@ -1,8 +1,8 @@
-import { formatIntroducedGeneration } from "../../utils/helpers.js";
+import { formatIntroducedGeneration } from "../../utils/helpers.ts";
 import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import PokemonGrid from "../PokemonGrid.jsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
-import WikiLink from "../WikiLink.jsx";
+import WikiLink from "../WikiLink.tsx";
 import { typeIconSrc, categoryIconSrc } from "../../utils/iconPaths.js";
 import { CATEGORY_COLORS } from "@pokemon-localdex/store-types/constants";
 

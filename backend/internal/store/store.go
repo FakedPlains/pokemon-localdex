@@ -162,7 +162,9 @@ func (s *Store) listGenerationRecords(ctx context.Context, table, fkCol string, 
 		Table(table).
 		Select("id", "generation", "game_version_code", "description", "notes", "version_exclusive", "structured_data").
 		Where(fkCol+" = ?", entityID).
-		Order("generation ASC").
+		// game_version_code + id tie-breakers keep same-generation multi-version rows
+		// (e.g. '' vs 'SV' vs 'CHAMP') in a stable order across queries and DB plans.
+		Order("generation ASC, game_version_code ASC, id ASC").
 		Find(&rows).Error
 	return rows, err
 }
@@ -181,6 +183,7 @@ func (s *Store) upsertGenerationRecords(ctx context.Context, table, fkCol string
 	dedupIdx := make(map[genKey]int, len(rows))
 	deduped := make([]GenerationRecordUpsert, 0, len(rows))
 	for _, r := range rows {
+		r.GameVersionCode = utils.NormalizeGameVersionCode(r.GameVersionCode)
 		k := genKey{gen: r.Generation, gv: r.GameVersionCode}
 		if idx, exists := dedupIdx[k]; exists {
 			deduped[idx] = r

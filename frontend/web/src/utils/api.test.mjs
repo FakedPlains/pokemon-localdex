@@ -162,3 +162,81 @@ test("unifiedApi never caches POST mutations or non-zero business errors", async
     clearApiCache();
   }
 });
+
+test("unifiedApi maps gateway HTML error pages and invalid JSON payloads to concise ApiError", async () => {
+  clearApiCache();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    // 1. Cloudflare 530 HTML error page must never leak raw HTML into ApiError.message.
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 530,
+      headers: new Headers({ "content-type": "text/html; charset=utf-8" }),
+      text: async () => "<!DOCTYPE html><html><body>Cloudflare 530 Origin DNS Error</body></html>",
+      json: async () => {
+        throw new SyntaxError("Unexpected token <");
+      },
+    });
+    await assert.rejects(
+      unifiedApi("/pokemon?limit=10", { bypassCache: true }),
+      (err) =>
+        err instanceof ApiError &&
+        err.status === 530 &&
+        err.code === 50300 &&
+        !err.message.includes("<html") &&
+        err.message.includes("服务暂时不可用"),
+    );
+
+    // 2. HTTP 429 non-JSON rate limit response maps to TOO_MANY_REQUESTS (42900).
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 429,
+      headers: new Headers({ "content-type": "text/plain" }),
+      text: async () => "Too Many Requests",
+      json: async () => {
+        throw new SyntaxError("not json");
+      },
+    });
+    await assert.rejects(
+      unifiedApi("/pokemon?limit=10", { bypassCache: true }),
+      (err) =>
+        err instanceof ApiError &&
+        err.status === 429 &&
+        err.code === 42900 &&
+        err.message.includes("过于频繁"),
+    );
+
+    // 3. HTTP 200 with text/html body throws ApiError instead of SyntaxError.
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "text/html" }),
+      text: async () => "<html>maintenance</html>",
+      json: async () => {
+        throw new SyntaxError("Unexpected token <");
+      },
+    });
+    await assert.rejects(
+      unifiedApi("/pokemon?limit=10", { bypassCache: true }),
+      (err) => err instanceof ApiError && err.code === 50000 && err.message.includes("格式异常"),
+    );
+
+    // 4. HTTP 200 with application/json Content-Type but malformed JSON throws ApiError.
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => {
+        throw new SyntaxError("Unexpected end of JSON input");
+      },
+    });
+    await assert.rejects(
+      unifiedApi("/pokemon?limit=10", { bypassCache: true }),
+      (err) => err instanceof ApiError && err.code === 50000 && err.message.includes("格式异常"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearApiCache();
+  }
+});

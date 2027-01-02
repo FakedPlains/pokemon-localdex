@@ -7,7 +7,7 @@
 import type { ChampionsSeasonSummary, PokemonUsageData } from "@pokemon-localdex/store-types";
 import { STAT_KEYS, natureNameToId } from "@pokemon-localdex/store-types/constants";
 import { convertSpsToEvs } from "./statCalcModel.ts";
-import { unifiedApi, type ListData } from "./api.ts";
+import { getCachedApiData, unifiedApi, type ListData } from "./api.ts";
 import { primeEntityCache, type StoredLikeConfig } from "./entityHydration.ts";
 
 const DAMAGE_TRANSFER_KEY = "localdex_damage_transfer";
@@ -98,7 +98,15 @@ let cachedSeasonsPromise: Promise<ChampionsSeasonSummary[]> | null = null;
 let cachedSeasonsData: ChampionsSeasonSummary[] | null = null;
 
 export function getCachedChampionsSeasons(): ChampionsSeasonSummary[] | null {
-  return cachedSeasonsData;
+  if (cachedSeasonsData) return cachedSeasonsData;
+  // Fall back to unifiedApi's GET cache populated by pages using useApi("/champions/seasons")
+  // (e.g. PokedexPage) so consumers share one warm season list without duplicate fetches.
+  const apiCached = getCachedApiData<ListData<ChampionsSeasonSummary>>("/champions/seasons")?.list;
+  if (Array.isArray(apiCached) && apiCached.length > 0) {
+    cachedSeasonsData = apiCached;
+    return apiCached;
+  }
+  return null;
 }
 
 /**

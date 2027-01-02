@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { STATUS_DEFS, STATUS_TOX_ID } from "@pokemon-localdex/store-types/constants";
-import SearchSelect from "../SearchSelect.jsx";
+import SearchSelect from "../SearchSelect.tsx";
 
 const STATUS_SELECT_OPTIONS = [
   { value: "0", label: "健康" },

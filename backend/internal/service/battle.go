@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/battle"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
@@ -404,9 +405,16 @@ func (s *Service) WarmupBattleEngine(ctx context.Context) error {
 	return battle.Warmup(ctx)
 }
 
+const battleDamageTimeout = 5 * time.Second
+
 // CalculateDamage resolves all IDs, assembles the JS engine payload, invokes battle.Eval,
 // and enriches the raw engine output with Chinese breakdown factors and description.
 func (s *Service) CalculateDamage(ctx context.Context, input DamageCalcInput) (*DamageCalcResult, error) {
+	// Cap single damage calc duration so a stalled JS evaluation cannot monopolize
+	// the bounded Goja VM pool until http.Server.WriteTimeout (60s).
+	ctx, cancel := context.WithTimeout(ctx, battleDamageTimeout)
+	defer cancel()
+
 	var q battleEntityQuery
 	collectSideIDs := func(p *PokemonCalcInput) {
 		if fid, ok := p.FormID.Int(); ok {

@@ -57,10 +57,11 @@ func (p baseEntityJobParams) Validate() error {
 }
 
 type baseEntityJobSpec struct {
-	name        string
-	description string
-	commonSpec  CommonJobSpec
-	run         func(ctx context.Context, st *store.Store, client *wiki52poke.Client, req datasync.EntitySyncRequest) (*datasync.EntitySyncSummary, error)
+	name               string
+	description        string
+	disallowRefreshGen bool
+	commonSpec         CommonJobSpec
+	run                func(ctx context.Context, st *store.Store, client *wiki52poke.Client, req datasync.EntitySyncRequest) (*datasync.EntitySyncSummary, error)
 }
 
 var (
@@ -82,8 +83,9 @@ var (
 		},
 	}
 	itemSyncJobSpec = baseEntityJobSpec{
-		name:        "item-sync",
-		description: "Sync items and item_generation_records from 52Poké Wiki (manual/pipeline triggered by default)",
+		name:               "item-sync",
+		description:        "Sync items and item_generation_records from 52Poké Wiki (manual/pipeline triggered by default)",
+		disallowRefreshGen: true,
 		commonSpec: CommonJobSpec{
 			FlagPrefix:      "item-sync",
 			EnabledEnvKeys:  []string{"ITEM_SYNC_ENABLED"},
@@ -173,7 +175,16 @@ func (m *baseEntityJobModule) Register(
 	if err != nil {
 		return fmt.Errorf("decode %s params: %w", m.spec.name, err)
 	}
-	if err := defaults.Validate(); err != nil {
+	validateParams := func(p baseEntityJobParams) error {
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		if m.spec.disallowRefreshGen && p.RefreshGen > 0 {
+			return fmt.Errorf("%s does not support refreshGen (52Poké item list has no introduced generation column); use mode=missing, mode=all, or explicit names", m.spec.name)
+		}
+		return nil
+	}
+	if err := validateParams(defaults); err != nil {
 		return fmt.Errorf("invalid %s config: %w", m.spec.name, err)
 	}
 
@@ -185,7 +196,7 @@ func (m *baseEntityJobModule) Register(
 		Schedule:    schedCfg.Schedule,
 		RunOnStart:  schedCfg.RunOnStart,
 		Defaults:    func() baseEntityJobParams { return defaults },
-		Validate:    baseEntityJobParams.Validate,
+		Validate:    validateParams,
 		Fn: func(ctx context.Context, p baseEntityJobParams) (any, error) {
 			client := wiki52poke.NewClient(rawDir, p.RefreshRaw, time.Duration(p.Interval*float64(time.Second)))
 			return runFn(ctx, st, client, datasync.EntitySyncRequest{

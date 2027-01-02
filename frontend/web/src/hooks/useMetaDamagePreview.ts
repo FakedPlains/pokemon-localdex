@@ -6,7 +6,7 @@ import type {
   QuickDamageSelfOverrides,
   QuickDamageSummaryCounts,
 } from "@pokemon-localdex/store-types";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.ts";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 
 export type MetaDamageRow = QuickDamageRow;

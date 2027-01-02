@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.ts";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { STAT_KEYS, TYPE_OPTIONS, GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
-import { getPokemonPreviewImage, formatGenerationLabel } from "../utils/helpers.js";
+import { getPokemonPreviewImage, formatGenerationLabel } from "../utils/helpers.ts";
 import ExternalImage from "./ExternalImage.tsx";
 import CustomSelect from "./CustomSelect.jsx";
 import Loading from "./Loading.tsx";

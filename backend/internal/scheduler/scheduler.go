@@ -264,6 +264,7 @@ func (s *Scheduler) RunJob(name, trigger string) (bool, error) {
 // RunJobWithParams validates rawParams (a JSON object string, or empty for defaults)
 // and executes one single-flight run of the named job synchronously.
 func (s *Scheduler) RunJobWithParams(name, trigger, rawParams string) (bool, error) {
+	rawParams = strings.TrimSpace(rawParams)
 	decoded, err := s.prepareJobParams(name, rawParams)
 	if err != nil {
 		return false, err
@@ -281,6 +282,7 @@ func (s *Scheduler) RunJobWithParams(name, trigger, rawParams string) (bool, err
 // the completed RunRecord. Intended for pipeline orchestrators invoking registered atomic jobs.
 // Returns (nil, false, nil) if the target job is already running.
 func (s *Scheduler) RunJobSync(ctx context.Context, name, trigger, rawParams string) (*RunRecord, bool, error) {
+	rawParams = strings.TrimSpace(rawParams)
 	decoded, err := s.prepareJobParams(name, rawParams)
 	if err != nil {
 		return nil, false, err
@@ -306,6 +308,7 @@ func (s *Scheduler) RunJobSync(ctx context.Context, name, trigger, rawParams str
 // triggerJobAsync validates rawParams, atomically acquires single-flight ownership,
 // and launches the job in a goroutine.
 func (s *Scheduler) triggerJobAsync(name, trigger, rawParams string) (bool, error) {
+	rawParams = strings.TrimSpace(rawParams)
 	decoded, err := s.prepareJobParams(name, rawParams)
 	if err != nil {
 		return false, err
@@ -370,6 +373,9 @@ func (s *Scheduler) acquireJob(name string) (*registeredJob, context.Context, bo
 func (s *Scheduler) executeAcquired(rj *registeredJob, ctx context.Context, trigger, rawParams string, decodedParams any) (*RunRecord, error) {
 	defer s.wg.Done()
 
+	// Normalize whitespace-only rawParams to "" so lastRun.Params never stores an invalid
+	// json.RawMessage (e.g. "   "), which would break /status JSON marshaling.
+	rawParams = strings.TrimSpace(rawParams)
 	started := time.Now().In(s.loc)
 	if rawParams != "" {
 		log.Printf("[WORKER] Starting job %q (trigger=%s, params=%s)", rj.spec.name, trigger, rawParams)
@@ -521,9 +527,25 @@ func (s *Scheduler) Handler() http.Handler {
 		})
 	})
 
+	requireAuth := func(w http.ResponseWriter, r *http.Request, op string) bool {
+		if s.cfg.TriggerToken == "" {
+			return true
+		}
+		token := extractTriggerToken(r)
+		if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.TriggerToken)) != 1 {
+			log.Printf("[WORKER] %s rejected (status=%d, path=%q): unauthorized", op, http.StatusUnauthorized, r.URL.Path)
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+			return false
+		}
+		return true
+	}
+
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireAuth(w, r, "Status") {
 			return
 		}
 		statuses := s.Statuses()
@@ -547,13 +569,8 @@ func (s *Scheduler) Handler() http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if s.cfg.TriggerToken != "" {
-			token := extractTriggerToken(r)
-			if subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.TriggerToken)) != 1 {
-				log.Printf("[WORKER] Trigger rejected (status=%d, path=%q): unauthorized", http.StatusUnauthorized, r.URL.Path)
-				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
-				return
-			}
+		if !requireAuth(w, r, "Trigger") {
+			return
 		}
 
 		targetJob := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/trigger"))

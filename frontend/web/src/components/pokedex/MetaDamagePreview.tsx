@@ -1,6 +1,6 @@
 import { useState } from "react";
 import ExternalImage from "../ExternalImage.tsx";
-import TypeChip from "../TypeChip.jsx";
+import TypeChip from "../TypeChip.tsx";
 import type { MetaDamageRow, MetaDamageSummaryCounts } from "../../hooks/useMetaDamagePreview.ts";
 import type { KOResult } from "../../utils/koCalculation.ts";
 

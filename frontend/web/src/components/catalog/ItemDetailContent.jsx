@@ -1,8 +1,8 @@
-import { formatIntroducedGeneration } from "../../utils/helpers.js";
+import { formatIntroducedGeneration } from "../../utils/helpers.ts";
 import ExternalImage from "../ExternalImage.tsx";
 import { CatalogDetailSkeleton } from "../Skeleton.tsx";
 import GenerationTimeline from "../GenerationTimeline.jsx";
-import WikiLink from "../WikiLink.jsx";
+import WikiLink from "../WikiLink.tsx";
 
 export default function ItemDetailContent({ detail, error, onRetry }) {
   if (error && !detail) {
