@@ -158,9 +158,30 @@ BEGIN
       ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS game_version_code TEXT NOT NULL DEFAULT '';
 
-    UPDATE pokemon_form_stats
-    SET generation = COALESCE(generation_start, 0),
-        game_version_code = '';
+    -- Promote open-ended current rows (generation_start IS NULL AND generation_end IS NULL)
+    -- to max_closed_end + 1 when closed historical rows exist without a newer explicit open row,
+    -- preventing historical generation_start >= 1 rows from shadowing current data via MAX(generation).
+    WITH form_bounds AS (
+      SELECT
+        form_id,
+        MAX(generation_end) FILTER (WHERE generation_end IS NOT NULL AND generation_end < 99) AS max_closed_end,
+        MAX(generation_start) FILTER (WHERE generation_end IS NULL AND generation_start IS NOT NULL AND generation_start < 99) AS max_open_start
+      FROM pokemon_form_stats
+      GROUP BY form_id
+    )
+    UPDATE pokemon_form_stats t
+    SET
+      generation = CASE
+        WHEN t.generation_start IS NOT NULL THEN t.generation_start
+        WHEN t.generation_end IS NOT NULL THEN 0
+        WHEN fb.max_closed_end IS NOT NULL
+             AND (fb.max_open_start IS NULL OR fb.max_open_start <= fb.max_closed_end)
+          THEN LEAST(fb.max_closed_end + 1, 98)
+        ELSE 0
+      END,
+      game_version_code = ''
+    FROM form_bounds fb
+    WHERE fb.form_id = t.form_id;
 
     -- Deduplicate by (form_id, generation, game_version_code), preferring open-ended current rows then highest id.
     DELETE FROM pokemon_form_stats
@@ -216,9 +237,30 @@ BEGIN
       ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS game_version_code TEXT NOT NULL DEFAULT '';
 
-    UPDATE pokemon_form_types
-    SET generation = COALESCE(generation_start, 0),
-        game_version_code = '';
+    -- Promote open-ended current rows (generation_start IS NULL AND generation_end IS NULL)
+    -- to max_closed_end + 1 when closed historical rows exist without a newer explicit open row,
+    -- preventing historical generation_start >= 1 rows (e.g. Clefable Gen 1-5 Normal) from shadowing current types.
+    WITH form_bounds AS (
+      SELECT
+        form_id,
+        MAX(generation_end) FILTER (WHERE generation_end IS NOT NULL AND generation_end < 99) AS max_closed_end,
+        MAX(generation_start) FILTER (WHERE generation_end IS NULL AND generation_start IS NOT NULL AND generation_start < 99) AS max_open_start
+      FROM pokemon_form_types
+      GROUP BY form_id
+    )
+    UPDATE pokemon_form_types t
+    SET
+      generation = CASE
+        WHEN t.generation_start IS NOT NULL THEN t.generation_start
+        WHEN t.generation_end IS NOT NULL THEN 0
+        WHEN fb.max_closed_end IS NOT NULL
+             AND (fb.max_open_start IS NULL OR fb.max_open_start <= fb.max_closed_end)
+          THEN LEAST(fb.max_closed_end + 1, 98)
+        ELSE 0
+      END,
+      game_version_code = ''
+    FROM form_bounds fb
+    WHERE fb.form_id = t.form_id;
 
     DELETE FROM pokemon_form_types
     WHERE id IN (
@@ -275,12 +317,33 @@ BEGIN
       ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS game_version_code TEXT NOT NULL DEFAULT '';
 
-    UPDATE pokemon_form_abilities
-    SET generation = COALESCE(generation_start, 0),
-        game_version_code = '';
+    -- Promote open-ended current rows (generation_start IS NULL AND generation_end IS NULL)
+    -- to max_closed_end + 1 only when closed historical rows exist and no explicit newer open
+    -- normal-ability row already supersedes them (preserving persistent hidden-ability rows).
+    WITH form_bounds AS (
+      SELECT
+        form_id,
+        MAX(generation_end) FILTER (WHERE generation_end IS NOT NULL AND generation_end < 99) AS max_closed_end,
+        MAX(generation_start) FILTER (WHERE is_hidden = 0 AND generation_end IS NULL AND generation_start IS NOT NULL AND generation_start < 99) AS max_open_normal_start
+      FROM pokemon_form_abilities
+      GROUP BY form_id
+    )
+    UPDATE pokemon_form_abilities t
+    SET
+      generation = CASE
+        WHEN t.generation_start IS NOT NULL THEN t.generation_start
+        WHEN t.generation_end IS NOT NULL THEN 0
+        WHEN fb.max_closed_end IS NOT NULL
+             AND (fb.max_open_normal_start IS NULL OR fb.max_open_normal_start <= fb.max_closed_end)
+          THEN LEAST(fb.max_closed_end + 1, 98)
+        ELSE 0
+      END,
+      game_version_code = ''
+    FROM form_bounds fb
+    WHERE fb.form_id = t.form_id;
 
     -- Carry over persistent hidden abilities (generation_start IS NULL AND generation_end IS NULL)
-    -- into any explicit generation_start > 0 snapshot on the same form so each generation group is complete.
+    -- into any other mainline generation snapshot on the same form that lacks a hidden ability.
     INSERT INTO pokemon_form_abilities
       (form_id, ability_id, ability_name_zh, slot, is_hidden, generation, game_version_code)
     SELECT h.form_id,
@@ -294,19 +357,20 @@ BEGIN
     JOIN (
       SELECT form_id, generation AS gen, MAX(slot) AS max_slot
       FROM pokemon_form_abilities
-      WHERE generation > 0
+      WHERE game_version_code = ''
+        AND generation < 99
       GROUP BY form_id, generation
     ) g ON g.form_id = h.form_id
     WHERE h.is_hidden = 1
       AND h.generation_start IS NULL
       AND h.generation_end IS NULL
+      AND g.gen <> h.generation
       AND NOT EXISTS (
         SELECT 1 FROM pokemon_form_abilities existing
         WHERE existing.form_id = h.form_id
           AND existing.generation = g.gen
           AND existing.game_version_code = ''
           AND existing.is_hidden = 1
-          AND existing.ability_name_zh = h.ability_name_zh
       );
 
     DELETE FROM pokemon_form_abilities
