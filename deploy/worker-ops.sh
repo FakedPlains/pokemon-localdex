@@ -221,6 +221,14 @@ parse_job_state() {
   }'
 }
 
+fetch_status() {
+  local curl_args=()
+  if [ -n "$WORKER_TRIGGER_TOKEN" ]; then
+    curl_args+=(-H "Authorization: Bearer ${WORKER_TRIGGER_TOKEN}")
+  fi
+  curl -fsS "${curl_args[@]}" "${WORKER_BASE_URL}/status"
+}
+
 cmd_health() {
   load_worker_env
   curl -fsS "${WORKER_BASE_URL}/healthz" | print_json
@@ -228,7 +236,7 @@ cmd_health() {
 
 cmd_status() {
   load_worker_env
-  curl -fsS "${WORKER_BASE_URL}/status" | print_json
+  fetch_status | print_json
 }
 
 cmd_trigger() {
@@ -246,7 +254,7 @@ cmd_trigger() {
   local prev_runs="0"
   if [ "$WAIT_FOR_COMPLETION" = true ]; then
     local pre_json pre_found pre_running _s _d _e
-    pre_json="$(curl -fsS "${WORKER_BASE_URL}/status")"
+    pre_json="$(fetch_status)"
     IFS=$'\t' read -r pre_found pre_running prev_runs _s _d _e <<< "$(printf '%s' "$pre_json" | parse_job_state "$JOB_NAME")"
     if [ "$pre_found" != "1" ]; then
       echo "[worker-ops] Error: Job '${JOB_NAME}' is not registered in worker." >&2
@@ -299,7 +307,7 @@ cmd_trigger() {
   started_at="$(date +%s)"
   while true; do
     sleep 5
-    status_json="$(curl -fsS "${WORKER_BASE_URL}/status")"
+    status_json="$(fetch_status)"
     IFS=$'\t' read -r found running total_runs success duration err_msg <<< "$(printf '%s' "$status_json" | parse_job_state "$JOB_NAME")"
 
     now="$(date +%s)"

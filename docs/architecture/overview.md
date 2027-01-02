@@ -10,7 +10,7 @@
 Pokemon LocalDex 是一个面向宝可梦玩家与对战研究者的资料库及对战辅助工具，核心设计目标：
 
 1. **数据源权威可控**：基础资料全部来源于 [52Poké Wiki](https://wiki.52poke.com/)，Champions 排位使用率数据来源于 [pokechamdb.com](https://pokechamdb.com/)。
-2. **前后端完全解耦**：`backend/` 为独立 Go 1.25+ 模块（纯 API + 爬虫 + 迁移工具，零 Node.js 运行时依赖）；`frontend/` 为独立 Node.js 22+ npm workspace（Web SPA + 微信小程序 + 共享类型包）。
+2. **前后端完全解耦**：`backend/` 为独立 Go 1.25+ 模块（纯 API + 后台同步 Worker，零 Node.js 运行时依赖）；`frontend/` 为独立 Node.js 22+ npm workspace（Web SPA + 微信小程序 + 共享类型包）。
 3. **前后端独立部署**：后端在独立 VPS 上通过 Docker Compose 按双网络隔离运行（数据网 `localdex-net`：`db` PostgreSQL 16 + `api` Go Gin + `worker` 定时任务；边缘网 `localdex-edge-net`：`api` + `caddy` + `tunnel`，`api` 不暴露任何宿主机端口）或裸机单二进制 + systemd 部署；Web 前端静态站双线部署至 **Cloudflare Pages**（海外主站）与 **EdgeOne Makers**（国内优化镜像）。
 4. **多端共享统一后端**：Web SPA 与微信小程序均通过同一套 RESTful Go API 获取数据并执行伤害计算。
 
@@ -36,17 +36,17 @@ pokemon-localdex/
 │   │   └── migrations/                  PostgreSQL 增量迁移脚本
 │   ├── cmd/
 │   │   ├── api/main.go                  纯 Go HTTP API 入口（Cobra）
-│   │   ├── worker/main.go               纯 Go 定时任务 Worker 入口（Cobra）
-│   │   └── crawler/main.go              Go 爬虫 CLI 入口（Cobra + Colly, 12 个子命令）
+│   │   └── worker/main.go               纯 Go 后台定时/手动同步 Worker 入口（Cobra）
 │   └── internal/
 │       ├── api/                         Gin 路由、CORS 白名单、Gzip、IP 限流与薄 Handler
 │       ├── imageproxy/                  独立 52Poké 图片代理缓存引擎（零 Gin/DB 依赖，单飞/流式落盘/伪 LRU/负缓存）
-│       ├── worker/                      定时任务插件注册中心、jobs.json 声明式配置与 job_*.go
-│       ├── scheduler/                   通用多任务 Cron 引擎（零业务耦合）
-│       ├── service/                     业务逻辑、跨表内存组装、使用率与 Champions 同步
-│       ├── store/                       GORM 单表查询层（PostgreSQL 16）
+│       ├── worker/                      定时任务插件注册中心、jobs.json 声明式配置与 12 个内置任务（job_*.go）
+│       ├── scheduler/                   通用多任务 Cron 引擎与 RunJobSync 同步编排（零业务耦合）
+│       ├── datasync/                    数据同步应用层（8 类单实体原子同步 + Champions/使用率同步，零 Goja/API 依赖）
+│       ├── service/                     在线读/算业务逻辑、跨表内存组装与伤害计算编排（零 datasync/source 依赖）
+│       ├── store/                       GORM 单表查询与 DML-only 原子写库层（PostgreSQL 16）
 │       ├── battle/                      纯 Go 伤害计算引擎（goja + //go:embed smogon_bundle.js）
-│       └── crawler/                     四层爬虫（工具/解析/写库/form_name_rules.json）
+│       └── source/                      零 DB 外部数据源抓取与纯解析层（snapshot / wiki52poke / pokechamdb + form_name_rules.json）
 │
 ├── frontend/                            前端独立 npm workspace（Node.js 22+）
 │   ├── web/                             React 18.3.1 + Vite Web SPA（输出 frontend/dist/，部署至 Cloudflare Pages）
@@ -78,16 +78,18 @@ pokemon-localdex/
 
 ## 三、架构分层详解
 
-### 3.1 采集层（`backend/cmd/crawler` + `backend/internal/crawler`）
+### 3.1 数据源与后台同步层（`backend/cmd/worker` + `backend/internal/worker` + `backend/internal/scheduler` + `backend/internal/datasync` + `backend/internal/source`）
 
-基于 **Cobra + Colly + goquery** 的纯 Go 爬虫，按四层解耦：
-- **基础工具层**：`constants.go`、`text.go`、`urls.go`、`form_rules.go`、`fetcher.go`（缓存优先、限速、curl 降级、`variant=zh-hans` + OpenCC 兜底）。
-- **解析层**（`parser_*.go`）：纯 HTML / JSON payload 解析，只产出 Go 结构体，**不接触数据库**。
-- **写库层**（`db.go`、`pg_driver.go`、`upsert_*.go`、`form_items.go`）：图鉴与目录数据通过 `pgx-rebind` 做 **DML-only 增量 upsert**，**不解析 HTML、不执行 DDL**。Champions 赛制与使用率的写库在 `service.ChampionsSync` / `service.UsageSync`。
-- **数据源适配**（`snapshot_client.go`、`source/wiki52poke`、`source/pokechamdb`）：抓取并解析 Champions 页面与 pokechamdb snapshot，实现 `service.ChampionsSource` / `service.UsageSource`。
-- **CLI 调度层**（`backend/cmd/crawler/main.go`）：组装管道，共提供 12 个子命令。
+数据采集与同步完全收敛至独立后台 Worker 进程（依赖方向 `cmd/worker → internal/worker → internal/scheduler + internal/datasync → internal/store + internal/source/*`，支持 Cron 自动触发与 `POST /trigger/{job}` 手动触发；历史一次性 `cmd/crawler` CLI 已废弃归档至 [`../archive/crawler-legacy.md`](../archive/crawler-legacy.md)），按职责解耦：
+- **零 DB 外部数据源层（`backend/internal/source/`）**：
+  - `snapshot`：通用磁盘快照缓存（含 `MinRefreshAge` 跨实例新鲜度复用与临时文件原子落盘）、限速、gzip/brotli 解压与 HTTP 客户端。
+  - `wiki52poke`：52Poké Wiki 纯 HTML 解析器（目录/宝可梦/进化链/招式表/形态道具/Champions 赛制）、文本/URL 工具与 `//go:embed form_name_rules.json` 形态规则表。
+  - `pokechamdb`：pokechamdb.com Champions 使用率快照抓取与解析客户端。
+  - 严禁导入 `database/sql`、`gorm`、`internal/store`、`internal/service`、`internal/datasync` 或 `internal/battle`（由单元测试静态守护）。
+- **单实体原子同步服务（`backend/internal/datasync/`）**：按实体拆分 8 个单一职责同步服务（特性、道具、招式、场地效果、宝可梦基础/形态、形态道具关联、进化链、招式学习表）与 Champions 赛季/赛制/使用率同步，统一调用 `internal/store` 单表 GORM DML-only 增量 upsert（严禁 DDL 或清表）。
+- **多任务调度与按序编排（`backend/internal/scheduler` + `backend/internal/worker`）**：内置 12 个任务（8 个无 Cron 手动原子任务、`dex-sync-pipeline` 依赖拓扑编排任务、`champions-season-sync`、`champions-regulation-sync` 与 `usage-sync`），通过 `scheduler.RunJobSync` 复用单飞锁按依赖顺序编排子任务。Worker 进程物理零导入 `internal/service` / `internal/battle` / Goja，由 `TestBinaryDependencyBoundaries` 静态守护 1C1G 内存预算。
 
-详见 [`crawler.md`](./crawler.md)。
+详见 [`worker.md`](./worker.md)。
 
 ### 3.2 存储层（`backend/internal/store`）与服务层（`backend/internal/service`）
 
@@ -143,10 +145,10 @@ pokemon-localdex/
 
 ```text
 [52Poké Wiki] / [pokechamdb.com]
-       │  Colly / curl (缓存优先 → data/raw/)
+       │  net/http Snapshot Client (缓存优先 → data/raw/)
        ▼
-Go Crawler (localdex-crawler, DML-only Upsert)
-       │  pgx-rebind
+Go Worker (localdex-worker :3031, internal/source → internal/service/sync_* → GORM DML-only Upsert)
+       │  Cron 自动调度 / POST /trigger/{job} 手动触发 / RunJobSync 编排
        ▼
 PostgreSQL 16 (唯一主库，配合 db-backup / db-restore 备份回滚)
        │  GORM 单表分批查询
@@ -189,8 +191,10 @@ Go API Server (Gin, :3030, 内嵌 goja 伤害引擎 + 图片代理)
 | | `IMAGE_PROXY_MAX_CONCURRENCY` / `IMAGE_PROXY_RATE_LIMIT` | 图片代理全局上游并发信号量（默认 `6`）与按 IP 限流阈值（默认 `30` req/s） |
 | | `BATTLE_VM_POOL_SIZE` | 有界 `goja` 伤害引擎热 VM 池容量，默认 `1`（范围 `1..8`，1C1G 建议保持 `1`） |
 | | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | PostgreSQL 连接池大小，默认 `10` / `5`（Worker 模板覆盖为 `4` / `2`） |
-| **Go Crawler (`backend/cmd/crawler`)** | `DATABASE_URL` | 目标 PostgreSQL 数据库连接串（必填） |
-| | `RAW_DIR` | 原始页面缓存目录，默认 `../../backend/data/raw` |
+| **Go Worker (`backend/cmd/worker`)** | `DATABASE_URL` | 目标 PostgreSQL 数据库连接串（必填） |
+| | `WORKER_RAW_DIR` / `RAW_DIR` | 原始快照缓存目录，默认 `data/raw`（其下按数据源分子目录） |
+| | `WORKER_HTTP_ADDR` / `WORKER_TRIGGER_TOKEN` | 运维探针监听地址（默认 `:3031`）与 `POST /trigger` Bearer 鉴权令牌 |
+| | `WORKER_JOBS_CONFIG` / `WORKER_JOBS_JSON` | 声明式 `jobs.json` 文件路径与内联 JSON 覆盖配置 |
 | **Web 构建 (`frontend/web`)** | `VITE_API_BASE_URL` | 独立 API 域名直连基址（本地走 Vite dev proxy 时留空；Cloudflare Pages 部署期通过 `runtime-config.js` 注入） |
 | **小程序 (`frontend/miniprogram`)** | `API_BASE_URL` | 编译时注入的后端 API 基址 |
 | **CI/CD (`.github/workflows/{api,worker,frontend,rollback,db-ops,worker-trigger,caddy-ops,tunnel-ops}.yml` + `.github/scripts/{sync-vps-deploy.sh,run-vps-db-ops.sh,inject-web-runtime-config.mjs}`)** | `SERVER_HOST` / `SERVER_USER` / `SERVER_PORT` / `SERVER_APP_DIR` / `SERVER_SSH_KEY` / `GHCR_PULL_TOKEN` / `PUBLIC_API_BASE_URL` / `CF_PAGES_PROJECT` / `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` / `EDGEONE_API_BASE_URL` / `EDGEONE_PROJECT_NAME` / `EDGEONE_API_TOKEN` | 多 Tag 直接分流触发：`api-v*` 仅构 API、`worker-v*` 仅构 Worker、`backend-v*` 同时触发 `api.yml`+`worker.yml`、`frontend-v*` 单次构建后分别注入后端基址并部署至 Cloudflare Pages 与 EdgeOne Makers、`release-v*` 同时触发全量发布；VPS 操作前通过 `.github/scripts/sync-vps-deploy.sh` 按内容哈希（SHA-256）与执行权限对比，仅增量同步实际变动的顶层脚本与对应服务非敏感配置（无变动自动跳过上传、绝不覆盖 `.env*`）；`db-ops.yml`、`worker-trigger.yml`、`caddy-ops.yml`、`tunnel-ops.yml` 分别负责数据库、Worker、Caddy 与 Cloudflare Tunnel 的全生命周期运维；正式部署、测试失败放行、服务回滚与运维操作均挂 `prd-publish` 审批环境 |

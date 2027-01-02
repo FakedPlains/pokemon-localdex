@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import Modal from "../Modal.tsx";
 import CustomSelect from "../CustomSelect.jsx";
 import { useToast } from "../Toast.jsx";
-import { unifiedApi } from "../../utils/api.js";
+import { unifiedApi } from "../../utils/api.ts";
 import {
   createTeamMemberSnapshot,
   getBox,
@@ -14,7 +14,7 @@ import {
 } from "../../utils/teamStorage.js";
 import { migrateRawLocalData } from "../../utils/migrateStorage.js";
 import { hydrateConfigs, primeEntityCache } from "../../utils/entityHydration.ts";
-import { createDefaultStats } from "../../utils/helpers.js";
+import { createDefaultStats } from "../../utils/helpers.ts";
 import {
   parseShowdownText,
   formatTeamToShowdown,

@@ -3,8 +3,8 @@ import { useTeamsStore, useBoxStore } from "../hooks/useBoxStore.ts";
 import { useIsNarrow, useCanDockBox } from "../hooks/useIsNarrow.ts";
 import { useBoxWorkspace } from "../contexts/BoxWorkspaceContext.tsx";
 import { useToast } from "../components/Toast.jsx";
-import { unifiedApi } from "../utils/api.js";
-import { createDraftMember } from "../utils/helpers.js";
+import { unifiedApi } from "../utils/api.ts";
+import { createDraftMember } from "../utils/helpers.ts";
 import { navigate } from "../utils/router.ts";
 import {
   createTeamMemberSnapshot,

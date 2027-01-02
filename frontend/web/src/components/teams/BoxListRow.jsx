@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { STAT_KEYS } from "@pokemon-localdex/store-types/constants";
-import { unifiedApi } from "../../utils/api.js";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import { unifiedApi } from "../../utils/api.ts";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
+import ExternalImage from "../ExternalImage.tsx";
 import { calculateFinalStat } from "../../utils/statCalcModel";
 
 export default function BoxListRow({ config, onEdit, onDelete, onDuplicate }) {
@@ -92,9 +92,19 @@ export default function BoxListRow({ config, onEdit, onDelete, onDuplicate }) {
     <div className={`box-list-row${menuOpen ? " box-list-row-menu-open" : ""}`} onClick={() => onEdit(config)}>
       <div className="box-list-col box-list-col-img">
         <div className="box-list-thumb">
-          {imageUrl ? <img src={proxyImageUrl(imageUrl)} alt={config.nameZh || ""} /> : <span className="box-list-thumb-empty">?</span>}
+          {imageUrl ? (
+            <ExternalImage src={imageUrl} alt={config.nameZh || ""} fallbackClassName="box-list-thumb-empty" />
+          ) : (
+            <span className="box-list-thumb-empty">?</span>
+          )}
           {itemImgUrl && (
-            <img className="box-list-item-overlay" src={proxyImageUrl(itemImgUrl)} alt={config.itemName || config.itemId} title={config.itemName || config.itemId} />
+            <ExternalImage
+              className="box-list-item-overlay"
+              src={itemImgUrl}
+              alt={config.itemName || config.itemId}
+              title={config.itemName || config.itemId}
+              fallbackText=""
+            />
           )}
         </div>
       </div>

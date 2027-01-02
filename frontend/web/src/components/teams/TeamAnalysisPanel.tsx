@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
-import { unifiedApi, type ListData } from "../../utils/api.js";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import { unifiedApi, type ListData } from "../../utils/api.ts";
+import ExternalImage from "../ExternalImage.tsx";
 import CustomSelect from "../CustomSelect.jsx";
 import TypeChip from "../TypeChip.tsx";
 import {
@@ -320,7 +320,7 @@ export default function TeamAnalysisPanel({
                     <th key={idx} className="ta-th-member" title={`${m.nameZh || m.pokemonId}${m.abilityName ? ` (${m.abilityName})` : ""}`}>
                       <div className="ta-member-head">
                         {m.imageUrl && (
-                          <img className="ta-member-avatar" src={proxyImageUrl(m.imageUrl)} alt="" />
+                          <ExternalImage className="ta-member-avatar" src={m.imageUrl} alt="" fallbackText="" />
                         )}
                         <span className="ta-member-name">{m.nameZh || `#${idx + 1}`}</span>
                       </div>
@@ -458,7 +458,7 @@ export default function TeamAnalysisPanel({
                   <div key={item.memberIndex} className="ta-speed-row">
                     <div className="ta-speed-member">
                       {item.imageUrl && (
-                        <img className="ta-speed-avatar" src={proxyImageUrl(item.imageUrl)} alt="" />
+                        <ExternalImage className="ta-speed-avatar" src={item.imageUrl} alt="" fallbackText="" />
                       )}
                       <div className="ta-speed-meta">
                         <strong>

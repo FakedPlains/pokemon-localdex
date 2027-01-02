@@ -35,21 +35,21 @@ export type ImageAsset = {
 // ══════════════════════════════════════════════════════════════════════════════
 
 export type FormStatVariant = {
-  generationStart?: number;
-  generationEnd?: number;
+  generation: number;
+  gameVersionCode?: string;
   baseStats: StatBlock;
 };
 
 export type FormTypeVariant = {
-  generationStart?: number;
-  generationEnd?: number;
+  generation: number;
+  gameVersionCode?: string;
   primaryType?: string;
   secondaryType?: string;
 };
 
 export type FormAbilityVariant = {
-  generationStart?: number;
-  generationEnd?: number;
+  generation: number;
+  gameVersionCode?: string;
   abilities: Array<{ nameZh: string; isHidden: boolean; abilityId?: number; description?: string }>;
 };
 
@@ -67,6 +67,10 @@ export type PokemonFormEntry = {
   nameEn?: string;
   isDefault: boolean;
   sortOrder: number;
+  category?: string;
+  heightM?: number;
+  weightKg?: number;
+  introducedGeneration?: number;
   primaryType?: string;
   secondaryType?: string;
   abilities: Array<{ nameZh: string; isHidden: boolean; abilityId?: number; description?: string }>;
@@ -189,6 +193,33 @@ export type ChampionsSeasonSummary = {
 // 招式
 // ══════════════════════════════════════════════════════════════════════════════
 
+export type GenerationKVPair = {
+  label: string;
+  value: string;
+  full?: boolean;
+};
+
+export type GenerationTableCell = {
+  text: string;
+  isHeader?: boolean;
+  colSpan?: number;
+  rowSpan?: number;
+};
+
+export type GenerationContentBlock = {
+  type: "text" | "list" | "kv" | "table" | "collapsible";
+  title?: string;
+  text?: string;
+  items?: string[];
+  pairs?: GenerationKVPair[];
+  rows?: GenerationTableCell[][];
+  children?: GenerationContentBlock[];
+};
+
+export type GenerationStructuredData = {
+  blocks: GenerationContentBlock[];
+};
+
 export type MoveGenerationRecord = {
   generation: number;
   gameVersionCode?: string;
@@ -201,6 +232,7 @@ export type MoveGenerationRecord = {
   pp?: number;
   description: string;
   notes?: string;
+  structured?: GenerationStructuredData;
 };
 
 export type MoveEntry = {
@@ -232,6 +264,7 @@ export type AbilityGenerationRecord = {
   versionExclusive?: boolean;
   description: string;
   notes?: string;
+  structured?: GenerationStructuredData;
 };
 
 export type AbilityEntry = {
@@ -258,6 +291,7 @@ export type ItemGenerationRecord = {
   versionExclusive?: boolean;
   description: string;
   notes?: string;
+  structured?: GenerationStructuredData;
 };
 
 export type ItemEntry = {
@@ -477,9 +511,11 @@ export type FieldEffectModifier = {
 export type FieldEffectGenerationRecord = {
   generation: number;
   gameVersionCode?: string;
+  gameVersionName?: string;
   versionExclusive?: boolean;
   description?: string;
   notes?: string;
+  structured?: GenerationStructuredData;
 };
 
 /** 场地效果来源记录（含关联实体名称） */
@@ -556,7 +592,42 @@ export type PokemonUsageRankHistoryData = {
   seasons?: PokemonUsageRankSeasonSegment[];
 };
 
+export type ChampionsSpeedMetaSpread = {
+  spe: number;
+  usage: number;
+};
+
+export type ChampionsSpeedMetaAbility = {
+  nameZh: string;
+  usage: number;
+};
+
+export type ChampionsSpeedMetaEntry = {
+  pokemonId: number;
+  formId: number;
+  dexNumber: number;
+  nameZh: string;
+  formName?: string;
+  usageRank: number;
+  baseSpe: number;
+  imageUrl?: string;
+  topNature?: string;
+  topNatureSpeDir: "up" | "neutral" | "down";
+  plusNaturePct: number;
+  neutralNaturePct: number;
+  minusNaturePct: number;
+  topSpreads: ChampionsSpeedMetaSpread[];
+  scarfPct?: number;
+  boosterPct?: number;
+  ironBallPct?: number;
+  speedAbilities?: ChampionsSpeedMetaAbility[];
+  resolvedItemName?: string;
+  itemUsagePct?: number;
+  isSecondaryForm?: boolean;
+};
+
 export type PokemonUsageData = {
+  formId?: number;
   rank: number;
   previousRank?: number;
   rankChange?: number;

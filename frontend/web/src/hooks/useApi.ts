@@ -21,6 +21,55 @@ function canReadSyncCache(options?: ApiRequestOptions): boolean {
   );
 }
 
+function serializeHeaders(headers?: HeadersInit): [string, string][] {
+  if (!headers) return [];
+  try {
+    const pairs: [string, string][] = [];
+    new Headers(headers).forEach((value, key) => {
+      pairs.push([key.toLowerCase(), value]);
+    });
+    pairs.sort((a, b) => a[0].localeCompare(b[0]));
+    return pairs;
+  } catch {
+    return [];
+  }
+}
+
+function serializeBody(body?: BodyInit | null): string | null {
+  if (body == null) return null;
+  if (typeof body === "string") return body;
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
+    return `urlsearchparams:${body.toString()}`;
+  }
+  try {
+    return JSON.stringify(body);
+  } catch {
+    return Object.prototype.toString.call(body);
+  }
+}
+
+/**
+ * Builds a stable dependency key for ApiRequestOptions without throwing on non-JSON
+ * values (AbortSignal, Headers, FormData) and while preserving Headers content changes.
+ */
+function serializeRequestOptions(options?: ApiRequestOptions): string {
+  if (!options) return "";
+  return JSON.stringify({
+    method: (options.method || "GET").toUpperCase(),
+    headers: serializeHeaders(options.headers),
+    body: serializeBody(options.body),
+    cache: options.cache ?? "",
+    credentials: options.credentials ?? "",
+    mode: options.mode ?? "",
+    redirect: options.redirect ?? "",
+    referrerPolicy: options.referrerPolicy ?? "",
+    integrity: options.integrity ?? "",
+    keepalive: Boolean(options.keepalive),
+    bypassCache: Boolean(options.bypassCache),
+    cacheTtlMs: options.cacheTtlMs ?? null,
+  });
+}
+
 /**
  * 单次请求 hook：在 path/options 变化时自动请求并返回 data/loading/refreshing/error。
  * 优先同步命中 unifiedApi 只读内存缓存，避免切回已访问页面时闪屏。
@@ -37,9 +86,10 @@ export function useApi<T = unknown>(path: string, options?: ApiRequestOptions): 
   const [loading, setLoading] = useState(() => initialCached === undefined);
   const [error, setError] = useState<Error | null>(null);
 
-  const key = path;
-  // 序列化 options 以检测变化（调用方应保持 options 引用稳定，或传入可序列化对象）
-  const optionsKey = options ? JSON.stringify(options) : "";
+  const externalSignal = options?.signal;
+  const optionsKey = serializeRequestOptions(options);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   useEffect(() => {
     if (syncCacheAllowed) {
@@ -52,14 +102,25 @@ export function useApi<T = unknown>(path: string, options?: ApiRequestOptions): 
       }
     }
 
+    if (externalSignal?.aborted) {
+      setLoading(false);
+      return;
+    }
+
     let cancelled = false;
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+
     setLoading(true);
     setError(null);
 
-    const requestInit: ApiRequestOptions = options?.signal
-      ? options
-      : { ...options, signal: controller.signal };
+    const requestInit: ApiRequestOptions = {
+      ...optionsRef.current,
+      signal: controller.signal,
+    };
 
     unifiedApi<T>(path, requestInit)
       .then((result) => {
@@ -69,17 +130,24 @@ export function useApi<T = unknown>(path: string, options?: ApiRequestOptions): 
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled && !isAbortError(err)) {
-          setError(err instanceof Error ? err : new Error(String(err)));
+        if (cancelled) return;
+        if (isAbortError(err)) {
+          // External AbortSignal fired while still mounted: clear loading instead of hanging forever.
           setLoading(false);
+          return;
         }
+        setError(err instanceof Error ? err : new Error(String(err)));
+        setLoading(false);
       });
 
     return () => {
       cancelled = true;
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
       controller.abort();
     };
-  }, [key, optionsKey, syncCacheAllowed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [path, optionsKey, syncCacheAllowed, externalSignal]);
 
   return { data, loading, refreshing: loading && data !== null, error };
 }

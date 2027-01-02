@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { createDraftMember } from "../utils/helpers.js";
+import { createDraftMember } from "../utils/helpers.ts";
 import type { HydratedPokemonConfig, StoredLikeConfig } from "../utils/entityHydration.ts";
 
 export interface ActiveTeamBridge {

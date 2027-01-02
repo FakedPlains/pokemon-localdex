@@ -50,9 +50,14 @@ function splitPathAndSearch(rawPath: string): { pathname: string; search: string
 
 function normalizePathname(pathname: string): string {
   const trimmed = (pathname || "/").trim();
-  const withSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  // Collapse leading slashes so protocol-relative paths like "//evil.com" cannot
+  // survive legacy "#//evil.com" migration and trigger history.replaceState SecurityError.
+  const withSingleLeadingSlash = `/${trimmed}`.replace(/^\/+/, "/");
   // Strip trailing slashes except for root "/" so /damage/ and /damage resolve identically.
-  const normalized = withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
+  const normalized =
+    withSingleLeadingSlash.length > 1
+      ? withSingleLeadingSlash.replace(/\/+$/, "")
+      : withSingleLeadingSlash;
   return normalized || "/";
 }
 
@@ -186,6 +191,16 @@ export function getCurrentLocationState(): ParsedLocationState {
   );
 }
 
+function safeReplaceState(targetUrl: string): boolean {
+  try {
+    window.history.replaceState(null, "", targetUrl);
+    return true;
+  } catch {
+    // Guard against restricted WebViews or unexpected cross-origin URL rejections.
+    return false;
+  }
+}
+
 /**
  * Migrates legacy "#/..." hash links and "/ko" / "/typechart" aliases into canonical
  * History paths via history.replaceState without reloading the page.
@@ -197,22 +212,22 @@ export function migrateLegacyUrl(): { migrated: boolean; legacyTypeChart: boolea
 
   const legacyHash = resolveLegacyHashUrl(window.location.hash);
   if (legacyHash) {
-    window.history.replaceState(null, "", legacyHash.targetUrl);
-    return { migrated: true, legacyTypeChart: legacyHash.legacyTypeChart };
+    const ok = safeReplaceState(legacyHash.targetUrl);
+    return { migrated: ok, legacyTypeChart: legacyHash.legacyTypeChart };
   }
 
   const normalized = normalizePathname(window.location.pathname);
   if (normalized === "/ko") {
-    window.history.replaceState(null, "", `/damage${window.location.search}`);
-    return { migrated: true, legacyTypeChart: false };
+    const ok = safeReplaceState(`/damage${window.location.search}`);
+    return { migrated: ok, legacyTypeChart: false };
   }
   if (normalized === "/typechart") {
-    window.history.replaceState(null, "", "/pokedex");
-    return { migrated: true, legacyTypeChart: true };
+    const ok = safeReplaceState("/pokedex");
+    return { migrated: ok, legacyTypeChart: true };
   }
   if (normalized === "/index.html") {
-    window.history.replaceState(null, "", `/${window.location.search}`);
-    return { migrated: true, legacyTypeChart: false };
+    const ok = safeReplaceState(`/${window.location.search}`);
+    return { migrated: ok, legacyTypeChart: false };
   }
 
   return { migrated: false, legacyTypeChart: false };

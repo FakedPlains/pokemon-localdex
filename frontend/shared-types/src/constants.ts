@@ -202,6 +202,7 @@ export function natureIdToName(natureId: number | string): string {
 // 世代 (Generations)
 // ══════════════════════════════════════════════════════════════════════════════
 
+export const LATEST_MAINLINE_GENERATION = 9;
 export const GENERATION_OPTIONS: number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 export const GENERATION_OPTION_OBJECTS: Array<{ id: number; label: string }> = GENERATION_OPTIONS.map((id) => ({ id, label: String(id) }));
 
@@ -233,10 +234,14 @@ export const GAME_VERSIONS: Array<[string, string, number]> = [
   ["CHAMP", "冠军", 99],
 ];
 
-/** 版本代码到中文名的映射 */
-export const GAME_VERSION_NAMES: Map<string, string> = new Map(
-  GAME_VERSIONS.map(([code, nameZh]) => [code, nameZh])
-);
+/** 版本代码到中文名的映射（含历史/别名代码兼容，不改变 GAME_VERSIONS 下拉顺序） */
+export const GAME_VERSION_NAMES: Map<string, string> = new Map([
+  ...GAME_VERSIONS.map(([code, nameZh]): [string, string] => [code, nameZh]),
+  ["RB", "红/绿/蓝"],
+  ["RBG", "红/绿/蓝"],
+  ["LGPE", "Let's Go 皮卡丘/伊布"],
+  ["SV-DLC", "朱/紫 零之秘宝"],
+]);
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 学习方式 (Learn Methods)
@@ -532,6 +537,7 @@ export const API_CODE = {
   NOT_FOUND: 40400,
   PAYLOAD_TOO_LARGE: 41300,
   BUSINESS_ERROR: 42200,
+  TOO_MANY_REQUESTS: 42900,
   INTERNAL_ERROR: 50000,
   SERVICE_UNAVAILABLE: 50300,
 } as const;

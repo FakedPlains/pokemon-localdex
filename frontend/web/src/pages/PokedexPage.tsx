@@ -1,25 +1,34 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { PokemonCardSummary, PokemonTableSummary, ChampionsSeasonSummary } from "@pokemon-localdex/store-types";
-import type { PokemonDetail } from "../components/pokedex/types";
-import { getCachedApiData, unifiedApi, type ListData } from "../utils/api.js";
+import { getCachedApiData, type ListData } from "../utils/api.ts";
 import { useDelayedLoading } from "../hooks/useDelayedLoading.ts";
-import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
-import {
-  parsePokemonTargetFromLocation,
-  replaceLocationPath,
-  subscribeRouteChange,
-} from "../utils/router.ts";
-import { useApi } from "../hooks/useApi.js";
+import { useApi } from "../hooks/useApi.ts";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import { PokedexListSkeleton } from "../components/Skeleton.tsx";
+import { PokedexDetailSkeleton, PokedexListSkeleton } from "../components/Skeleton.tsx";
 import PokedexCardList from "../components/pokedex/PokedexCardList";
-import PokedexDetailPanel from "../components/pokedex/PokedexDetailPanel";
 import PokedexTableList from "../components/pokedex/PokedexTableList";
 import PokedexToolbar, { type PokedexSortBy, type PokedexSortOrder } from "../components/pokedex/PokedexToolbar";
 import MobileDetailShell from "../components/layout/MobileDetailShell";
 import { useIsNarrow } from "../hooks/useIsNarrow";
 import { usePokemonUsage } from "../hooks/usePokemonUsage";
+import { usePokedexDetailLoader } from "../hooks/usePokedexDetailLoader.ts";
+import { usePokedexNavigation } from "../hooks/usePokedexNavigation.ts";
+import { pickDefaultChampionsSeason } from "../utils/usagePreset.ts";
+
+// Keep the heavy detail workbench (charts, speed tiers, quick-calc, learnset) out of
+// PokedexPage's initial module graph; prefetch on pointer intent or idle time once page 1 paints.
+let detailPanelPromise: Promise<typeof import("../components/pokedex/PokedexDetailPanel")> | null = null;
+function loadPokedexDetailPanel() {
+  if (!detailPanelPromise) {
+    detailPanelPromise = import("../components/pokedex/PokedexDetailPanel").catch((err) => {
+      detailPanelPromise = null;
+      throw err;
+    });
+  }
+  return detailPanelPromise;
+}
+const PokedexDetailPanel = lazy(loadPokedexDetailPanel);
 
 type ViewMode = "card" | "list";
 type SpeedSortOrder = "asc" | "desc" | "";
@@ -44,7 +53,10 @@ interface PokedexPageProps {
   onInitialPokemonConsumed?: () => void;
 }
 
-const PAGE_SIZE = 60;
+// 54 is a common multiple of 9/6/3/2 columns (6 full rows on >=1600px wide screens),
+// keeping page 1 tall enough (~1560px) to avoid immediately firing page 2 before scrolling.
+const PAGE_SIZE = 54;
+const LIST_PREFETCH_ROOT_MARGIN = "200px";
 
 /* ─── Main Page ─── */
 export default function PokedexPage({
@@ -57,22 +69,62 @@ export default function PokedexPage({
   const [generation, setGeneration] = useState("");
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [requestedFormId, setRequestedFormId] = useState<number | null>(null);
-  const [detail, setDetail] = useState<PokemonDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [detailRetryTick, setDetailRetryTick] = useState(0);
-  const [detailGeneration, setDetailGeneration] = useState("");
   const [dexViewMode, setDexViewMode] = useState<ViewMode>("card");
   const [committedViewMode, setCommittedViewMode] = useState<ViewMode>("card");
-  const [championsSeasonId, setChampionsSeasonId] = useState("");
+  const [initialSeasonBootstrap] = useState(() => {
+    // Deep-link cross-page navigation (/pokemon?id=...) stays on the full dex so
+    // Pokémon outside the current Champions season pool can still be located.
+    if (initialPokemonId) {
+      return {
+        bootstrapped: true,
+        useLatestToken: false,
+        seasonId: "",
+        sortBy: "dex" as PokedexSortBy,
+      };
+    }
+    const cachedSeasons = getCachedApiData<ListData<ChampionsSeasonSummary>>("/champions/seasons")?.list;
+    if (!cachedSeasons) {
+      // Fire GET /pokemon?seasonId=latest in parallel with /champions/seasons on cold start
+      // instead of blocking page 1 behind a serial seasons round-trip.
+      return {
+        bootstrapped: false,
+        useLatestToken: true,
+        seasonId: "",
+        sortBy: "usage" as PokedexSortBy,
+      };
+    }
+    const defaultSeason = pickDefaultChampionsSeason(cachedSeasons);
+    if (!defaultSeason) {
+      return {
+        bootstrapped: true,
+        useLatestToken: false,
+        seasonId: "",
+        sortBy: "dex" as PokedexSortBy,
+      };
+    }
+    return {
+      bootstrapped: true,
+      useLatestToken: true,
+      seasonId: String(defaultSeason.id),
+      sortBy: "usage" as PokedexSortBy,
+    };
+  });
+  const [seasonBootstrapped, setSeasonBootstrapped] = useState(initialSeasonBootstrap.bootstrapped);
+  const [useLatestSeasonToken, setUseLatestSeasonToken] = useState(initialSeasonBootstrap.useLatestToken);
+  const [championsSeasonId, setChampionsSeasonId] = useState(initialSeasonBootstrap.seasonId);
   const [battleFormat, setBattleFormat] = useState<"double" | "single">("double");
-  const [sortBy, setSortBy] = useState<PokedexSortBy>("dex");
+  const [sortBy, setSortBy] = useState<PokedexSortBy>(initialSeasonBootstrap.sortBy);
   const [sortOrder, setSortOrder] = useState<PokedexSortOrder>("asc");
   const [hasLoadedList, setHasLoadedList] = useState(false);
   const [lastList, setLastList] = useState<(PokemonCardSummary | PokemonTableSummary)[]>([]);
+  const [detailPanelMounted, setDetailPanelMounted] = useState(false);
+  const [initialOffset, setInitialOffset] = useState<number | null>(initialPokemonId ? null : 0);
 
-  const [activeFormId, setActiveFormId] = useState<number | null>(null);
   const isNarrow = useIsNarrow();
+  const detailRef = useRef<HTMLDivElement>(null);
+  const activeCardRef = useRef<HTMLButtonElement>(null);
+  const filterChangedWhileOpenRef = useRef(false);
+  const filterMountedRef = useRef(false);
 
   const { data: championsSeasonsData, loading: seasonsLoading } =
     useApi<ListData<ChampionsSeasonSummary>>("/champions/seasons");
@@ -94,26 +146,42 @@ export default function PokedexPage({
     ];
   }, [championsSeasons, seasonsLoading]);
 
-  const detailRef = useRef<HTMLDivElement>(null);
-  const activeCardRef = useRef<HTMLButtonElement>(null);
-  const prevSlugRef = useRef<string | null>(null);
-  const filterChangedWhileOpenRef = useRef(false);
-  const fromUrlNavRef = useRef(false);
-
-  // Position-based navigation state
-  const [initialOffset, setInitialOffset] = useState<number | null>(
-    initialPokemonId ? null : 0,
-  );
-  const navigateTargetRef = useRef<string | null>(null);
-  const navigateTargetFormIdRef = useRef<number | null>(null);
-  const didNavigateRef = useRef(false);
-  const filterMountedRef = useRef(false);
-  const navGuardRef = useRef(createLatestRequestGuard());
+  // Sync UI season selector once /champions/seasons resolves while keeping
+  // listSeasonParam = "latest" so the already-running /pokemon request is never re-fired.
+  useEffect(() => {
+    if (seasonBootstrapped || seasonsLoading) return;
+    const defaultSeason = pickDefaultChampionsSeason(championsSeasons);
+    if (defaultSeason) {
+      setChampionsSeasonId(String(defaultSeason.id));
+    } else {
+      setUseLatestSeasonToken(false);
+      setSortBy("dex");
+      setSortOrder("asc");
+    }
+    setSeasonBootstrapped(true);
+  }, [seasonBootstrapped, seasonsLoading, championsSeasons]);
 
   useEffect(() => {
-    const guard = navGuardRef.current;
-    return () => guard.invalidate();
-  }, []);
+    if (selectedSlug) setDetailPanelMounted(true);
+  }, [selectedSlug]);
+
+  useEffect(() => {
+    if (!hasLoadedList || detailPanelMounted) return;
+    const prefetch = () => {
+      loadPokedexDetailPanel().catch(() => {});
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(prefetch, { timeout: 1500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(prefetch, 800);
+    return () => window.clearTimeout(timer);
+  }, [hasLoadedList, detailPanelMounted]);
+
+  const handleListPointerIntent = useCallback(() => {
+    if (detailPanelMounted) return;
+    loadPokedexDetailPanel().catch(() => {});
+  }, [detailPanelMounted]);
 
   const handleToggleType = useCallback((typeName: string) => {
     setTypes((prev) => (prev.includes(typeName) ? prev.filter((x) => x !== typeName) : [...prev, typeName]));
@@ -124,6 +192,8 @@ export default function PokedexPage({
   }, []);
 
   const handleSeasonChange = useCallback((nextSeasonId: string) => {
+    setSeasonBootstrapped(true);
+    setUseLatestSeasonToken(false);
     setChampionsSeasonId(nextSeasonId);
     if (nextSeasonId) {
       setSortBy("usage");
@@ -152,22 +222,19 @@ export default function PokedexPage({
     setQuery("");
     setTypes([]);
     setGeneration("");
-    setChampionsSeasonId("");
-    setSortBy((prev) => (prev === "usage" ? "dex" : prev));
-    setSortOrder("asc");
   }, []);
 
-  const effectiveSortBy: PokedexSortBy = sortBy === "usage" && !championsSeasonId ? "dex" : sortBy;
+  const listSeasonParam = useLatestSeasonToken ? "latest" : championsSeasonId;
+  const effectiveSortBy: PokedexSortBy = sortBy === "usage" && !listSeasonParam ? "dex" : sortBy;
   const speedSortOrder: SpeedSortOrder = effectiveSortBy === "speed" ? sortOrder : "";
 
-  // 构建分页请求路径
   const pokemonPath = useMemo(() => {
     const params = new URLSearchParams();
     if (query) params.set("q", query);
     if (types.length > 0) params.set("type", types.join(","));
     if (generation) params.set("generation", generation);
-    if (championsSeasonId) {
-      params.set("seasonId", championsSeasonId);
+    if (listSeasonParam) {
+      params.set("seasonId", listSeasonParam);
       params.set("format", battleFormat);
     }
     if (dexViewMode === "list") {
@@ -177,7 +244,66 @@ export default function PokedexPage({
     params.set("order", sortOrder);
     const qs = params.toString();
     return qs ? `/pokemon?${qs}` : "/pokemon";
-  }, [query, types, generation, championsSeasonId, battleFormat, effectiveSortBy, sortOrder, dexViewMode]);
+  }, [query, types, generation, listSeasonParam, battleFormat, effectiveSortBy, sortOrder, dexViewMode]);
+
+  const { data: list, loading, hasMore, hasPrev, sentinelRef, topSentinelRef } = useInfiniteApi(pokemonPath, {
+    pageSize: PAGE_SIZE,
+    initialOffset,
+    rootMargin: LIST_PREFETCH_ROOT_MARGIN,
+  }) as {
+    data: (PokemonCardSummary | PokemonTableSummary)[];
+    loading: boolean;
+    hasMore: boolean;
+    hasPrev: boolean;
+    sentinelRef: React.RefObject<HTMLDivElement | null>;
+    topSentinelRef: React.RefObject<HTMLDivElement | null>;
+  };
+
+  const {
+    fromUrlNavRef,
+    navigateToPokemon,
+    resetNavigation,
+    clearPendingTarget,
+  } = usePokedexNavigation({
+    pageSize: PAGE_SIZE,
+    query,
+    types,
+    generation,
+    listSeasonParam,
+    battleFormat,
+    effectiveSortBy,
+    sortOrder,
+    initialPokemonId,
+    initialFormId,
+    onInitialPokemonConsumed,
+    selectedSlug,
+    setSelectedSlug,
+    setRequestedFormId,
+    setInitialOffset,
+    list,
+    loading,
+  });
+
+  const {
+    detail,
+    detailLoading,
+    skeletonImmediate,
+    detailError,
+    detailGeneration,
+    setDetailGeneration,
+    setActiveFormId,
+    handleRetryDetail,
+    clearDetail,
+    resolvedInitialFormId,
+    usageFallbackFormId,
+    currentFormId,
+  } = usePokedexDetailLoader({
+    selectedSlug,
+    requestedFormId,
+    championsSeasonId,
+    battleFormat,
+    detailRef,
+  });
 
   // Mark that filters or sort changed while detail panel is open
   useEffect(() => {
@@ -189,20 +315,10 @@ export default function PokedexPage({
       filterChangedWhileOpenRef.current = true;
     }
     if (!fromUrlNavRef.current) {
-      navGuardRef.current.invalidate();
-      setInitialOffset(0);
-      navigateTargetRef.current = null;
+      resetNavigation();
     }
-  }, [query, types, generation, championsSeasonId, battleFormat, effectiveSortBy, sortOrder]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query, types, generation, listSeasonParam, battleFormat, effectiveSortBy, sortOrder]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data: list, loading, hasMore, hasPrev, sentinelRef, topSentinelRef } = useInfiniteApi(pokemonPath, { pageSize: PAGE_SIZE, initialOffset }) as {
-    data: (PokemonCardSummary | PokemonTableSummary)[];
-    loading: boolean;
-    hasMore: boolean;
-    hasPrev: boolean;
-    sentinelRef: React.RefObject<HTMLDivElement | null>;
-    topSentinelRef: React.RefObject<HTMLDivElement | null>;
-  };
   const isRefreshingList = loading && (hasLoadedList || list.length > 0);
   const showListRefreshPill = useDelayedLoading(isRefreshingList, 160);
   const displayList = isRefreshingList && list.length === 0 ? lastList : list;
@@ -227,222 +343,9 @@ export default function PokedexPage({
       setSelectedSlug(firstSlug);
     } else {
       setSelectedSlug(null);
-      setDetail(null);
+      clearDetail();
     }
-  }, [list, loading]);
-
-  // 通用导航函数：查询 position API 后重置列表 offset，让目标宝可梦出现在可见区域
-  // useFilters: 是否携带当前过滤条件查询 position。
-  //   - true：页面内导航（如常见队友点击），在当前过滤列表中定位。
-  //   - false：跨页导航（如全局搜索跳转），过滤条件即将被 reset，应在无过滤列表中定位。
-  const navigateToPokemon = useCallback((pokemonId: string, useFilters = true, targetFormId?: number) => {
-    fromUrlNavRef.current = true;
-    navigateTargetRef.current = pokemonId;
-    navigateTargetFormIdRef.current = targetFormId ?? null;
-    didNavigateRef.current = false;
-
-    // 构建 position 请求参数：仅在页面内导航时使用当前过滤条件
-    const params = new URLSearchParams();
-    if (useFilters) {
-      if (query) params.set("q", query);
-      if (types.length > 0) params.set("type", types.join(","));
-      if (generation) params.set("generation", generation);
-      if (championsSeasonId) {
-        params.set("seasonId", championsSeasonId);
-        params.set("format", battleFormat);
-      }
-      params.set("sort", effectiveSortBy);
-      params.set("order", sortOrder);
-      if (effectiveSortBy === "usage" && targetFormId !== undefined) {
-        params.set("formId", String(targetFormId));
-      }
-    }
-    const qs = params.toString();
-    const url = `/pokemon/cards/${pokemonId}/position${qs ? `?${qs}` : ""}`;
-
-    // 置为 null 暂停列表加载，等待 position 返回（latest-win 防止连点队友竞态覆盖）
-    const token = navGuardRef.current.next();
-    setInitialOffset(null);
-    unifiedApi<{ position: number }>(url, { signal: token.signal })
-      .then((r) => {
-        if (!token.isCurrent()) return;
-        const pos = r?.data?.position ?? 0;
-        const start = Math.max(0, pos - Math.floor(PAGE_SIZE / 2));
-        setInitialOffset(start);
-      })
-      .catch((err) => {
-        if (!token.isCurrent() || isAbortError(err)) return;
-        // position 查询失败时回退到列表开头，直接选中
-        navigateTargetRef.current = null;
-        setInitialOffset(0);
-        setSelectedSlug(pokemonId);
-      });
-  }, [query, types, generation, championsSeasonId, battleFormat, effectiveSortBy, sortOrder]);
-
-  // 从 URL 参数 (/pokemon?id=X&formId=Y) 自动选中宝可梦（跨页导航）
-  useEffect(() => {
-    if (!initialPokemonId) return;
-    // 跨页导航：过滤条件即将被 route reset effect 清空，不带过滤参数查 position
-    navigateToPokemon(String(initialPokemonId), false, initialFormId ?? undefined);
-    if (onInitialPokemonConsumed) onInitialPokemonConsumed();
-    if (window.location.pathname === "/pokemon" || window.location.hash.startsWith("#/pokemon")) {
-      replaceLocationPath("/pokedex");
-    }
-  }, [initialPokemonId, initialFormId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 页面内路由监听：处理已在 pokedex 页面时点击 /pokemon?id=X(&formId=Y) 的场景
-  useEffect(() => {
-    const handleRouteNav = () => {
-      const target = parsePokemonTargetFromLocation();
-      if (!target.id) return;
-      navigateToPokemon(target.id, true, target.formId ?? undefined);
-      replaceLocationPath("/pokedex");
-    };
-    return subscribeRouteChange(handleRouteNav);
-  }, [navigateToPokemon]);
-
-  // 列表加载完成后定位到导航目标（仅一次）
-  useEffect(() => {
-    const targetId = navigateTargetRef.current;
-    if (!targetId || didNavigateRef.current) return;
-    if (loading || list.length === 0) return;
-
-    // 在已加载列表中查找目标：优先精确匹配 formId（usage 形态级列表中同 id 有多张卡），
-    // 未指定或未命中时回退到按 pokemonId 匹配第一张
-    const targetFormId = navigateTargetFormIdRef.current;
-    const target =
-      (targetFormId != null
-        ? list.find((item) => String(item.id) === targetId && item.formId === targetFormId)
-        : undefined) ?? list.find((item) => String(item.id) === targetId);
-    if (target) {
-      didNavigateRef.current = true;
-      navigateTargetRef.current = null;
-      navigateTargetFormIdRef.current = null;
-      const slug = target.formId ? `${target.id}-f${target.formId}` : String(target.id);
-      setSelectedSlug(slug);
-      setRequestedFormId(target.formId ? null : (targetFormId ?? null));
-      // 等 split view 布局动画完成后，将目标卡片滚动到可见区域
-      setTimeout(() => {
-        const el = document.querySelector(`[data-slug="${CSS.escape(slug)}"]`);
-        if (el) el.scrollIntoView({ block: "center", behavior: "instant" });
-      }, 400);
-    }
-  }, [list, loading]);
-
-  // Fetch detail when a card is selected
-  useEffect(() => {
-    if (!selectedSlug) {
-      setDetail(null);
-      setDetailLoading(false);
-      setDetailError(null);
-      return;
-    }
-    // slug 格式可能是 "123-f456"（形态级卡片）或 "123"（普通卡片），提取 pokemonId
-    const pokemonId = selectedSlug.includes("-f") ? selectedSlug.split("-f")[0] : selectedSlug;
-    const params = new URLSearchParams();
-    if (championsSeasonId) params.set("seasonId", championsSeasonId);
-    const qs = params.toString();
-    const summaryPath = `/pokemon/${pokemonId}/summary${qs ? `?${qs}` : ""}`;
-
-    // Revisit hit: swap detail synchronously without clearing or flashing a loading placeholder.
-    if (detailRetryTick === 0) {
-      const cached = getCachedApiData<PokemonDetail>(summaryPath);
-      if (cached) {
-        setDetail(cached);
-        setDetailGeneration("");
-        setDetailLoading(false);
-        setDetailError(null);
-        return;
-      }
-    }
-
-    let cancelled = false;
-    const controller = new AbortController();
-    // Keep previous detail mounted while fetching the next pokemon to prevent panel height collapse.
-    setDetailError(null);
-    setDetailLoading(true);
-    unifiedApi<PokemonDetail>(summaryPath, {
-      signal: controller.signal,
-      bypassCache: detailRetryTick > 0,
-    })
-      .then((r) => {
-        if (!cancelled) {
-          setDetail(r.data);
-          setDetailGeneration("");
-          setDetailLoading(false);
-          setDetailError(null);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled && !isAbortError(err)) {
-          setDetail(null);
-          setDetailLoading(false);
-          setDetailError(err instanceof Error ? err.message : "加载详情失败");
-        }
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [selectedSlug, championsSeasonId, detailRetryTick]);
-
-  const handleRetryDetail = useCallback(() => {
-    setDetailRetryTick((n) => n + 1);
-  }, []);
-
-  // Scroll detail panel to top when detail changes
-  useEffect(() => {
-    if (detail && detailRef.current) {
-      detailRef.current.scrollTop = 0;
-    }
-  }, [detail]);
-
-  // Scroll handling for layout transitions.
-  // Only scroll when layout actually changes (entering/leaving split view),
-  // NOT when switching between pokemon within the split view.
-  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hadSelectionRef = useRef(false); // was there a selection BEFORE this change?
-
-  useEffect(() => {
-    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-
-    const wasOpen = hadSelectionRef.current;
-    const isOpen = !!selectedSlug;
-    hadSelectionRef.current = isOpen;
-
-    if (isOpen && !wasOpen) {
-      // Entering split view from grid: scroll to the selected card after layout animation
-      prevSlugRef.current = selectedSlug;
-      const isFromUrl = fromUrlNavRef.current;
-      fromUrlNavRef.current = false;
-      if (!isFromUrl) {
-        // 手动点击卡片进入 split view：等动画结束后滚动到该卡片
-        scrollTimerRef.current = setTimeout(() => {
-          const card = document.querySelector(`[data-slug="${CSS.escape(selectedSlug!)}"]`);
-          if (card) {
-            card.scrollIntoView({ block: "start", behavior: "instant" });
-          }
-        }, 380);
-      }
-      // 从 URL 导航进入时不做滚动：position API 已确保目标在首屏
-    } else if (isOpen && wasOpen) {
-      // Switching pokemon within split view
-      prevSlugRef.current = selectedSlug;
-      fromUrlNavRef.current = false;
-      // 从 URL 导航（如队友点击）不再强制滚顶，position 定位已就绪
-    } else if (!isOpen && prevSlugRef.current) {
-      // Closing detail: scroll back to the previously selected card
-      const slugToRestore = prevSlugRef.current;
-      scrollTimerRef.current = setTimeout(() => {
-        const card = document.querySelector(`[data-slug="${CSS.escape(slugToRestore)}"]`);
-        if (card) {
-          card.scrollIntoView({ block: "center", behavior: "instant" });
-        }
-      }, 380);
-    }
-
-    return () => { if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current); };
-  }, [selectedSlug]);
+  }, [list, loading, clearDetail]);
 
   const handleSelect = useCallback((slug: string) => {
     setRequestedFormId(null);
@@ -457,7 +360,7 @@ export default function PokedexPage({
     setRequestedFormId(null);
     setSelectedSlug(null);
     setActiveFormId(null);
-  }, []);
+  }, [setActiveFormId]);
 
   const handleSpeedSortToggle = useCallback(() => {
     if (effectiveSortBy === "speed" && sortOrder === "desc") {
@@ -465,45 +368,32 @@ export default function PokedexPage({
       return;
     }
     if (effectiveSortBy === "speed" && sortOrder === "asc") {
-      setSortBy(championsSeasonId ? "usage" : "dex");
+      setSortBy(listSeasonParam ? "usage" : "dex");
       setSortOrder("asc");
       return;
     }
     setSortBy("speed");
     setSortOrder("desc");
-  }, [effectiveSortBy, sortOrder, championsSeasonId]);
+  }, [effectiveSortBy, sortOrder, listSeasonParam]);
 
-  const resolvedInitialFormId = selectedSlug?.includes("-f")
-    ? Number(selectedSlug.split("-f")[1])
-    : (requestedFormId ?? undefined);
-
-  useEffect(() => {
-    setActiveFormId(resolvedInitialFormId ?? null);
-  }, [selectedSlug, resolvedInitialFormId]);
-
-  const defaultFormId = useMemo(() => {
-    const forms = detail?.forms || [];
-    return forms.find((f) => f.isDefault)?.id ?? forms[0]?.id ?? null;
-  }, [detail]);
-
-  const currentFormId = activeFormId ?? resolvedInitialFormId ?? defaultFormId ?? undefined;
   const {
     usage,
     loading: usageLoading,
     error: usageError,
     settledKey: usageSettledKey,
     isFallback: usageIsFallback,
+    isProvisional: usageIsProvisional,
   } = usePokemonUsage(
     detail?.id,
     currentFormId ?? null,
     championsSeasonId,
     battleFormat,
-    defaultFormId,
+    usageFallbackFormId,
   );
 
   const handleFormIdChange = useCallback((formId: number | null) => {
     setActiveFormId(formId);
-  }, []);
+  }, [setActiveFormId]);
 
   const handleSelectPokemon = useCallback((pokemonId: number, formId?: number) => {
     navigateToPokemon(String(pokemonId), true, formId);
@@ -521,19 +411,18 @@ export default function PokedexPage({
   }, []);
 
   const handleBackToTop = useCallback(() => {
-    setInitialOffset(0);
-    navigateTargetRef.current = null;
+    clearPendingTarget();
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, []);
+  }, [clearPendingTarget]);
 
   const isInitialLoading = initialOffset === null || (loading && list.length === 0 && !hasLoadedList);
-
   const hasSelection = selectedSlug !== null;
+  // Mount the detail panel synchronously on the first click frame (no 1-frame useEffect gap)
+  // while keeping it mounted after close so AnimatePresence can play its exit transition.
+  const shouldRenderDetailPanel = detailPanelMounted || hasSelection;
+  const isUsageRanking = Boolean(listSeasonParam) && effectiveSortBy === "usage";
 
-  // 是否处于使用率排行模式：有赛季且当前排序方式为使用率
-  const isUsageRanking = Boolean(championsSeasonId) && effectiveSortBy === "usage";
-
-  // 选中详情时强制使用卡片模式（紧凑列表）；切表格视图时等数据落定再切渲染组件，避免首帧缺 baseStats 闪烁
+  // Force card mode when detail is open; wait for data before switching to table to avoid missing baseStats flash.
   const effectiveViewMode: ViewMode = hasSelection ? "card" : dexViewMode;
   const renderedViewMode: ViewMode = hasSelection
     ? "card"
@@ -549,6 +438,31 @@ export default function PokedexPage({
     "dex-page",
     mobileDetail ? "dex-page-mobile-detail" : "",
   ].filter(Boolean).join(" ");
+
+  const detailPanelProps = {
+    hasSelection,
+    detailRef,
+    detail,
+    detailLoading,
+    skeletonImmediate,
+    detailError,
+    onRetryDetail: handleRetryDetail,
+    initialFormId: resolvedInitialFormId,
+    detailGeneration,
+    onDetailGenerationChange: setDetailGeneration,
+    onClose: handleClose,
+    championsSeasonId,
+    battleFormat,
+    usageData: usage,
+    usageLoading,
+    usageError,
+    usageSettledKey,
+    usageIsFallback,
+    usageProvisional: usageIsProvisional,
+    usageFallbackFormId,
+    onFormIdChange: handleFormIdChange,
+    onSelectPokemon: handleSelectPokemon,
+  };
 
   return (
     <div className={pageClassName}>
@@ -604,91 +518,70 @@ export default function PokedexPage({
             />
           )}
         >
-          <PokedexDetailPanel
-            hasSelection={hasSelection}
-            detailRef={detailRef}
-            detail={detail}
-            detailLoading={detailLoading}
-            detailError={detailError}
-            onRetryDetail={handleRetryDetail}
-            initialFormId={resolvedInitialFormId}
-            detailGeneration={detailGeneration}
-            onDetailGenerationChange={setDetailGeneration}
-            onClose={handleClose}
-            championsSeasonId={championsSeasonId}
-            battleFormat={battleFormat}
-            usageData={usage}
-            usageLoading={usageLoading}
-            usageError={usageError}
-            usageSettledKey={usageSettledKey}
-            usageIsFallback={usageIsFallback}
-            onFormIdChange={handleFormIdChange}
-            onSelectPokemon={handleSelectPokemon}
-            hideClose
-          />
+          {shouldRenderDetailPanel && (
+            <Suspense fallback={<PokedexDetailSkeleton hasSeason={Boolean(championsSeasonId)} delayMs={0} />}>
+              <PokedexDetailPanel {...detailPanelProps} hideClose />
+            </Suspense>
+          )}
         </MobileDetailShell>
       ) : (
-      <div className={bodyClassName}>
-        {/* Left: Pokemon list — scrolls naturally with the page */}
-        <div className={`dex-list-panel shared-refresh-wrap${hasSelection ? " dex-list-panel-narrow" : ""}${isRefreshingList ? " is-refreshing" : ""}`}>
-          {showListRefreshPill && (
-            <div className="shared-refresh-pill" role="status" aria-live="polite">
-              <span className="pulse-dot" />
-              <span>更新列表…</span>
+        <div className={bodyClassName}>
+          {/* Left: Pokemon list — scrolls naturally with the page */}
+          <div
+            className={`dex-list-panel shared-refresh-wrap${hasSelection ? " dex-list-panel-narrow" : ""}${isRefreshingList ? " is-refreshing" : ""}`}
+            onPointerEnter={handleListPointerIntent}
+            onFocusCapture={handleListPointerIntent}
+          >
+            {showListRefreshPill && (
+              <div className="shared-refresh-pill" role="status" aria-live="polite">
+                <span className="pulse-dot" />
+                <span>更新列表…</span>
+              </div>
+            )}
+            <div className="shared-refresh-body">
+              {renderedViewMode === "card" ? (
+                <PokedexCardList
+                  displayList={displayList as PokemonCardSummary[]}
+                  loading={loading}
+                  hasSelection={hasSelection}
+                  selectedSlug={selectedSlug}
+                  onSelect={handleSelect}
+                  hasMore={hasMore}
+                  hasPrev={hasPrev}
+                  sentinelRef={sentinelRef}
+                  topSentinelRef={topSentinelRef}
+                  activeCardRef={activeCardRef}
+                />
+              ) : (
+                <PokedexTableList
+                  displayList={displayList as PokemonTableSummary[]}
+                  loading={loading}
+                  showSpeedLine={false}
+                  speedSortOrder={speedSortOrder}
+                  onSpeedSortToggle={handleSpeedSortToggle}
+                  onSelect={handleSelect}
+                  hasMore={hasMore}
+                  sentinelRef={sentinelRef}
+                />
+              )}
             </div>
-          )}
-          <div className="shared-refresh-body">
-          {renderedViewMode === "card" ? (
-            <PokedexCardList
-              displayList={displayList as PokemonCardSummary[]}
-              loading={loading}
-              hasSelection={hasSelection}
-              selectedSlug={selectedSlug}
-              onSelect={handleSelect}
-              hasMore={hasMore}
-              hasPrev={hasPrev}
-              sentinelRef={sentinelRef}
-              topSentinelRef={topSentinelRef}
-              activeCardRef={activeCardRef}
-            />
-          ) : (
-            <PokedexTableList
-              displayList={displayList as PokemonTableSummary[]}
-              loading={loading}
-              showSpeedLine={false}
-              speedSortOrder={speedSortOrder}
-              onSpeedSortToggle={handleSpeedSortToggle}
-              onSelect={handleSelect}
-              hasMore={hasMore}
-              sentinelRef={sentinelRef}
-            />
-          )}
           </div>
-        </div>
 
-        {/* Right: Bento Detail Workbench — single sticky scroll container */}
-        <PokedexDetailPanel
-          hasSelection={hasSelection}
-          detailRef={detailRef}
-          detail={detail}
-          detailLoading={detailLoading}
-          detailError={detailError}
-          onRetryDetail={handleRetryDetail}
-          initialFormId={resolvedInitialFormId}
-          detailGeneration={detailGeneration}
-          onDetailGenerationChange={setDetailGeneration}
-          onClose={handleClose}
-          championsSeasonId={championsSeasonId}
-          battleFormat={battleFormat}
-          usageData={usage}
-          usageLoading={usageLoading}
-          usageError={usageError}
-          usageSettledKey={usageSettledKey}
-          usageIsFallback={usageIsFallback}
-          onFormIdChange={handleFormIdChange}
-          onSelectPokemon={handleSelectPokemon}
-        />
-      </div>
+          {/* Right: Bento Detail Workbench — single sticky scroll container */}
+          {shouldRenderDetailPanel && (
+            <Suspense
+              fallback={
+                hasSelection ? (
+                  <div className="dex-detail-panel">
+                    <PokedexDetailSkeleton hasSeason={Boolean(championsSeasonId)} delayMs={0} />
+                  </div>
+                ) : null
+              }
+            >
+              <PokedexDetailPanel {...detailPanelProps} />
+            </Suspense>
+          )}
+        </div>
       )}
 
       {/* 回到顶部按钮 */}

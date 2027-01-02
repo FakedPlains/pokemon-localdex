@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { unifiedApi } from "../../utils/api.js";
+import { unifiedApi } from "../../utils/api.ts";
 
 function usePokemonDetail(pokemonId) {
   const [detail, setDetail] = useState(null);

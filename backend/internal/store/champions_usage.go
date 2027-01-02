@@ -145,7 +145,9 @@ func (s *Store) FindChampionsUsagePokemon(ctx context.Context, seasonID int, for
 		tx = tx.Where("pokemon_id = ?", pokemonID)
 	}
 	var usage ChampionsUsagePokemonModel
-	err := tx.First(&usage).Error
+	// Order deterministically by rank ASC, form_id ASC so unscoped (formID == nil) lookups
+	// for multi-form species always resolve to the top-ranked form instead of PK insertion order.
+	err := tx.Order("rank ASC, form_id ASC").First(&usage).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

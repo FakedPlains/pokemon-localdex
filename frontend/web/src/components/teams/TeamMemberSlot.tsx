@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NATURE_EFFECTS, STAT_KEYS, STAT_LABELS_COMPACT } from "@pokemon-localdex/store-types/constants";
 import TypeChip from "../TypeChip.tsx";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import ExternalImage from "../ExternalImage.tsx";
 import { calculateFinalStat } from "../../utils/statCalcModel";
 import { BOX_DRAG_MIME } from "../box/BoxDrawer";
 import type { HydratedPokemonConfig } from "../../utils/entityHydration.ts";
@@ -265,16 +265,17 @@ export default function TeamMemberSlot({
         <div className="tm-visual-col" onClick={() => onEditMember(slot, member)}>
           <div className="tm-avatar">
             {imgUrl ? (
-              <img src={proxyImageUrl(imgUrl)} alt={member.nameZh || ""} />
+              <ExternalImage src={imgUrl} alt={member.nameZh || ""} fallbackClassName="tm-avatar-empty" />
             ) : (
               <span className="tm-avatar-empty">?</span>
             )}
             {member.itemImageUrl && (
-              <img
+              <ExternalImage
                 className="tm-item-badge"
-                src={proxyImageUrl(member.itemImageUrl)}
+                src={member.itemImageUrl}
                 alt={member.itemName || ""}
                 title={member.itemName || ""}
+                fallbackText=""
               />
             )}
             {member.isShiny && <span className="tm-shiny-badge" title="异色">✦</span>}

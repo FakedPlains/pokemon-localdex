@@ -565,6 +565,7 @@
 
 /* ── Master-Detail Body ── */
 .dex-body {
+  position: relative;
   display: flex;
   gap: 18px;
   align-items: flex-start;
@@ -575,12 +576,24 @@
 }
 
 /* ── Left: List Panel ── */
+/* Avoid animating flex/max-width here: per-frame width changes force both the 54+ card list
+   and the right Bento detail panel to reflow on every animation frame. Snap layout once and
+   animate compositor-only transform/opacity instead. */
 .dex-list-panel {
   padding: 0;
   flex: 1 1 100%;
   min-width: 0;
-  transition: flex 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-              max-width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes dex-list-split-enter {
+  from {
+    opacity: 0.78;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .dex-list-panel-narrow {
@@ -588,16 +601,15 @@
   max-width: 280px;
   min-width: 0;
   overflow-x: hidden;
+  animation: dex-list-split-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   /* no overflow-y: auto — scrolls with the page */
 }
 
 .dex-list {
-display: grid;
-grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
-gap: 14px;
-padding: 6px 16px 20px;
-transition: gap 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: 14px;
+  padding: 6px 16px 20px;
 }
 
 /* When detail is open, switch to compact single-column list */
@@ -633,14 +645,14 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   box-shadow: var(--shadow-sm);
   backdrop-filter: var(--blur-sm);
   -webkit-backdrop-filter: var(--blur-sm);
-  /* Smooth morph transition for all shape properties */
-  transition: padding 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              gap 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              border-radius 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              border-color 0.3s ease,
-              background 0.3s ease,
-              box-shadow 0.3s ease,
-              transform 0.2s ease;
+  /* Skip layout/paint/backdrop-filter work for off-screen cards during split-view switches. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 192px;
+  /* Only transition cheap hover/active visual properties; layout switches settle in one pass. */
+  transition: border-color 180ms ease,
+              background-color 180ms ease,
+              box-shadow 180ms ease,
+              transform 180ms ease;
 }
 
 .dex-item:hover {
@@ -664,6 +676,7 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+  contain-intrinsic-size: auto 68px;
 }
 
 .dex-item-compact:hover {
@@ -746,10 +759,7 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   border-radius: 50%;
   background: rgba(var(--type-rgb), 0.08);
   position: relative;
-  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              height 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              border-radius 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              background 0.3s ease;
+  transition: background-color 180ms ease;
 }
 
 .dex-item-img img {
@@ -776,7 +786,6 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   font-size: 28px;
   color: var(--muted);
   opacity: 0.4;
-  transition: font-size 0.3s ease;
 }
 
 .dex-item-compact .dex-card-placeholder {
@@ -792,7 +801,6 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   min-width: 0;
   width: 100%;
   margin-top: 8px;
-  transition: align-items 0.3s ease;
 }
 
 .dex-item-compact .dex-item-info {
@@ -880,7 +888,6 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   justify-content: center;
   flex-shrink: 0;
   margin-top: 2px;
-  transition: gap 0.3s ease;
 }
 
 .dex-item-compact .dex-item-types {
@@ -899,6 +906,7 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   .dex-item:not(.dex-item-compact) {
     gap: 7px;
     padding: 20px 12px 18px;
+    contain-intrinsic-size: auto 212px;
   }
 
   .dex-item:not(.dex-item-compact) .dex-item-img {
@@ -958,6 +966,7 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   .dex-item-compact {
     gap: 10px;
     padding: 11px 12px;
+    contain-intrinsic-size: auto 78px;
   }
 
   .dex-item-compact .dex-item-numbers {
@@ -994,6 +1003,12 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 
   .dex-item-compact .dex-item-types {
     gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dex-list-panel-narrow {
+    animation: none;
   }
 }
 
@@ -1054,7 +1069,64 @@ padding 0.35s cubic-bezier(0.22, 1, 0.36, 1);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+}
+
+.drawer-img-frame {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+}
+
+.drawer-img-frame.is-shiny img {
+  box-shadow:
+    0 0 0 1.5px rgba(245, 158, 11, 0.48),
+    0 6px 20px rgba(245, 158, 11, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.drawer-shiny-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  color: var(--muted);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition: transform 160ms ease, background-color 160ms ease, color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.drawer-shiny-btn:hover {
+  background: rgba(255, 255, 255, 0.96);
+  color: #d97706;
+  border-color: rgba(245, 158, 11, 0.35);
+  transform: scale(1.06);
+  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.18);
+}
+
+.drawer-shiny-btn.is-active {
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.95), rgba(253, 230, 138, 0.9));
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #b45309;
+  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.32);
+}
+
+.drawer-shiny-icon {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  display: block;
 }
 
 .drawer-img-inner img {

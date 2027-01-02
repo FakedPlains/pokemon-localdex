@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { STAT_KEYS, natureNameToId } from "@pokemon-localdex/store-types/constants";
 import type { PokemonUsageData, QuickDamageSelfOverrides } from "@pokemon-localdex/store-types";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
+import { computeStatVariantDiff, getPokemonPreviewImage } from "../../utils/helpers.ts";
 import { createTeamMemberSnapshot, saveBoxConfig, saveTeam } from "../../utils/teamStorage.js";
 import { flyPokemonToBox } from "../../utils/boxFly.ts";
 import { primeEntityCache } from "../../utils/entityHydration.ts";
@@ -41,13 +41,18 @@ export interface BattleLoadout {
 export interface StatApplyPreset {
   nature?: string;
   sps?: Record<string, number>;
+  /** Partial SP/EV/IV patches (e.g. one-click speed tuning) that preserve other stats */
+  spsPatch?: Partial<Record<string, number>>;
+  evsPatch?: Partial<Record<string, number>>;
+  ivsPatch?: Partial<Record<string, number>>;
+  /** When true, stay on current statMode instead of switching to Champions */
+  preserveMode?: boolean;
   nonce?: number;
 }
 
 interface UseStatsWorkbenchOptions {
   detail: PokemonDetail;
   display: DisplayVariant;
-  onDetailGenerationChange: (gen: string) => void;
   championsSeasonId: string;
   battleFormat: "double" | "single";
   usageData: PokemonUsageData | null;
@@ -58,7 +63,6 @@ interface UseStatsWorkbenchOptions {
 export function useStatsWorkbench({
   detail,
   display,
-  onDetailGenerationChange,
   championsSeasonId,
   battleFormat,
   usageData,
@@ -83,7 +87,7 @@ export function useStatsWorkbench({
   }, [resetKey, resetPreview]);
 
   useEffect(() => {
-    if (applyPreset) setStatMode("champions");
+    if (applyPreset && !applyPreset.preserveMode) setStatMode("champions");
   }, [applyPreset]);
 
   useEffect(() => {
@@ -306,59 +310,51 @@ export function useStatsWorkbench({
   const statVariants = useMemo(() => display.form?.statVariants || [], [display.form?.statVariants]);
   const hasStatVariants = statVariants.length > 1;
 
-  const variantButtons = useMemo(() => {
-    if (!hasStatVariants) return [];
-    return statVariants.map((v, i) => {
-      const gs = v.generationStart;
-      const ge = v.generationEnd;
-      let label: string;
-      if (gs && ge) label = gs === ge ? `第 ${gs} 世代` : `第 ${gs}–${ge} 世代`;
-      else if (gs) label = ge === undefined ? `第 ${gs} 世代起` : `第 ${gs}–${ge} 世代`;
-      else if (ge) label = `第 ${ge} 世代及之前`;
-      else label = `变体 ${i + 1}`;
-      return { ...v, label, index: i };
-    });
-  }, [statVariants, hasStatVariants]);
-
-  const activeVariantIndex = useMemo(() => {
+  const activeStatVariantIndex = useMemo(() => {
     if (!hasStatVariants) return -1;
     const gen = display.generation;
-    if (gen === undefined) return statVariants.length - 1;
+    const ver = (display.gameVersionCode || "").trim();
+    const latestMainlineIdx = (() => {
+      let idx = -1;
+      let maxGen = -1;
+      for (let i = 0; i < statVariants.length; i++) {
+        const v = statVariants[i];
+        if (!v.gameVersionCode && v.generation < 99 && v.generation >= maxGen) {
+          maxGen = v.generation;
+          idx = i;
+        }
+      }
+      return idx >= 0 ? idx : statVariants.length - 1;
+    })();
+    if (ver) {
+      const exactIdx = statVariants.findIndex(
+        (v) => (v.gameVersionCode || "").trim() === ver && (gen === undefined || v.generation === gen),
+      );
+      if (exactIdx >= 0) return exactIdx;
+      const verIdx = statVariants.findIndex((v) => (v.gameVersionCode || "").trim() === ver);
+      if (verIdx >= 0) return verIdx;
+    }
+    if (gen === undefined) return latestMainlineIdx;
+    if (gen === 99) {
+      const champIdx = statVariants.findIndex((v) => v.generation === 99);
+      return champIdx >= 0 ? champIdx : latestMainlineIdx;
+    }
+    let bestIdx = -1;
+    let bestGen = -1;
     for (let i = 0; i < statVariants.length; i++) {
       const v = statVariants[i];
-      const gs = v.generationStart;
-      const ge = v.generationEnd;
-      if (gs && ge && gen >= gs && gen <= ge) return i;
-      if (gs && !ge && gen >= gs) return i;
-      if (!gs && ge && gen <= ge) return i;
-      if (!gs && !ge) return i;
+      if (!v.gameVersionCode && v.generation < 99 && v.generation <= gen && v.generation >= bestGen) {
+        bestGen = v.generation;
+        bestIdx = i;
+      }
     }
-    return statVariants.length - 1;
-  }, [statVariants, hasStatVariants, display.generation]);
+    return bestIdx >= 0 ? bestIdx : latestMainlineIdx;
+  }, [statVariants, hasStatVariants, display.generation, display.gameVersionCode]);
 
-  const handleVariantClick = useCallback((variant: { generationStart?: number; generationEnd?: number }) => {
-    const targetGen = variant.generationStart || variant.generationEnd || 9;
-    onDetailGenerationChange(String(targetGen));
-  }, [onDetailGenerationChange]);
-
-  const diffStats = useMemo(() => {
-    if (!hasStatVariants || activeVariantIndex < 0) return null;
-    const otherIndex = activeVariantIndex === statVariants.length - 1
-      ? activeVariantIndex - 1
-      : activeVariantIndex + 1;
-    if (otherIndex < 0 || otherIndex >= statVariants.length) return null;
-    const current = statVariants[activeVariantIndex]?.baseStats;
-    const other = statVariants[otherIndex]?.baseStats;
-    if (!current || !other) return null;
-    const diff: Record<string, number> = {};
-    let hasDiff = false;
-    for (const key of STAT_KEYS) {
-      const d = (current[key] || 0) - (other[key] || 0);
-      diff[key] = d;
-      if (d !== 0) hasDiff = true;
-    }
-    return hasDiff ? diff : null;
-  }, [statVariants, activeVariantIndex, hasStatVariants]);
+  const diffStats = useMemo(
+    () => (hasStatVariants ? computeStatVariantDiff(statVariants, activeStatVariantIndex) : null),
+    [statVariants, activeStatVariantIndex, hasStatVariants],
+  );
 
   return {
     stats,
@@ -378,10 +374,6 @@ export function useStatsWorkbench({
     openFullCalculator,
     handleAddToBox,
     handleAddToTeam,
-    hasStatVariants,
-    variantButtons,
-    activeVariantIndex,
-    handleVariantClick,
     diffStats,
   };
 }

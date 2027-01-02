@@ -13,11 +13,11 @@
 - **未知路由**：HTTP `200`，统一错误信封 `{"code":40400,"msg":"接口不存在","data":null}`。
 - **CORS**：`ALLOWED_ORIGINS` 逗号分隔，默认 `*`。允许方法 `GET, HEAD, POST, DELETE, OPTIONS`。
 - **Gzip**：全局开启；排除图片后缀与 `/image-proxy`、`/api/image-proxy`。
-- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300`。`/health`、`POST /battle/damage`、`POST /battle/damage/quick`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
-- **请求体与分页保护**：`POST` / `PUT` / `PATCH` 请求体大小上限 `2 MiB`（超限返回 HTTP `200` + `code: 41300`）；所有列表接口显式传入的 `limit` 钳制在 `1..200`，负 `offset` 钳制为 `0`（未传 `limit` 仍按既有契约返回当前筛选下的全部行）；`POST /resolve-names` 每类数组上限 `200` 条。
+- **只读缓存**：走 `respondReadOK` 的 GET 返回 `Cache-Control: public, max-age=300, stale-while-revalidate=3600`。`/health`、`POST /battle/damage`、`POST /battle/damage/quick`、`POST /resolve-names` 不带该头。图片代理单独使用 30 天 immutable 缓存。
+- **请求体与分页保护**：`POST` / `PUT` / `PATCH` 请求体大小上限 `2 MiB`（超限返回 HTTP `200` + `code: 41300`）；目录与反查列表接口（`/pokemon*`、`/moves`、`/abilities`、`/items`、`/moves/:id/pokemon`、`/abilities/:id/pokemon`）省略 `limit` 时默认 `40` 并钳制在 `1..200`，负 `offset` 钳制为 `0`；单物种单世代招式表 `/pokemon/:id/learnset` 允许省略 `limit` 拉取完整招式表（显式传入时钳制在 `1..500`）；`POST /resolve-names` 每类数组上限 `200` 条。
 - **零值省略**：带 `omitempty` 的字段在零值时不出现。文档里的示例展示有值形态。
 - **资源定位**：宝可梦、招式、特性、道具的详情 `:id` 接受正整数主键或精确中文名 `name_zh`。列表定位接口（`/position`、反查）的 `:id` 必须是正整数。
-- **非法 query 整数**：无法解析的数字 query 视为未传（回落默认值），不返回错误。
+- **入参强校验**：所有 query / path / JSON body 参数在 Handler 层统一校验（正整数 ID、世代编号 `1..20` 或 `99`、查询串上限 100 字符、枚举白名单及合法整数分页），非法输入一律返回 HTTP `200` + `code: 40000`。
 
 ### 1.1 统一响应信封与业务码（ARCH-08）
 
@@ -41,6 +41,7 @@
 | `40400` | 未知路由 | 仅用于 `NoRoute` 未匹配路径 |
 | `41300` | 请求体过大 | 请求体超过 `2 MiB` |
 | `42200` | 业务异常 | 伤害计算规则/实体解析失败等业务层错误 |
+| `42900` | 请求过于频繁 | 每 IP 限流触发（如 `/battle/damage`、`/battle/damage/quick`） |
 | `50000` | 系统异常 | 内部/数据库错误，服务端记日志，对外固定 `"服务内部异常，请稍后重试"` |
 | `50300` | 依赖不可用/超时 | 计算超时或请求取消 |
 
@@ -104,6 +105,7 @@
 | | `GET /pokemon/:id/usage/history` | `PokemonUsageRankHistoryData` \| `null` |
 | Champions | `GET /champions/seasons` | `{ list: ChampionsSeasonSummary[] }` |
 | | `GET /champions/seasons/:id/rules` | `ChampionsSeasonRules` \| `null` |
+| | `GET /champions/seasons/:id/speed-meta` | `{ list: ChampionsSpeedMetaEntry[] }` |
 | 招式 | `GET /moves` | `{ list: MoveSummary[], offset?, limit?, hasMore? }` |
 | | `GET /moves/:id` | `MoveEntry` \| `null` |
 | | `GET /moves/:id/position` | `{ position }` \| `null` |
@@ -149,16 +151,16 @@
 
 | 参数 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `view` | string | `card` | `card` 或 `table`。仅 `table` 返回特性与种族值 |
-| `q` | string | | 名称模糊搜索 |
+| `view` | string | `card` | 白名单 `card` 或 `table`（非法值返回 `code: 40000`）。仅 `table` 返回特性与种族值 |
+| `q` | string | | 名称模糊搜索（上限 100 字符，超长返回 `code: 40000`） |
 | `type` | string | | 属性，逗号分隔，如 `火,飞行` |
-| `generation` | number | | 初登场世代 |
-| `seasonId` | number | | Champions 赛季主键，筛选该赛季可用池 |
-| `format` | string | | 仅 `single` / `double` 生效，配合 `seasonId` |
-| `sort` | string | `dex` | `dex`（图鉴编号）、`usage`（须有 `seasonId`）或 `speed` / `spe` |
-| `order` | string | 依 `sort` 而定 | `asc` 或 `desc`。`dex` / `usage` 默认 `asc`，`speed` 默认 `desc` |
-| `limit` | number | | 传入后才返回分页字段 |
-| `offset` | number | `0` | |
+| `generation` | number | | 初登场世代（`1..20` 或 `99`；非法非空值返回 `code: 40000`） |
+| `seasonId` | number / `"latest"` | | Champions 赛季主键或 `"latest"`（自动解析当前活跃赛季；库中无赛季时平滑降级为 `sort=dex`）；非法非空值返回 `code: 40000` |
+| `format` | string | | 白名单 `single` / `double`（配合 `seasonId`；非法非空值返回 `code: 40000`） |
+| `sort` | string | `dex` | 白名单 `dex` / `id`、`usage`（须有 `seasonId`）或 `speed` / `spe`（非法非空值返回 `code: 40000`） |
+| `order` | string | 依 `sort` 而定 | 白名单 `asc` 或 `desc`（非法非空值返回 `code: 40000`）。`dex` / `usage` 默认 `asc`，`speed` 默认 `desc` |
+| `limit` | number | | 须为整数（非法值返回 `code: 40000`）；传入后才返回分页字段并按上限钳制 |
+| `offset` | number | `0` | 须为整数（非法值返回 `code: 40000`）；负数钳制为 `0` |
 
 `sort=usage` 时列表变为**形态级排行**，条目带 `formId`、`formType`、`formName`、`usageRank`、`usageRankChange`。`usageRankChange = 上一快照名次 - 当前名次`，**大于 0 表示排名上升**。
 
@@ -259,6 +261,10 @@
 | `nameEn` | string? | |
 | `isDefault` | boolean | |
 | `sortOrder` | number | |
+| `category` | string? | 形态分类 |
+| `heightM` | number? | 形态身高（米） |
+| `weightKg` | number? | 形态体重（千克；超极巨化未知体重省略） |
+| `introducedGeneration` | number? | 形态初登场世代 |
 | `primaryType` / `secondaryType` | string? | |
 | `abilities` | FormAbilityItem[] | 见下 |
 | `baseStats` | StatBlock? | |
@@ -270,7 +276,7 @@
 
 **FormAbilityItem**：`nameZh`、`isHidden`、`abilityId?`、`description?`。
 
-**FormStatVariant / FormTypeVariant / FormAbilityVariant**：`generationStart?`、`generationEnd?`（空表示持续到最新），以及对应的 `baseStats` / `primaryType`+`secondaryType` / `abilities`。
+**FormStatVariant / FormTypeVariant / FormAbilityVariant**：`generation`（生效起始世代：`0`=默认基准、`1..N`=主系列第 N 世代起、`99`=Champions）、`gameVersionCode?`（空串省略，非空如 `CHAMP`/`ZA` 表示版本专属覆盖），以及对应的 `baseStats` / `primaryType`+`secondaryType` / `abilities`。
 
 **RequiredItemInfo**：`id`（字符串）、`nameZh`、`imageUrl?`。
 
@@ -380,6 +386,7 @@
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
+| `formId` | number? | 该条使用率记录对应的形态主键 `pokemon_forms.id`（不传 `formId` 查物种时按 `rank ASC, form_id ASC` 确定性返回最高排名形态） |
 | `rank` | number | 当前名次 |
 | `previousRank` | number? | 上一快照名次 |
 | `rankChange` | number? | `previousRank - rank`，大于 0 表示上升 |
@@ -463,6 +470,35 @@
 | `400` | `Invalid season ID` |
 | `404` | `Season not found` |
 
+### 3.12 `GET /champions/seasons/:id/speed-meta`
+
+批量聚合指定 Champions 赛季热门排位宝可梦（形态级）的真实速度分布画像，供详情页速度线联动对比使用（服务端 5 分钟 TTL 内存缓存 + `singleflight` + HTTP 300s 缓存）。
+
+`:id` 为正整数赛季主键。
+
+**Query**
+
+| 参数 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `format` | string | `double` | 仅支持 `double` 或 `single` |
+| `limit` | number | `50` | 返回条数，正整数，最大钳制为 `100` |
+
+**`data.list[]`：ChampionsSpeedMetaEntry**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `pokemonId` / `formId` / `dexNumber` | number | 物种与形态主键、图鉴号 |
+| `nameZh` / `formName?` / `imageUrl?` | string | 展示名与形态官图 |
+| `usageRank` / `baseSpe` | number | 赛季使用率排名、速度种族值 |
+| `topNature?` / `topNatureSpeDir` | string | #1 性格名及速度方向（`up` / `neutral` / `down`） |
+| `plusNaturePct` / `neutralNaturePct` / `minusNaturePct` | number | 加速 / 中性 / 减速性格总占比（%） |
+| `topSpreads` | `{ spe, usage }[]` | 按速度 SP 合并聚合后的前 3 常见速度投入与占比（%） |
+| `scarfPct?` / `boosterPct?` / `ironBallPct?` | number | 讲究围巾 / 驱劲能量 / 铁球系减速道具使用率（%，绑定 Mega/原始道具形态自动归零） |
+| `speedAbilities?` | `{ nameZh, usage }[]` | 常见提速/降速特性（叶绿素、悠游自如、古代活性等）及占比（%）；切至 Mega/原始形态时取目标形态真实特性 |
+| `resolvedItemName?` / `itemUsagePct?` / `isSecondaryForm?` | string / number / boolean | 当 #1 道具匹配 Mega/原始形态时主条目直接切换为对应形态；非 #1 道具匹配且使用率 `>= 30%` 时额外拆分出次高频形态条目（`isSecondaryForm: true`） |
+
+无该赛季使用率数据时返回 `code: 0, data: { list: [] }`；非法参数返回 `code: 40000`。
+
 ---
 
 ## 四、招式、特性、道具、场地
@@ -476,6 +512,8 @@
 ### 4.2 `GET /moves/:id`
 
 `:id` 为数字 ID 或中文名。`data` 为 **MoveEntry** = MoveSummary + `effectDetail?` + `generations: GenerationRecord[]` + `source?`。
+
+其中 `GenerationRecord`（招式/特性/道具/场地效果共用）包含：`generation`、`gameVersionCode?`、`gameVersionName?`、`description?`（多行纯文本摘要）、`notes?`、`versionExclusive?`、`structured?`（仅在变更包含表格或折叠历史时返回的 `{ blocks: GenerationContentBlock[] }`，支持 `text` / `list` / `kv` / `table` / `collapsible` 五种语义块）。
 
 未找到：`404` `Move not found`。
 
@@ -527,16 +565,15 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 ### 4.12 `GET /field-effects`
 
-**Query**：`kind`（可选整数）、`q`（可选，按中/英/日名与描述模糊搜索）。不传则返回全部。
+**Query**：`kind`（可选整数 `1..5`）、`q`（可选，上限 100 字符，按中/英/日名与描述模糊搜索）。不传则返回全部。
 
 | `kind` | 含义 |
 | --- | --- |
 | `1` | 天气 |
 | `2` | 场地 |
-| `3` | 空间 |
-| `4` | 障碍 |
-| `5` | 壁障 |
-| `6` | 阵营状态 |
+| `3` | 异常状态 |
+| `4` | 场侧效果 |
+| `5` | 全场效果 |
 
 **FieldEffectSummary**：`id`、`kind`、`key`、`nameZh`、`nameEn?`、`nameJa?`、`description?`、`introducedGeneration?`、`maxTurns?`、`maxLayers?`。无分页信封以外的字段，始终 `{ "data": [...] }`。
 
@@ -625,7 +662,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `breakdown.stab` | boolean | |
 | `breakdown.factors` | DamageFactor[] | `name` `effect` `value?` `category` |
 
-错误信封均为 HTTP `200`：非 JSON/参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；未找到实体或引擎业务异常 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
+错误信封均为 HTTP `200`：非 JSON/参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；未找到实体或引擎业务异常 `code: 42200`；触发每 IP 限流（默认 10 req/s，`BATTLE_DAMAGE_RATE_LIMIT` 可配）`code: 42900`；系统异常 `code: 50000`；单次计算超时（5s）/取消 `code: 50300`。
 
 ### 5.1.1 `POST /battle/damage/quick`
 
@@ -652,7 +689,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 | `summary` | string | 顶部汇总文案 |
 | `counts` | QuickDamageSummaryCounts | `ohko` / `probable` / `two`（进攻）或 `fatal` / `risk` / `safe`（防守） |
 
-错误信封均为 HTTP `200`：参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；无可用对手/未配置招式/引擎业务错误 `code: 42200`；系统异常 `code: 50000`；超时/取消 `code: 50300`。
+错误信封均为 HTTP `200`：参数校验失败 `code: 40000`；请求体超 `2 MiB` `code: 41300`；无可用对手/未配置招式/引擎业务错误 `code: 42200`；触发每 IP 限流（默认 2 req/s，`BATTLE_QUICK_RATE_LIMIT` 可配）`code: 42900`；系统异常 `code: 50000`；速算超时（12s）/取消 `code: 50300`。
 
 ### 5.2 `POST /resolve-names`
 
@@ -682,7 +719,7 @@ Query：`q`、`category`。成功 `{ "data": { "position": N } }`。`400` `Inval
 
 **Query**：`url`（必填，原始图片 URL，需 URL 编码）。
 
-约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅允许与协议匹配的默认端口（`http` 仅空/`:80`，`https` 仅空/`:443`）；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`。代理会将合法 URL 规范化为统一 `https` + 小写无端口主机，并剥离 query 与 fragment（消除 `http`/`https`、大小写与随机 `?v=...` 造成的重复缓存与缓存穿透 DoS）；按客户端真实 IP 做有界 O(1) LRU 令牌桶限流（默认 30 req/s，突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配；反向代理信任边界由 `TRUSTED_PROXIES` 控制，默认不信任伪造 `X-Forwarded-For`，超限返回 `429`）。上游回源受全局并发信号量限制（默认 `6`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），同 URL 单飞协程脱离单个调用方 `ctx`（仅全员取消排队时提前放弃，避免首请求取消连坐等待者）；前置拦截超大 `Content-Length`（> 10 MiB）与前 512 字节二进制魔数校验（仅允许安全位图 `image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`，拒绝 `image/svg+xml` 与伪造 `Content-Type`），开启磁盘缓存时直接流式写入同卷临时文件并原子落盘，所有响应统一流式输出。磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配），命中时按 1 小时节流异步刷新 `mtime` 实现伪 LRU，超限时淘汰最久未用文件至 80% 水位并清理超时孤立 `.tmp-*`；对确定性上游 `404`/`410` 提供有界内存负缓存（上限 2048 条、TTL 5 分钟，严禁落盘）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体。
+约束：长度 ≤ 2048；仅 `http`/`https`；禁止 userinfo；端口仅允许与协议匹配的默认端口（`http` 仅空/`:80`，`https` 仅空/`:443`）；主机必须属于 `s1.52poke.com`、`s2.52poke.com`、`media.52poke.com`、`wiki.52poke.com`，且默认上游 `http.Transport` 通过自定义 `DialContext` 在建连前解析并拦截回环、私网、链路本地、多播、未指定及 CGNAT 地址（防 DNS Rebinding SSRF）。代理会将合法 URL 规范化为统一 `https` + 小写无端口主机，并剥离 query 与 fragment（消除 `http`/`https`、大小写与随机 `?v=...` 造成的重复缓存与缓存穿透 DoS）；按客户端真实 IP 做有界 O(1) LRU 分层令牌桶限流（冷图回源未命中走严格桶，默认 30 req/s、突发 60，`IMAGE_PROXY_RATE_LIMIT` 可配；磁盘/负缓存命中走 4× 宽松桶，默认 120 req/s、突发 240，避免冷 CDN 节点回源已落盘图片时误触 429；反向代理信任边界由 `TRUSTED_PROXIES` 控制，默认不信任伪造 `X-Forwarded-For`，超限返回 `429`）。上游回源受全局并发信号量限制（默认 `16`，`IMAGE_PROXY_MAX_CONCURRENCY` 可配），同 URL 单飞协程脱离单个调用方 `ctx`（仅全员取消排队时提前放弃，避免首请求取消连坐等待者）；前置拦截超大 `Content-Length`（> 10 MiB）与前 512 字节二进制魔数校验（仅允许安全位图 `image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/avif`，拒绝 `image/svg+xml` 与伪造 `Content-Type`），开启磁盘缓存时直接流式写入同卷临时文件并原子落盘，所有响应统一流式输出。磁盘缓存默认上限 `256 MiB`（`IMAGE_CACHE_MAX_MB` 可配），命中时按 1 小时节流异步刷新 `mtime` 实现伪 LRU，超限时淘汰最久未用文件至 80% 水位并清理超时孤立 `.tmp-*`；对确定性上游 `404`/`410` 提供有界内存负缓存（上限 2048 条、TTL 5 分钟，严禁落盘）；命中磁盘缓存时 `If-None-Match`（支持弱 ETag `W/"..."` 与逗号多值，返 `304`）与 `HEAD` 直接短路不读文件主体。
 
 成功：响应体为图片字节（HEAD 无 body）。响应头：
 

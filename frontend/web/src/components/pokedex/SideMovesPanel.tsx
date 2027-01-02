@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LEARN_METHOD_LABELS } from "@pokemon-localdex/store-types/constants";
 import type { LearnsetMeta, LearnsetRecord, PokemonUsageMove } from "@pokemon-localdex/store-types";
-import { describeLearnsetEntry } from "../../utils/helpers.js";
-import { getCachedApiData, unifiedApi, type ListData } from "../../utils/api.js";
+import { describeLearnsetEntry, parseGenerationSelection } from "../../utils/helpers.ts";
+import { getCachedApiData, unifiedApi, type ListData } from "../../utils/api.ts";
 import { useDelayedLoading } from "../../hooks/useDelayedLoading.ts";
 import {
   dedupeLearnsetByMove,
@@ -11,7 +11,7 @@ import {
   sortLearnsetByUsage,
   type LearnsetMoveWithUsage,
 } from "../../utils/usageLearnset.ts";
-import TypeChip from "../TypeChip.jsx";
+import TypeChip from "../TypeChip.tsx";
 import CategoryChip from "../CategoryChip.tsx";
 import CustomSelect from "../CustomSelect.jsx";
 import { SideMovesSkeleton } from "../Skeleton.tsx";
@@ -94,7 +94,7 @@ export default function SideMovesPanel({
   }, [pokemonId, championsSeasonSelected, genOptions, detailGeneration, onDetailGenerationChange]);
 
   const activeGen = useMemo(() => {
-    const requested = Number(detailGeneration || 0);
+    const { generation: requested } = parseGenerationSelection(detailGeneration);
     if (requested && genOptions.includes(requested)) return requested;
     if (championsSeasonSelected && genOptions.includes(99)) return 99;
     const normal = genOptions.filter((g) => g !== 99);
@@ -255,7 +255,7 @@ export default function SideMovesPanel({
       )}
 
       {isInitialMovesLoading ? (
-        <SideMovesSkeleton />
+        <SideMovesSkeleton delayMs={180} />
       ) : visibleMoves.length === 0 ? (
         <p className="muted dex-side-moves-empty">没有匹配的招式。</p>
       ) : (

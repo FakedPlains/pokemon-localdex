@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { resolvePokemonDisplayVariant } from "../../utils/helpers.js";
-import { getCachedApiData, unifiedApi, type ListData } from "../../utils/api.js";
+import { buildFormGenerationSwitcher, resolvePokemonDisplayVariant } from "../../utils/helpers.ts";
+import { getCachedApiData, unifiedApi, type ListData } from "../../utils/api.ts";
 import { proxyImageUrl } from "../../utils/imageProxy.ts";
-import { formatUsagePercent, pickDamagingUsageMoves } from "../../utils/usageLearnset.ts";
+import { pickDamagingUsageMoves } from "../../utils/usageLearnset.ts";
 import { buildUsageKey } from "../../hooks/usePokemonUsage.ts";
 import { usePokemonTheme } from "../../hooks/usePokemonTheme.ts";
-import TypeChip from "../TypeChip.jsx";
-import WikiLink from "../WikiLink.jsx";
-import DrawerImage, { resolveDrawerImageAsset } from "./DrawerImage.jsx";
-import MetaPill from "./MetaPill.jsx";
+import { resolveDrawerImageAsset } from "./DrawerImage.jsx";
+import PokedexHeroCard from "./PokedexHeroCard.tsx";
 import UsageRankPanel from "./UsageRankPanel";
 import SideMovesPanel, { type SideMoveEquipPayload } from "./SideMovesPanel";
 import StatsTab, {
   TypeCoverageSummary,
   type BattleLoadout,
+  type SpeedTuneApplyPayload,
   type StatApplyPreset,
 } from "./StatsTab";
 import EvolutionTab from "./EvolutionTab.jsx";
+import { findFormByTopItem } from "./formUtils";
 import type { PokemonUsageData, PokemonUsageItem } from "@pokemon-localdex/store-types";
 import type { PokemonDetail, DisplayVariant } from "./types";
 
@@ -32,6 +32,8 @@ interface DrawerContentProps {
   usageError?: string | null;
   usageSettledKey?: string;
   usageIsFallback?: boolean;
+  usageProvisional?: boolean;
+  usageFallbackFormId?: number | null;
   onFormIdChange?: (formId: number | null) => void;
   onSelectPokemon?: (pokemonId: number, formId?: number) => void;
 }
@@ -59,11 +61,18 @@ export default function DrawerContent({
   usageError = null,
   usageSettledKey = "",
   usageIsFallback = false,
+  usageProvisional = false,
+  usageFallbackFormId = null,
   onFormIdChange,
   onSelectPokemon,
 }: DrawerContentProps) {
   const [imageMode, setImageMode] = useState("official");
-  const [detailForm, setDetailForm] = useState<number | null>(null);
+  // Scope form selection to `pokemonId` so switching Pokémon uses the new `initialFormId`
+  // synchronously on the very first paint without a 1-frame fallback to base form.
+  const [formSelection, setFormSelection] = useState<{ pokemonId: number; formId: number | null }>({
+    pokemonId: detail.id,
+    formId: initialFormId ?? null,
+  });
   const [evolutionChain, setEvolutionChain] = useState<unknown[] | null>(null);
   const [evolutionLoading, setEvolutionLoading] = useState(false);
 
@@ -71,18 +80,22 @@ export default function DrawerContent({
   const [applyPreset, setApplyPreset] = useState<StatApplyPreset | null>(null);
   const presetNonceRef = useRef(0);
   const autoFilledKeyRef = useRef<string>("");
+  // Tracks (pokemonId, seasonId, format) where item-driven form selection already ran
+  // or the user manually picked a form, so switching back to base form is never overridden.
+  const autoItemFormKeyRef = useRef<string>("");
 
   const pokemonId = detail.id;
   const hasSeason = Boolean(championsSeasonId);
+  const autoItemFormKey = hasSeason ? `${pokemonId}:${championsSeasonId}:${battleFormat}` : "";
+
+  const detailForm = formSelection.pokemonId === pokemonId
+    ? formSelection.formId
+    : (initialFormId ?? null);
 
   useEffect(() => {
     setImageMode("official");
-    setDetailForm(initialFormId ?? null);
-  }, [detail]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (initialFormId != null) setDetailForm(initialFormId);
-  }, [initialFormId]);
+    setFormSelection({ pokemonId: detail.id, formId: initialFormId ?? null });
+  }, [detail.id, initialFormId]);
 
   useEffect(() => {
     const evoPath = `/pokemon/${pokemonId}/evolution`;
@@ -114,6 +127,11 @@ export default function DrawerContent({
     [detail, detailGeneration, detailForm],
   );
 
+  const genSwitcher = useMemo(
+    () => buildFormGenerationSwitcher(display.form, display.generation, display.gameVersionCode),
+    [display.form, display.generation, display.gameVersionCode],
+  );
+
   const currentFormId = display.form?.id ?? null;
   const defaultFormId = useMemo(
     () => detail.forms?.find((f) => f.isDefault)?.id ?? detail.forms?.[0]?.id ?? null,
@@ -125,17 +143,21 @@ export default function DrawerContent({
   }, [currentFormId, onFormIdChange]);
 
   const handleFormChange = useCallback((formId: number) => {
-    setDetailForm(formId);
-  }, []);
+    if (autoItemFormKey) autoItemFormKeyRef.current = autoItemFormKey;
+    setFormSelection({ pokemonId, formId });
+  }, [autoItemFormKey, pokemonId]);
 
   // 严格按 (pokemonId, formId, seasonId, format) 匹配使用率，防止切形态时串入上一形态的排名/特性/配装
   const expectedUsageKey = buildUsageKey(pokemonId, currentFormId, championsSeasonId, battleFormat);
   const isUsageSettledForForm = Boolean(expectedUsageKey && usageSettledKey === expectedUsageKey);
+  // Only consider usage final for auto-fill / auto-item-form once background verification
+  // finishes (`!usageProvisional`), so optimistic base-form fallback never locks alternate forms.
+  const isUsageFinalForForm = isUsageSettledForForm && !usageProvisional;
   const effectiveUsage = isUsageSettledForForm ? usageData : null;
   const effectiveUsageLoading = hasSeason && (!isUsageSettledForForm || usageLoading);
   const effectiveUsageError = isUsageSettledForForm ? usageError : null;
   const effectiveUsageIsFallback = isUsageSettledForForm ? usageIsFallback : false;
-  const effectiveUsageFormId = effectiveUsageIsFallback ? defaultFormId : currentFormId;
+  const effectiveUsageFormId = effectiveUsageIsFallback ? (usageFallbackFormId ?? defaultFormId) : currentFormId;
 
   // 切换宝可梦/形态/赛季/赛制时清空当前配装；若新形态只有一个特性（如超级进化），自动默认选上该特性
   useEffect(() => {
@@ -189,13 +211,34 @@ export default function DrawerContent({
     });
   }, [display.abilitiesDetailed]);
 
-  // 仅当当前形态的 usageData 已准确落定时自动预填 TOP1 主流配置（每个形态/赛季/赛制仅自动填一次）
+  // 当处于赛季模式且当前形态本身非绑定道具形态时（覆盖默认形态、花叶蒂永恒之花、米立龙三姿势等），
+  // 若排名第一的持有物会改变形态，自动切换至精确配对的形态，并记录上下文键避免覆盖用户手动切回。
   useEffect(() => {
-    if (!hasSeason || !isUsageSettledForForm || !effectiveUsage) return;
+    if (!autoItemFormKey || !isUsageFinalForForm || !effectiveUsage) return;
+    if (autoItemFormKeyRef.current === autoItemFormKey) return;
+    if (!display.form || display.form.requiredItem) return;
+    const matchedForm = findFormByTopItem(detail.forms, effectiveUsage.items?.[0], display.form);
+    autoItemFormKeyRef.current = autoItemFormKey;
+    if (matchedForm && matchedForm.id !== currentFormId) {
+      setFormSelection({ pokemonId, formId: matchedForm.id });
+    }
+  }, [autoItemFormKey, isUsageFinalForForm, effectiveUsage, display.form, detail.forms, currentFormId, pokemonId]);
+
+  // 仅当当前形态的 usageData 已最终落定（非乐观回退过渡态）时自动预填 TOP1 主流配置
+  useEffect(() => {
+    if (!hasSeason || !isUsageFinalForForm || !effectiveUsage) return;
     if (autoFilledKeyRef.current === expectedUsageKey) return;
     autoFilledKeyRef.current = expectedUsageKey;
     buildMainstreamFromUsage(effectiveUsage);
-  }, [hasSeason, isUsageSettledForForm, effectiveUsage, expectedUsageKey, buildMainstreamFromUsage]);
+  }, [hasSeason, isUsageFinalForForm, effectiveUsage, expectedUsageKey, buildMainstreamFromUsage]);
+
+  const handlePresetConsumed = useCallback((nonce?: number) => {
+    setApplyPreset((prev) => {
+      if (!prev) return null;
+      if (nonce !== undefined && prev.nonce !== nonce) return prev;
+      return null;
+    });
+  }, []);
 
   const handleFillMainstream = useCallback(() => {
     if (!effectiveUsage) return;
@@ -223,6 +266,26 @@ export default function DrawerContent({
       sps: { hp: spread.hp, atk: spread.atk, def: spread.def, spa: spread.spa, spd: spread.spd, spe: spread.spe },
       nonce: presetNonceRef.current,
     });
+  }, []);
+
+  const handleApplySpeedTarget = useCallback((payload: SpeedTuneApplyPayload) => {
+    presetNonceRef.current += 1;
+    if (payload.statMode === "champions") {
+      setApplyPreset({
+        nature: payload.nature,
+        spsPatch: { spe: payload.value },
+        preserveMode: true,
+        nonce: presetNonceRef.current,
+      });
+    } else {
+      setApplyPreset({
+        nature: payload.nature,
+        evsPatch: { spe: payload.value },
+        ivsPatch: payload.zeroIv ? { spe: 0 } : undefined,
+        preserveMode: true,
+        nonce: presetNonceRef.current,
+      });
+    }
   }, []);
 
   const handleSelectItem = useCallback((item: PokemonUsageItem) => {
@@ -314,93 +377,23 @@ export default function DrawerContent({
     >
       {/* ── Bento Two-Column Split: Row 1 (Hero | Rank), Row 2 (Stats+Coverage | Moves) ── */}
       <div className={`dex-bento-columns${hasSeason ? " has-rank" : ""}`}>
-        <section className="dex-bento-card dex-bento-hero">
-          <div className="drawer-img-box">
-            <DrawerImage
-              images={display.images}
-              mode={imageMode}
-              onModeChange={setImageMode}
-              onArtworkReady={handleArtworkReady}
-            />
-          </div>
-
-          <div className="drawer-intro">
-            <div className="drawer-title-row">
-              <span className="drawer-dex">#{String(detail.dexNumber).padStart(4, "0")}</span>
-              <h3 className="drawer-name">{displayNameZh}</h3>
-              <span className="drawer-en">{displayNameEn}</span>
-              <WikiLink url={detail.source?.url} title={detail.source?.title || "Wiki"} className="drawer-wiki-link" />
-            </div>
-
-            <div className="drawer-types-meta-row">
-              <div className="drawer-types-row">
-                <TypeChip type={display.primaryType} />
-                <TypeChip type={display.secondaryType} />
-              </div>
-              <div className="drawer-meta-strip">
-                <MetaPill label="分类" value={detail.category} />
-                <MetaPill label="身高" value={detail.heightM ? `${detail.heightM}m` : null} />
-                <MetaPill label="体重" value={detail.weightKg ? `${detail.weightKg}kg` : null} />
-              </div>
-            </div>
-
-            <div className="drawer-abilities">
-              <span className="drawer-ability-label">特性</span>
-              {(display.abilitiesDetailed || []).map((ab, i) => {
-                const isSelected = loadout.abilityName === ab.nameZh;
-                const pct = hasSeason && abilityUsage.has(ab.nameZh)
-                  ? formatUsagePercent(abilityUsage.get(ab.nameZh))
-                  : null;
-                return (
-                  <div
-                    key={`${currentFormId ?? "d"}-${ab.nameZh}-${i}`}
-                    className={`drawer-ability-pill${ab.isHidden ? " is-hidden" : ""}${isSelected ? " is-active" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      className="drawer-ability-pill-btn"
-                      onClick={() => handleToggleAbility(ab)}
-                      title={ab.description ? `${ab.description}（点击装配特性）` : "点击装配特性"}
-                    >
-                      <span className="drawer-ability-chip-text">
-                        {ab.nameZh}{ab.isHidden ? " ✦" : ""}
-                      </span>
-                      {pct && <em className="drawer-ability-pct">{pct}</em>}
-                      {ab.description && (
-                        <span className="ability-tooltip">{ab.description}</span>
-                      )}
-                    </button>
-                    <a
-                      className="drawer-ability-ext"
-                      href={ab.abilityId ? `/abilities?expand=${ab.abilityId}` : "/abilities"}
-                      title={`查看「${ab.nameZh}」详情`}
-                    >
-                      ↗
-                    </a>
-                  </div>
-                );
-              })}
-            </div>
-
-            {display.formOptions.length > 1 && (
-              <div className="drawer-form-selector">
-                <span className="drawer-ability-label">形态</span>
-                <div className="drawer-form-chips">
-                  {display.formOptions.map((form) => (
-                    <button
-                      key={form.id}
-                      type="button"
-                      className={`drawer-form-chip ${form.id === currentFormId ? "drawer-form-chip-active" : ""}`}
-                      onClick={() => handleFormChange(form.id)}
-                    >
-                      {form.nameZh}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
+        <PokedexHeroCard
+          detail={detail}
+          display={display}
+          displayNameZh={displayNameZh}
+          displayNameEn={displayNameEn}
+          currentFormId={currentFormId}
+          imageMode={imageMode}
+          onImageModeChange={setImageMode}
+          onArtworkReady={handleArtworkReady}
+          hasSeason={hasSeason}
+          selectedAbilityName={loadout.abilityName}
+          abilityUsage={abilityUsage}
+          onToggleAbility={handleToggleAbility}
+          onFormChange={handleFormChange}
+          genSwitcher={genSwitcher}
+          onDetailGenerationChange={onDetailGenerationChange}
+        />
 
         {hasSeason && (
           <section className="dex-bento-card dex-bento-rank">
@@ -422,14 +415,15 @@ export default function DrawerContent({
             <StatsTab
               detail={detail}
               display={display}
-              onDetailGenerationChange={onDetailGenerationChange}
               championsSeasonId={championsSeasonId}
               battleFormat={battleFormat}
               usageData={effectiveUsage}
               loadout={loadout}
               applyPreset={applyPreset}
+              onPresetConsumed={handlePresetConsumed}
               onApplyNature={handleApplyNature}
               onApplySpread={handleApplySpread}
+              onApplySpeedTarget={handleApplySpeedTarget}
               onSelectItem={handleSelectItem}
               onRemoveMove={handleRemoveMove}
               onFillMainstream={handleFillMainstream}

@@ -24,12 +24,14 @@
 
 | 模块 | 职责 | 严禁事项 |
 | --- | --- | --- |
-| `backend/schema/` | PostgreSQL 16 的 DDL 唯一真实来源（`schema.postgres.sql` + `migrations/`） | 不得把建表 DDL 复制到业务代码或爬虫 |
-| `backend/internal/store/` | 纯单表 GORM 表模型与原子查询（含分批 `IN`、`positionByID`） | 不得跨模型调用、不含业务 DTO 或依赖 `internal/battle`；避免复杂 `JOIN` / `EXISTS` 子查询与 N+1 |
-| `backend/internal/service/` | 业务逻辑、跨表内存组装、DTO 映射、伤害计算参数组装与攻守速算编排 | 不得依赖 `internal/api` 或直接操作 GORM DB |
+| `backend/schema/` | PostgreSQL 16 的 DDL 唯一真实来源（`schema.postgres.sql` + `migrations/`） | 不得把建表 DDL 复制到业务代码或同步任务 |
+| `backend/internal/store/` | 纯单表 GORM 表模型与原子查询/写库（含分批 `IN`、`positionByID`、DML-only Upsert、临时 ID 转正迁移） | 不得跨模型调用、不含业务 DTO 或依赖 `internal/battle` / `internal/service` / `internal/datasync`；避免复杂 `JOIN` / `EXISTS` 子查询与 N+1 |
+| `backend/internal/service/` | 在线读/算业务逻辑、跨表内存组装、DTO 映射、全局搜索与伤害计算编排 | 仅服务 `cmd/api`；不得依赖 `internal/api`、`internal/datasync`、`internal/source/*` 或直接操作 GORM DB |
+| `backend/internal/datasync/` | 8 类单实体原子同步、Champions 赛季/赛制/道具同步与 pokechamdb 使用率同步 | 单向依赖 `internal/store`、`internal/source/*` 与 `internal/utils`；严禁导入 `internal/battle`、`internal/service` 或 `internal/api` |
 | `backend/internal/battle/` | 纯 Goja JS 伤害计算执行引擎（`goja` + 嵌入式 `smogon_bundle.js` + 有界 VM 池） | 不得依赖 SQL、HTTP、磁盘 I/O，不含业务参数组装与实体名称解析 |
-| `backend/internal/api/` | Gin HTTP 路由、参数校验、CORS/Gzip/限流与薄 Handler | 仅依赖 `internal/service` 及无领域/无 DB 独立基础设施包（如 `internal/imageproxy`）；不得导入 `internal/store`/`internal/battle`、编写 SQL 或嵌入前端静态托管 |
-| `backend/internal/crawler/` | 52Poké & pokechamdb 四层爬虫 | Parser 不写库；Upsert 不解析 HTML；严禁 DDL 或清表 |
+| `backend/internal/api/` | Gin HTTP 路由、参数校验、CORS/Gzip/限流与薄 Handler | 仅依赖 `internal/service` 及无领域/无 DB 独立基础设施包（如 `internal/imageproxy`）；不得导入 `internal/store`/`internal/battle`/`internal/datasync`、编写 SQL 或嵌入前端静态托管 |
+| `backend/internal/source/` | 52Poké & pokechamdb 零 DB 抓取与纯 HTML/JSON 解析层（`snapshot` / `wiki52poke` / `pokechamdb`） | 严禁导入 `database/sql`、`gorm`、`internal/store`、`internal/service`、`internal/datasync` 或 `internal/battle` |
+| `backend/internal/worker/` | 后台定时/手动同步任务装配、插件注册与 `RunJobSync` 编排 | 严禁导入 `internal/service` / `internal/battle` / Goja（由 `TestBinaryDependencyBoundaries` 静态守护 1C1G 内存预算） |
 | `frontend/shared-types/` | Web 与小程序共享 TS 类型、常量、纯函数 | 不得含 I/O 或运行时专有 API |
 | `frontend/web/` | React 18 SPA UI 展示 | 不得直连数据库；项目数据请求必须经 `unifiedApi` |
 | `frontend/miniprogram/` | Taro 4.2.0 微信小程序 | 不得引入 Node.js 专有模块；外部图必须走 `SafeImage` |
@@ -38,14 +40,11 @@
 
 ## 三、数据模型、ID 优先与 Schema 变更流程
 
-### 3.1 形态优先与世代范围模型
+### 3.1 形态优先与世代/版本快照模型
 - 宝可梦的属性、种族值、特性、图片挂在 `pokemon_forms` 及其子表，而非 `pokemon` 主表。
 - 默认形态统一使用 `form_type = "default"`；`form_key` 仅作为旧 UI / localStorage 兼容别名保留。
-- `form_type` 仅在爬虫写入阶段按 `backend/internal/crawler/form_name_rules.json` 推导一次，运行时代码不做字符串模式匹配。
-- 世代范围查询统一使用：
-  ```sql
-  generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)
-  ```
+- `form_type` 仅在数据源解析与同步阶段按 `backend/internal/source/wiki52poke/form_name_rules.json` 推导一次，运行时代码不做字符串模式匹配。
+- 形态子表（`pokemon_form_{stats,types,abilities}`）与 `*_generation_records`、`pokemon_moves` 统一采用非空 `(generation, game_version_code)` 快照键（`0`=基准、`1..N`=自第 N 世代起生效、`99`=Champions 专属、`game_version_code=''` 为跨版本通用）；查主系列最新取 `game_version_code = '' AND generation < 99` 中最大 `generation`。战斗/场地多规则明细表暂保留 `generation_start <= gen AND (generation_end IS NULL OR generation_end >= gen)`。
 - Web 展示层必须通过 `frontend/web/src/utils/helpers.ts` 中的 `resolvePokemonDisplayVariant()` 解析形态/世代展示数据，禁止在页面组件中重复实现形态选择逻辑。
 
 ### 3.2 ID 优先查询与存储规范
@@ -60,7 +59,7 @@
 1. 修改 `backend/schema/schema.postgres.sql`（若涉及存量表变更，同步补充 `backend/schema/migrations/` 幂等增量 SQL）。
 2. 修改 `backend/internal/store/`（表模型与单表查询）及 `backend/internal/service/`（业务 DTO 与组装逻辑）对应领域文件。
 3. 若前端需消费新字段，同步修改 `frontend/shared-types/src/`。
-4. 若字段由爬虫写入，同步修改 `backend/internal/crawler/upsert_*.go`。
+4. 若字段由同步任务写入，同步修改 `backend/internal/source/` 解析适配与 `backend/internal/datasync/` 同步服务。
 5. 若响应结构或端点约定变化，同步更新 [`../architecture/api.md`](../architecture/api.md)、Web 调用与小程序调用。新增或修改定时任务约定时，同步更新 [`../architecture/worker.md`](../architecture/worker.md)。
 
 ### 3.4 Store & Service 层查询规范
@@ -132,7 +131,7 @@
 ### 6.3 CSS 模块化与防坑规范
 - 全部 CSS 放在 `frontend/web/src/styles/`，通过 `index.css` 汇总导入 Vite 打包，**禁止把应用 CSS 放进 `public/`**。
 - 遵循模块前缀命名空间：`shared-`、`nav-`、`pokedex-`、`stat-calc-`、`move-`、`ability-`、`item-`、`team-`、`box-`、`modal-`、`editor-`、`btd-`、`dc-`、`ko-`、`type-chart-`。
-- 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；响应式 `@media` 集中放进 `responsive.css`。
+- 跨页面复用样式优先使用 `shared.css` 中的 `shared-*` 类；公共变量定义在 `base.css`；全站公共布局断点放 `base.css` / `mobile.css`，**模块级响应式 `@media` 就近收口在对应模块 CSS 末尾**（避免跨文件割裂与层叠顺序污染）。
 - **禁止新增裸 `<button>`、裸 `<select>` 或依赖旧全局 `.secondary`**：历史 `nav.css` 对裸 `button` / `input` / `select` 声明了大内边距（`12px 14px` / `12px 16px`）、厚渐变背景与 `14px` 圆角；新增任何按钮必须显式挂载模块前缀类并声明 `padding`、`font-size`、`border-radius`、`background` 与 `:hover` 态；所有下拉选择统一复用 `CustomSelect` / `SearchSelect`，禁止使用原生 `<select>`；内嵌于复合搜索胶囊内的 `<input>` 必须显式重置 `padding: 0; width: auto; border-radius: 0;` 避免文字错位溢出背景。
 - **固定尺寸小图标按钮必须清零内边距并优先用 SVG**：所有固定宽高图标按钮（菜单、清除、关闭等）必须显式声明 `padding: 0; line-height: 1; display: grid; place-items: center;`（避免被全局 `button` 的 `padding` 挤偏），图标优先使用固定 `viewBox` 的内联 SVG（`display: block`），禁止依赖 `⋯` / `✕` 等 Unicode 字符排版居中。
 - **滚动/裁剪容器内的浮层必须 Portal 固定定位**：位于 `overflow: hidden / auto / scroll` 容器（如侧栏列表、表格行、可滚卡片）内的下拉菜单或气泡，严禁直接用容器内 `position: absolute`（0–1 条数据或首尾项必被裁切并撑出滚动条）；必须使用 `createPortal(..., document.body)` + `position: fixed` 按触发按钮 `getBoundingClientRect()` 定位（含贴底自动向上翻折，以及点击外部 / `Esc` / 滚动关闭）。
@@ -169,11 +168,11 @@
 
 ---
 
-## 八、爬虫与数据安全规范
+## 八、数据源与同步安全规范
 
-- 详细采集规范见 [`../architecture/crawler.md`](../architecture/crawler.md)。
-- 核心底线：仅限 52Poké Wiki 与 pokechamdb.com；缓存优先、保留限速与自定义 UA；简体 `variant=zh-hans` + OpenCC 兜底；NFKC 标准化；增量 upsert 且保护非空 `name_en`；严禁 DDL 或清表；开发先用 `--dry-run` / `--limit` / `--pokemon` 小范围验证。
-- 严禁提交任何私密 `.env` 文件（`frontend/web/.env.local`、`frontend/miniprogram/.env`、`deploy/*/.env` 等）及生成物/缓存目录（`frontend/dist/`、`backend/bin/`、`../../backend/data/raw/`、`data/cache/`）。
+- 详细任务与同步规范见 [`../architecture/worker.md`](../architecture/worker.md)。
+- 核心底线：仅限 52Poké Wiki 与 pokechamdb.com；快照缓存优先、保留限速与自定义 UA；简体 `variant=zh-hans` + OpenCC 兜底；NFKC 标准化；增量 upsert 且保护非空 `name_en`；严禁 DDL 或清表；开发先用 `dryRun: true`、`names`/`pokemon` 定向过滤或 `limit` 限流验证。
+- 严禁提交任何私密 `.env` 文件（`frontend/web/.env.local`、`frontend/miniprogram/.env`、`deploy/*/.env` 等）及生成物/缓存目录（`frontend/dist/`、`backend/bin/`、`backend/data/raw/`、`data/cache/`）。
 
 ---
 
@@ -181,13 +180,14 @@
 
 按改动范围执行对应验证：
 
-- [ ] **Go 后端 / Store / Battle / Crawler**：`make test-go`（或按子包 `cd backend && go test -v ./internal/<pkg>/...`）全部通过
+- [ ] **Go 后端 / Store / Battle / Worker / Source**：`make test-go`（或按子包 `cd backend && go test -v ./internal/<pkg>/...`）全部通过
 - [ ] **Web 前端**：`make build-web && make test-web` 无报错；涉及视觉或交互改动已在浏览器实测核验
 - [ ] **微信小程序**：`cd frontend && npm run build:weapp` 无报错（涉及 Taro/页面结构改动在微信开发者工具核验）
-- [ ] **爬虫解析改动**：先小范围 `--dry-run` 验证输出，再按需小范围写库，确认目标 `DATABASE_URL` 为测试库而非生产库
+- [ ] **数据源与同步改动**：先小范围 `dryRun: true` 验证输出，再按需小范围写库，确认目标 `DATABASE_URL` 为测试库而非生产库
 - [ ] **安全与文档**：未提交私密 `.env` 或临时产物；API 约定变更已写入 [`../architecture/api.md`](../architecture/api.md)，定时任务约定变更已写入 [`../architecture/worker.md`](../architecture/worker.md)
 - [ ] **待办闭环**：改造前已阅读 [`../backlog/`](../backlog/) 并勾选本次一致的已完成条目、询问相似条目；收尾时已将遗留未完成项及约定后续进行的事项登记回 `INDEX.md`（及对应明细）
 - [ ] **公共方法**：已查 [`shared.md`](./shared.md)；新写的跨调用方通用方法已登记，已删除的已从表中移除
 - [ ] **复杂代码注释**：复杂逻辑已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 9 条补充必要注释（英文为主、关键中文领域词括注），且已同步更新或清理过时注释
 - [ ] **性能、安全、入参校验与响应信封**：前后端改动已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 5、10 条兼顾性能与安全，后端接口入参已做必要校验，响应符合统一 `{"code", "msg", "data"}`（列表 `data.list` / 空结果返回成功）约定
 - [ ] **代码规模、克制抽象与 Go 规范**：新增/重构源码文件尽量控制在 500–600 行以内，已合并实质重复且无为了抽象而抽象的冗余层，Go 代码符合 Google Go Style 与本规范第四节要求
+- [ ] **技术方案留痕与编码后自查 Review**：本次技术方案已按 [`AGENTS.md`](../../AGENTS.md) 第三节第 0 条落盘至 `docs/plans/` 并更新状态；编码后已按第 13 条完成 BUG/边界、性能与安全、架构合理性及规范一致性自查 Review，发现的问题已当场修复并复测

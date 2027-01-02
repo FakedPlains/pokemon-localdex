@@ -124,6 +124,15 @@ test("resolves legacy #/... hash URLs into canonical History targets", () => {
     targetUrl: "/pokedex",
     legacyTypeChart: true,
   });
+  // Protocol-relative hash targets must collapse leading slashes so replaceState cannot throw SecurityError.
+  assert.deepEqual(resolveLegacyHashUrl("#//evil.com"), {
+    targetUrl: "/evil.com",
+    legacyTypeChart: false,
+  });
+  assert.deepEqual(resolveLegacyHashUrl("#///damage///?x=1"), {
+    targetUrl: "/damage?x=1",
+    legacyTypeChart: false,
+  });
   assert.equal(resolveLegacyHashUrl("#section-1"), null);
 
   assert.deepEqual(parseLocationState("/", "", "#/pokemon?id=150&formId=300"), {

@@ -1,6 +1,6 @@
-import TypeChip from "../TypeChip.jsx";
+import TypeChip from "../TypeChip.tsx";
 import { EvolutionSkeleton } from "../Skeleton.tsx";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import ExternalImage from "../ExternalImage.tsx";
 
 /**
  * 格式化进化条件为简短的展示文本。
@@ -167,11 +167,12 @@ function EvoMember({ evo, detail, currentFormId, onSelectForm }) {
       }}
     >
       {evo.toImage?.url ? (
-        <img
+        <ExternalImage
           className="evo-member-img"
-          src={proxyImageUrl(evo.toImage.url)}
+          src={evo.toImage.url}
           alt={evo.toImage.alt || evo.toNameZh}
-          loading="lazy"
+          fallbackText={`#${String(evo.toPokemonId || "?").padStart(4, "0")}`}
+          fallbackClassName="evo-member-placeholder"
         />
       ) : (
         <span className="evo-member-placeholder" aria-hidden="true">
@@ -267,7 +268,7 @@ function TreeNode({ node, detail, isRoot, currentFormId, onSelectForm }) {
 /* ─── Evolution Tab ─── */
 export default function EvolutionTab({ detail, evolutionChain, loading, currentFormId, onSelectForm }) {
   if (loading) {
-    return <EvolutionSkeleton />;
+    return <EvolutionSkeleton delayMs={180} />;
   }
 
   if (!evolutionChain || evolutionChain.length === 0) {

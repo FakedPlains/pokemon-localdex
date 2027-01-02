@@ -7,7 +7,7 @@
  * 3. 通过 normalizeConfigForStorage 剥离所有服务端冗余字段，仅持久化纯 ID 与用户配置数值
  */
 
-import { unifiedApi } from "./api.js";
+import { unifiedApi } from "./api.ts";
 import {
   BOX_KEY,
   TEAMS_KEY,
@@ -227,9 +227,9 @@ function needsMigration() {
 }
 
 export async function runMigrationIfNeeded() {
-  if (!needsMigration()) return;
-
   try {
+    if (!needsMigration()) return;
+
     const rawBox = readJSON(BOX_KEY);
     const rawTeams = readJSON(TEAMS_KEY);
     const { box, teams } = await migrateRawLocalData(rawBox, rawTeams);
@@ -240,6 +240,10 @@ export async function runMigrationIfNeeded() {
     notifyTeamsChanged();
   } catch (err) {
     console.error("[LocalDex Migration v7] 迁移失败:", err);
-    localStorage.removeItem(MIGRATION_FLAG);
+    try {
+      localStorage.removeItem(MIGRATION_FLAG);
+    } catch {
+      // Ignore storage access errors in private mode / restricted WebViews.
+    }
   }
 }

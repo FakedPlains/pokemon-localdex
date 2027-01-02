@@ -1,7 +1,7 @@
 # Worker 接口约定
 
-> **权威来源**：探针 HTTP 以 `backend/internal/scheduler/scheduler.go` 为准；任务名、参数与执行结果以 `backend/internal/worker/job_*.go` 及 `backend/internal/service/*_sync.go` 的 JSON tag 为准。
-> 爬虫 CLI 与 Worker 共享同一套同步服务，CLI 参数见 [`crawler.md`](./crawler.md)。部署与 `jobs.json` 落盘见 [`overview.md`](./overview.md) 与 `deploy/worker/`。
+> **权威来源**：探针 HTTP 以 `backend/internal/scheduler/scheduler.go` 为准；任务名、参数与执行结果以 `backend/internal/worker/job_*.go` 及 `backend/internal/datasync/*.go` 的 JSON tag 为准。
+> 数据源抓取与纯 HTML/JSON 解析位于 `backend/internal/source/{snapshot,wiki52poke,pokechamdb}`（零 DB/零同步层依赖），历史一次性爬虫 CLI 已废弃归档至 [`crawler-legacy.md`](../archive/crawler-legacy.md)。部署与 `jobs.json` 落盘见 [`overview.md`](./overview.md) 与 `deploy/worker/`。
 
 Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对外只暴露运维探针：健康检查、任务状态、手动触发。业务数据仍由 [HTTP API](./api.md) 读取。
 
@@ -17,7 +17,7 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 | 原始快照目录 | `WORKER_RAW_DIR` / `RAW_DIR` | `data/raw` | 其下按数据源分子目录 |
 | 时区 | `WORKER_TZ` / `CRAWLER_TZ` / `TZ` | `Asia/Shanghai` | Cron 与时间窗口都用此时区 |
 | 监听地址 | `WORKER_HTTP_ADDR` / `CRAWLER_HTTP_ADDR` | `:3031` | 空字符串则不启 HTTP |
-| 触发令牌 | `WORKER_TRIGGER_TOKEN` / `CRAWLER_TRIGGER_TOKEN` | 空 | 非空时 `POST /trigger` 必须带令牌 |
+| 触发令牌 | `WORKER_TRIGGER_TOKEN` / `CRAWLER_TRIGGER_TOKEN` | 空 | 非空时 `GET /status` 与 `POST /trigger` 必须带令牌 |
 | 任务文件 | `WORKER_JOBS_CONFIG` | 空 | `jobs.json` 路径 |
 | 内联任务 | `WORKER_JOBS_JSON` | 空 | 与文件合并，同名任务以内联覆盖 |
 
@@ -45,7 +45,7 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `enabled` | boolean? | 省略则用任务内置默认。`false` 时该任务不注册，探针里也看不到 |
-| `schedule` | string? | 5 段 Cron，时区为 Worker 时区 |
+| `schedule` | string? | 5 段 Cron（时区为 Worker 时区），或空字符串 `""` 表示仅手动/流水线编排触发（不挂 Cron，`/status` 中 `nextRun` 为空） |
 | `runOnStart` | boolean? | 进程启动后立即跑一次，触发源为 `startup` |
 | `params` | object? | 任务参数，字段见各任务；未知字段启动失败 |
 
@@ -89,6 +89,8 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 | `jobCount` | number | 已注册任务数 |
 
 ### 2.2 `GET /status`
+
+**鉴权**（仅当配置了触发令牌）：与 `POST /trigger` 一致，须携带 `Authorization: Bearer <token>` 或 `X-Trigger-Token: <token>`，失败返回 `401` `{ "error": "unauthorized" }`（`/healthz` 保持匿名供容器健康探针调用）。
 
 成功 `200`：
 
@@ -165,9 +167,16 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 
 ## 三、任务约定
 
-任务名：`champions-season-sync`、`champions-regulation-sync`、`usage-sync`。`deploy/worker/jobs.json` 默认只启用 `champions-season-sync` 与 `usage-sync`。`champions-regulation-sync` 默认 `enabled: false`，关闭时不进入调度器，`/status` 和 `/trigger` 都没有它；Cron 预留为 `0 3 * * *`，打开后会早于 `30 3 * * *` 的赛季任务。新增任务的方式是实现 `JobModule` 并在 `init` 里 `RegisterModule`，探针路径与 `jobs.json` 外壳不用改。
+任务分为三类（共 12 个模块，全部通过 `JobModule` 注册）：
 
-两个 Champions 任务共用下面的 params，范围由任务名固定，不能通过 `scopes` 改写。`ignoreWindow` 省略时：`manual` 触发视为 `true`，`cron` / `startup` 视为 `false`。原始快照目录都是 `<WORKER_RAW_DIR>/wiki52poke`。
+1. **周期性业务任务**：`champions-season-sync`、`champions-regulation-sync`、`usage-sync`（`deploy/worker/jobs.json` 默认启用 `champions-season-sync` 与 `usage-sync`，`champions-regulation-sync` 默认 `enabled: false`）。
+2. **8 个单一职责原子图鉴同步任务**（默认 `enabled: true`、`schedule: ""` 仅手动或编排触发，零日常开销）：
+   - Layer 0 基础词典：`ability-sync`、`item-sync`、`move-sync`、`field-effect-sync`
+   - Layer 1 物种与形态：`pokemon-sync`
+   - Layer 2 衍生关联：`form-item-sync`、`evolution-sync`、`learnset-sync`
+3. **顺序编排流水线任务**：`dex-sync-pipeline`（默认 `enabled: true`、`schedule: ""`），通过 `scheduler.RunJobSync` 按外键依赖拓扑依次调度上述原子任务，复用各自单飞锁并实时刷新各自 `lastRun`。
+
+两个 Champions 任务共用基础窗口 params（`leadDays`/`ignoreWindow`/`force`/`dryRun`/`refreshRaw`/`interval`），范围由任务名固定。`ignoreWindow` 省略时：`manual` 触发视为 `true`，`cron` / `startup` 视为 `false`。原始快照目录都是 `<WORKER_RAW_DIR>/wiki52poke`。
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
@@ -212,9 +221,17 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 
 ### 3.2 `champions-regulation-sync`
 
-同步赛制、可用宝可梦和主系列对战道具。默认 Cron `0 3 * * *`（每天 03:00，早于赛季任务）。默认关闭，默认不在启动时跑。`jobs.json` 里保持 `"enabled": false`，需要时再打开。这个任务不会读取或写入赛季。
+同步赛制、可用宝可梦和主系列对战道具，并支持在写入赛制池前自动按依赖顺序编排补齐缺失实体与新特性。默认 Cron `0 3 * * *`（每天 03:00，早于赛季任务）。默认关闭，`jobs.json` 里保持 `"enabled": false`，需要时再打开。这个任务不会读取或写入赛季。
 
-**`lastRun.result`：ChampionsSyncSummary**
+额外 params（在通用 Champions 参数之上）：
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `autoBackfill` | boolean? | `true` | 开启时先预检缺失道具、缺失/无特性形态（如 Z-A Mega）与新入池物种，按序编排 `ability-sync` → `item-sync` → `pokemon-sync`（含 `unknownAbilities` 二次闭环）→ `form-item-sync` → `learnset-sync(gen=99)` 后再落库赛制池 |
+| `syncLearnsets` | boolean? | `true` | `autoBackfill` 开启时是否为新入池物种同步 `gen=99` Champions 招式表 |
+| `refreshChanges` | boolean | `false` | `autoBackfill` 开启时是否顺带按 `refreshGen=99` 刷新 Champions 招式与特性变更说明 |
+
+**`lastRun.result`：ChampionsRegulationJobResult**（顶层兼容 `ChampionsSyncSummary` 全部字段，并新增编排与巡检字段）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -228,6 +245,9 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 | `regulations` | object? | `fetched`、`added?`、`updated?`、`pokemonDiff?` |
 | `items` | object? | `fetched`、`linked`、`unmatched?` |
 | `unmatchedPokemon` | string[]? | 未能对上本地图鉴的宝可梦名 |
+| `backfillPlan` | object? | 预检发现的最小回填集合（`missingItems`、`refreshPokemonDex`、`learnsetDex`、`abilitylessFormIds` 等） |
+| `backfillSteps` | PipelineStepResult[]? | 按序执行的原子任务步骤汇总（`job`/`success`/`duration`/`result`/`error`） |
+| `dataGaps` | object? | 活跃赛制池内面向算伤的结构性数据缺口巡检（`formsMissingNameEn`、`formsMissingAbilities`、`itemsMissingNameEn`、`abilitiesMissingNameEn`，零 Goja 内存开销） |
 
 | 项 | 环境变量 | CLI | 默认 |
 | --- | --- | --- | --- |
@@ -275,6 +295,36 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 
 原始快照目录：`<WORKER_RAW_DIR>/pokechamdb`。
 
+### 3.4 原子图鉴任务（`ability-sync` / `item-sync` / `move-sync` / `field-effect-sync` / `pokemon-sync` / `form-item-sync` / `evolution-sync` / `learnset-sync`）
+
+全部默认 `enabled: true`、`schedule: ""`（仅手动或流水线触发），原始快照目录 `<WORKER_RAW_DIR>/wiki52poke`：
+
+- **词典类（`ability-sync` / `item-sync` / `move-sync` / `field-effect-sync`）**：params 为 `mode`（`missing`/`targeted`/`all`）、`names`、`refreshGen`（`item-sync` 因 52Poké 道具列表页无初登场世代列，显式拒绝 `refreshGen > 0`，`dex-sync-pipeline` 在仅传 `refreshGen` 的 `targeted` 模式下会自动跳过 `item-sync`）、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `EntitySyncSummary`。
+- **`pokemon-sync`**：params 为 `mode`、`dexNumbers`（正整数）、`names`、`startDex`、`endDex`、`limit`、`dryRun`、`refreshRaw`、`interval`（`missing` 模式同时传过滤条件时按「库中缺失 ∩ 显式过滤」筛选）；返回 `PokemonSyncSummary`（含 `formsUpserted`、`syncedDexNumbers`、`unknownAbilities` 与 `unknownAbilityDexNumbers`）。
+- **`form-item-sync`**：params 为 `includeDerived`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`；返回 `FormItemSyncSummary`。
+- **`evolution-sync`**：params 为 `dexNumbers`（正整数）、`names`、`startDex`、`endDex`、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `EvolutionSyncSummary`（含 `skippedEmpty`；空过滤命中 0 条时直接早返回零写库，上游解析为空时保护库内已有进化链不被清空，同连通进化家族在单事务 `WithTx` 内先读取库中重叠家族行做非破坏性归并——保留未触及的兄弟/地区分支、刷新命中边并重算规范 `chain_id = MIN(pokemon_id)` 后原子写回；Mega/超极巨等形态变化不再落库，改为查询时由 `pokemon_forms` 动态组装）。
+- **`learnset-sync`**：params 为 `dexNumbers`（正整数）、`names`、`startDex`、`endDex`、`generations`（默认 `[99]`）、`limit`、`dryRun`、`refreshRaw`、`interval`；返回 `LearnsetSyncSummary`。
+
+### 3.5 `dex-sync-pipeline`（通用顺序编排任务）
+
+面向新世代发布（如 Gen 10）或按需多步补全。默认 `enabled: true`、`schedule: ""`。
+
+**执行顺序**（即使 `steps` 传入乱序也会强制按依赖拓扑排序）：`ability-sync` → `item-sync` → `move-sync` →（可选 `field-effect-sync`）→ `pokemon-sync`（若产出 `unknownAbilities` 自动触发 `ability-sync(mode=targeted, names)`，再以 `mode=targeted` + `refreshRaw=false` 仅针对 `unknownAbilityDexNumbers` 二次回填 `pokemon-sync`）→ `form-item-sync` → `evolution-sync` → `learnset-sync`。
+
+**定向过滤与防跨实体误抓**：
+- 跨实体步骤组合下必须使用实体专属定向字段：`pokemonNames`（作用于 `pokemon-sync`/`evolution-sync`/`learnset-sync`）、`abilityNames`、`itemNames`、`moveNames`、`fieldEffectNames`；通用简写 `names` 仅允许在 `steps` 全部属于单一实体类别时使用，跨多类实体传入 `names` 会在校验阶段直接拒绝。
+- `mode: "targeted"` 下，无对应过滤条件的步骤（含未显式列入 `steps` 的全局 `form-item-sync`）自动跳过并记录 `skipped: true`。
+
+**Layer 2（`evolution-sync` / `learnset-sync`）范围推导与防呆**：
+- `dexNumbers` 强制校验全部元素为正整数（`> 0`）；`names` / `pokemonNames` 等名称列表统一 `TrimSpace` 并忽略纯空白项，避免非法过滤值绕过防呆退化为全库抓取。
+- `mode: "missing"`（默认）：若本轮包含 `pokemon-sync`，Layer 2 自动收敛为本轮 `pokemon-sync` 实际同步的 `syncedDexNumbers`（新增 0 只时直接跳过，记 `skipped: true`，不扫描全库）；若 `steps` 跳过 `pokemon-sync` 且未提供任何有效过滤条件（正整数 `dexNumbers`/非空 `pokemonNames`/`names`/`startDex`/`endDex`），启动前参数校验直接拒绝。
+- `mode: "targeted"`：未提供任何有效过滤条件时跳过 Layer 2（与 Layer 0/1 行为一致），防止无过滤退化为全库抓取。
+- `mode: "all"`：透传过滤条件（无过滤即全量）。
+
+**params**：`mode`（默认 `missing`）、`steps`（可选步骤白名单子集）、`includeFieldEffects`、`dexNumbers`、`names`（仅单实体 `steps` 简写）、`pokemonNames`、`abilityNames`、`itemNames`、`moveNames`、`fieldEffectNames`、`startDex`、`endDex`、`refreshGen`、`generations`（默认 `[99]`）、`limit`、`stopOnError`（默认 `true`）、`dryRun`、`refreshRaw`、`interval`。
+
+**`lastRun.result`**：`DexSyncPipelineSummary`（`dryRun?`、`mode`、`steps: PipelineStepResult[]`）。
+
 ---
 
 ## 四、调用示例
@@ -283,6 +333,24 @@ Worker 是后台定时任务进程，不是面向浏览器的业务 API。它对
 
 ```bash
 curl -s http://127.0.0.1:3031/status
+```
+
+手动演练第十世代全流程编排（不写库）：
+
+```bash
+curl -s -X POST http://127.0.0.1:3031/trigger/dex-sync-pipeline \
+  -H "Authorization: Bearer $WORKER_TRIGGER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"mode":"missing","startDex":1026,"refreshGen":10,"generations":[10],"dryRun":true}'
+```
+
+单独按名补齐指定新特性或新道具：
+
+```bash
+curl -s -X POST http://127.0.0.1:3031/trigger/ability-sync \
+  -H "Authorization: Bearer $WORKER_TRIGGER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"mode":"targeted","names":["冠军之力"]}'
 ```
 
 手动演练某一赛季双打使用率（不写库）：

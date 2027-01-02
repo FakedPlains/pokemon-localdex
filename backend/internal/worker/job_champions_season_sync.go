@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/wiki52poke"
+	"github.com/fakedplains/pokemon-localdex/internal/datasync"
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
-	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/fakedplains/pokemon-localdex/internal/source/wiki52poke"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -29,7 +29,7 @@ type championsSeasonSyncParams struct {
 
 func defaultChampionsSeasonSyncParams() championsSeasonSyncParams {
 	return championsSeasonSyncParams{
-		LeadDays:   service.DefaultChampionsSyncLeadDays,
+		LeadDays:   datasync.DefaultChampionsSyncLeadDays,
 		RefreshRaw: true,
 		Interval:   1.5,
 	}
@@ -152,7 +152,7 @@ func (m *championsSeasonSyncModule) Register(
 				p.RefreshRaw,
 				time.Duration(p.Interval*float64(time.Second)),
 			)
-			return service.NewChampionsSeasonSync(st, src).Sync(ctx, service.ChampionsSeasonSyncRequest{
+			return datasync.NewChampionsSeasonSync(st, src).Sync(ctx, datasync.ChampionsSeasonSyncRequest{
 				LeadDays:     p.LeadDays,
 				IgnoreWindow: resolveIgnoreWindow(ctx, p.IgnoreWindow),
 				Force:        p.Force,

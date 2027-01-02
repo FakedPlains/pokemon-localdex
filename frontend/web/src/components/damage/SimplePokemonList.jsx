@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCachedApiData, unifiedApi } from "../../utils/api.js";
+import { getCachedApiData, unifiedApi } from "../../utils/api.ts";
 import { createLatestRequestGuard, isAbortError } from "../../utils/latestRequest.ts";
 import { useDelayedLoading } from "../../hooks/useDelayedLoading.ts";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
 import ExternalImage from "../ExternalImage.tsx";
-import TypeChip from "../TypeChip.jsx";
+import TypeChip from "../TypeChip.tsx";
 import Loading from "../Loading.tsx";
 import { CompactListSkeleton } from "../Skeleton.tsx";
 

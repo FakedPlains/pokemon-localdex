@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -20,9 +22,15 @@ type Service struct {
 	usageCache            *ttlCache[*PokemonUsageData]
 	usageHistoryCache     *ttlCache[*PokemonUsageRankHistoryData]
 	metaOpponentsCache    *ttlCache[[]metaOpponentPreset]
+	speedMetaCache        *ttlCache[[]ChampionsSpeedMetaEntry]
 	selfQuickDefaultCache *ttlCache[selfQuickDefaultSnapshot]
+	seasonsCache          *ttlCache[[]ChampionsSeasonSummary]
+	usageListCache        *ttlCache[[]pokemonListRow]
 	resolveIndexCache     *ttlCache[any]
 	metaOpponentsGroup    singleflight.Group
+	speedMetaGroup        singleflight.Group
+	seasonsGroup          singleflight.Group
+	usageListGroup        singleflight.Group
 }
 
 func New(st *store.Store) *Service {
@@ -35,7 +43,10 @@ func New(st *store.Store) *Service {
 		usageCache:            newTTLCache[*PokemonUsageData](5*time.Minute, 256),
 		usageHistoryCache:     newTTLCache[*PokemonUsageRankHistoryData](5*time.Minute, 256),
 		metaOpponentsCache:    newTTLCache[[]metaOpponentPreset](5*time.Minute, 64),
+		speedMetaCache:        newTTLCache[[]ChampionsSpeedMetaEntry](5*time.Minute, 32),
 		selfQuickDefaultCache: newTTLCache[selfQuickDefaultSnapshot](5*time.Minute, 256),
+		seasonsCache:          newTTLCache[[]ChampionsSeasonSummary](5*time.Minute, 2),
+		usageListCache:        newTTLCache[[]pokemonListRow](5*time.Minute, 16),
 		resolveIndexCache:     newTTLCache[any](10*time.Minute, 8),
 	}
 }
@@ -75,12 +86,13 @@ type ImageAsset struct {
 }
 
 type GenerationRecord struct {
-	Generation       int    `json:"generation"`
-	GameVersionCode  string `json:"gameVersionCode,omitempty"`
-	GameVersionName  string `json:"gameVersionName,omitempty"`
-	Description      string `json:"description,omitempty"`
-	Notes            string `json:"notes,omitempty"`
-	VersionExclusive bool   `json:"versionExclusive,omitempty"`
+	Generation       int             `json:"generation"`
+	GameVersionCode  string          `json:"gameVersionCode,omitempty"`
+	GameVersionName  string          `json:"gameVersionName,omitempty"`
+	Description      string          `json:"description,omitempty"`
+	Notes            string          `json:"notes,omitempty"`
+	VersionExclusive bool            `json:"versionExclusive,omitempty"`
+	Structured       json.RawMessage `json:"structured,omitempty"`
 }
 
 type Paginated[T any] struct {
@@ -96,25 +108,8 @@ type PaginationParams struct {
 
 // ── Shared Constants & Helpers ──
 
-var gameVersionNames = map[string]string{
-	"rbg": "红·绿·蓝", "y": "皮卡丘", "gs": "金·银", "c": "水晶",
-	"rs": "红宝石·蓝宝石", "e": "绿宝石", "frlg": "火红·叶绿",
-	"dp": "钻石·珍珠", "pt": "白金", "hgss": "心金·魂银",
-	"bw": "黑·白", "b2w2": "黑2·白2",
-	"xy": "X·Y", "oras": "欧米伽红宝石·阿尔法蓝宝石",
-	"sm": "太阳·月亮", "usum": "究极之日·究极之月", "lgpe": "Let's Go! 皮卡丘·伊布",
-	"swsh": "剑·盾", "bdsp": "晶灿钻石·明亮珍珠", "la": "传说 阿尔宙斯",
-	"sv": "朱·紫", "za": "传说 Z-A",
-}
-
 func gameVersionDisplayName(code *string) string {
-	if code == nil || *code == "" {
-		return ""
-	}
-	if name, ok := gameVersionNames[*code]; ok {
-		return name
-	}
-	return *code
+	return utils.GameVersionDisplayName(derefStr(code))
 }
 
 // canonicalCatalogNumber returns the public catalog number for entities whose
@@ -148,6 +143,10 @@ func buildSourceMetaPtr(url, title, fetchedAt *string) *SourceMeta {
 func mapGenerationRecords(rows []store.GenerationRecordRow) []GenerationRecord {
 	out := make([]GenerationRecord, 0, len(rows))
 	for _, gr := range rows {
+		var structured json.RawMessage
+		if raw := strings.TrimSpace(derefStr(gr.StructuredData)); raw != "" && json.Valid([]byte(raw)) {
+			structured = json.RawMessage(raw)
+		}
 		out = append(out, GenerationRecord{
 			Generation:       gr.Generation,
 			GameVersionCode:  derefStr(gr.GameVersionCode),
@@ -155,19 +154,10 @@ func mapGenerationRecords(rows []store.GenerationRecordRow) []GenerationRecord {
 			Description:      derefStr(gr.Description),
 			Notes:            derefStr(gr.Notes),
 			VersionExclusive: gr.VersionExclusive != 0,
+			Structured:       structured,
 		})
 	}
 	return out
-}
-
-func sameIntPtr(a, b *int) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return *a == *b
 }
 
 func containsCaseFold(s, substr string) bool {

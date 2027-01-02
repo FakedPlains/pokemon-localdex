@@ -1,6 +1,6 @@
 # Pokemon LocalDex 文档中心
 
-> 本文档目录将项目知识明确划分为 **架构参考（`architecture/`）**、**开发规则（`rules/`）**、**待办与路线图（`backlog/`）** 与 **历史归档（`archive/`）** 四个正交板块，便于人类开发者与 AI Agent 按任务精准定位唯一权威来源（SSOT）。
+> 本文档目录将项目知识明确划分为 **架构参考（`architecture/`）**、**开发规则（`rules/`）**、**技术方案留痕（`plans/`）**、**待办与路线图（`backlog/`）** 与 **历史归档（`archive/`）** 五个正交板块，便于人类开发者与 AI Agent 按任务精准定位唯一权威来源（SSOT）。
 
 ---
 
@@ -13,9 +13,9 @@
 | **首次了解项目 / 架构调整 / 部署与网络改动** | [`architecture/overview.md`](./architecture/overview.md), [`architecture/deployment.md`](./architecture/deployment.md) | `Makefile`, `docker-compose.yml`, `deploy/`, `.github/` |
 | **修改数据库 Schema / Store 查询** | [`architecture/database.md`](./architecture/database.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/schema/`, `backend/internal/store/` |
 | **新增 / 修改 HTTP API 或图片代理** | [`architecture/api.md`](./architecture/api.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/internal/api/` |
-| **新增 / 修改 Worker 定时任务或探针** | [`architecture/worker.md`](./architecture/worker.md) | `backend/cmd/worker/`、`backend/internal/worker/`、`backend/internal/scheduler/` |
+| **新增 / 修改 Worker 定时任务或探针** | [`architecture/worker.md`](./architecture/worker.md) | `backend/cmd/worker/`、`backend/internal/worker/`、`backend/internal/scheduler/`、`backend/internal/source/` |
 | **修改伤害计算引擎 / Smogon Bundle** | [`architecture/overview.md`](./architecture/overview.md), [`rules/dev-guidelines.md`](./rules/dev-guidelines.md) | `backend/internal/battle/`, `scripts/build-smogon-bundle.mjs` |
-| **爬虫解析 / 写库 / 形态规则** | [`architecture/crawler.md`](./architecture/crawler.md), [`architecture/database.md`](./architecture/database.md) | `backend/cmd/crawler/`, `backend/internal/crawler/` |
+| **数据源解析 / 形态规则 / 原子同步** | [`architecture/worker.md`](./architecture/worker.md), [`architecture/database.md`](./architecture/database.md) | `backend/internal/source/`, `backend/internal/service/sync_*.go`, `backend/internal/store/` |
 | **Web 前端页面 / 公共组件 / 样式** | [`rules/dev-guidelines.md`](./rules/dev-guidelines.md), [`architecture/api.md`](./architecture/api.md) | `frontend/web/`, `frontend/shared-types/` |
 | **微信小程序开发 / 视觉设计** | [`rules/dev-guidelines.md`](./rules/dev-guidelines.md), [`.claude/mvp/design-guide.md`](../.claude/mvp/design-guide.md) | `frontend/miniprogram/` |
 | **认领 Bug 修复 / 新功能 / 技术债** | [`backlog/INDEX.md`](./backlog/INDEX.md) | 按任务条目中的「涉及路径」定位 |
@@ -32,10 +32,9 @@
 | --- | --- |
 | [`architecture/overview.md`](./architecture/overview.md) | 项目定位、目录结构、七层架构、数据流、环境变量与生产部署总览（双线 CDN + VPS 双网络隔离） |
 | [`architecture/deployment.md`](./architecture/deployment.md) | **网络与生产部署权威手册**：双线全链路拓扑（Cloudflare Pages + EdgeOne Makers）、VPS 双网络隔离、5 容器资源与安全基线、CI/CD 工作流矩阵与 0 秒中断无缝切流手册 |
-| [`architecture/database.md`](./architecture/database.md) | 全部 33 张表结构分组、ER 关系、形态优先 & 世代范围模型、SQLite → PostgreSQL 迁移机制 |
+| [`architecture/database.md`](./architecture/database.md) | 全部 34 张表结构分组、ER 关系、形态优先 & `(generation, game_version_code)` 快照模型与表/列注释 |
 | [`architecture/api.md`](./architecture/api.md) | HTTP API 接口约定：通用信封、每个端点的请求参数与响应字段（图鉴/招式/特性/道具/场地/Champions/伤害计算/搜索/名称解析/图片代理） |
-| [`architecture/worker.md`](./architecture/worker.md) | Worker 接口约定：`/healthz` `/status` `POST /trigger`、`jobs.json` 与 `champions-season-sync` / `champions-regulation-sync` / `usage-sync` 的参数和执行结果 |
-| [`architecture/crawler.md`](./architecture/crawler.md) | Go 爬虫（Cobra + Colly）四层架构、12 个子命令与参数、52Poké & pokechamdb 采集规范、形态映射规则与 DML-only 写库约束 |
+| [`architecture/worker.md`](./architecture/worker.md) | Worker 接口约定：`/healthz` `/status` `POST /trigger`、`jobs.json`、8 个单实体原子同步任务、`dex-sync-pipeline` 及 `champions-*` / `usage-sync` 的参数和执行结果 |
 
 ### 2. 开发规则与工程约束（`docs/rules/`）
 
@@ -48,7 +47,14 @@
 | [`rules/shared.md`](./rules/shared.md) | **公共方法登记**：实现前先查；新增跨调用方复用的通用方法时同一改动内补一行 |
 | [`../.claude/mvp/design-guide.md`](../.claude/mvp/design-guide.md) | **小程序 UI 设计指南**：色彩体系、圆角、毛玻璃规范、TabBar 与各页面规格 |
 
-### 3. 待办事项与演进路线（`docs/backlog/`）
+### 3. 技术方案留痕（`docs/plans/`）
+
+描述每次功能开发、Bug 修复与架构重构“**为什么这样设计、改了什么、如何验证**”：
+
+- 统一按 `docs/plans/YYYY-MM-DD-<topic-slug>.md` 命名，在编码前随方案确认一并落盘，并在设计调整或实施完成后同步更新状态，便于自查与追溯（规则见 [`AGENTS.md`](../AGENTS.md) 第三节第 0 条）。
+- 注意：已实施方案仅用于历史决策追溯；系统当前态架构仍以 `docs/architecture/` 为唯一权威来源。
+
+### 4. 待办事项与演进路线（`docs/backlog/`）
 
 描述项目“**接下来要做什么**”：
 
@@ -60,7 +66,7 @@
 | [`backlog/effects-extraction-plan.md`](./backlog/effects-extraction-plan.md) | 战斗与场地效果 6 张表的自动化提取演进方案（规则优先 + AI Structured Output 兜底） |
 | [`backlog/wechat-mp-integration-plan.md`](./backlog/wechat-mp-integration-plan.md) | 微信公众号打通与日更专栏调研方案（个人号权限边界、快照表、带图日报流水线、资讯合刊与聊天咨询） |
 
-### 4. 历史归档（`docs/archive/`）
+### 5. 历史归档（`docs/archive/`）
 
 > **⚠️ 仅供历史背景追溯，不可作为当前实现或开发约束依据。**
 
@@ -68,6 +74,7 @@
 | --- | --- |
 | [`archive/optimization-plan-legacy.md`](./archive/optimization-plan-legacy.md) | 基于已移除的 Hono / Drizzle / Cloudflare / Python 爬虫旧架构的优化清单；已完成或已作废，仅剩 4 项通用优化已迁入 `backlog/INDEX.md` |
 | [`archive/ko-calculator-legacy.md`](./archive/ko-calculator-legacy.md) | 早期基于 Pikalytics + `meta_*` 表的 KO 计算器草案；实际已基于 pokechamdb + `champions_usage_*` + DamagePage Tab 落地，剩余增强项已并入 `backlog/feature-roadmap.md` |
+| [`archive/crawler-legacy.md`](./archive/crawler-legacy.md) | 历史一次性 Go 爬虫 CLI（`cmd/crawler`）与 `internal/crawler` 四层文档；已在 `DATA-06` 改造中彻底废弃并移除，数据同步统一收敛至 Worker 定时/手动任务与 `internal/source` + `internal/service` 原子同步服务 |
 
 ---
 

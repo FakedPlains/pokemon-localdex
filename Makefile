@@ -1,4 +1,4 @@
-.PHONY: dev-api dev-worker crawl-usage-latest dev-web build build-api build-worker build-crawler build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down docker-build docker-build-api docker-build-worker docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker setup-gitnexus
+.PHONY: dev-api dev-worker dev-web build build-api build-worker build-web test test-go test-web db-tunnel db-tunnel-status db-tunnel-stop db-up db-down docker-build docker-build-api docker-build-worker docker-up docker-down ghcr-push ghcr-push-api ghcr-push-worker setup-gitnexus
 
 -include backend/.env
 ifdef DATABASE_URL
@@ -42,24 +42,17 @@ dev-api:
 dev-worker:
 	@./scripts/ensure-db-tunnel.sh run -- sh -c 'cd backend && go build -o /tmp/localdex-worker-dev ./cmd/worker && DATABASE_URL="$(EFFECTIVE_DATABASE_URL)" exec /tmp/localdex-worker-dev'
 
-# 手动立即执行一次最新赛季单双打使用率采集（完成后自动关闭隧道）
-crawl-usage-latest:
-	@./scripts/ensure-db-tunnel.sh run -- sh -c 'cd backend && DATABASE_URL="$(EFFECTIVE_DATABASE_URL)" go run ./cmd/crawler --refresh-raw usage --season latest --format all'
-
 dev-web:
 	cd frontend && npm run dev:web
 
 # 编译构建
-build: build-api build-worker build-crawler build-web
+build: build-api build-worker build-web
 
 build-api:
 	cd backend && go build -o bin/localdex-api ./cmd/api
 
 build-worker:
 	cd backend && go build -o bin/localdex-worker ./cmd/worker
-
-build-crawler:
-	cd backend && go build -o bin/localdex-crawler ./cmd/crawler
 
 build-web:
 	cd frontend && npm run build:web

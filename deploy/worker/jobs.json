@@ -1,5 +1,89 @@
 {
   "jobs": {
+    "ability-sync": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "item-sync": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "move-sync": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "field-effect-sync": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "pokemon-sync": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "form-item-sync": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "evolution-sync": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "learnset-sync": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "generations": [99],
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
+    "dex-sync-pipeline": {
+      "enabled": true,
+      "schedule": "",
+      "runOnStart": false,
+      "params": {
+        "mode": "missing",
+        "generations": [99],
+        "interval": 1.5,
+        "refreshRaw": true
+      }
+    },
     "champions-season-sync": {
       "enabled": true,
       "schedule": "30 3 * * *",
@@ -16,6 +100,8 @@
       "runOnStart": false,
       "params": {
         "leadDays": 3,
+        "autoBackfill": true,
+        "syncLearnsets": true,
         "interval": 1.5,
         "refreshRaw": true
       }

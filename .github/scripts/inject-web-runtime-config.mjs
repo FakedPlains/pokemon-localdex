@@ -34,6 +34,20 @@ if (!fs.existsSync(distDir) || !fs.statSync(distDir).isDirectory()) {
 const serialized = JSON.stringify({ apiBaseUrl }).replace(/</g, "\\u003c");
 const configJs = `window.__LOCALDEX_CONFIG__ = ${serialized};`;
 
+let apiOrigin = "";
+try {
+  apiOrigin = new URL(apiBaseUrl).origin;
+} catch {
+  console.error(`Error: invalid ${envVarName} URL "${apiBaseUrl}".`);
+  process.exit(1);
+}
+const escapedOrigin = apiOrigin.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+// Preconnect to the cross-origin API host during initial HTML parsing so DNS+TCP+TLS
+// finishes in parallel with JS bundle loading instead of blocking the first API/image waterfall.
+const preconnectTags =
+  `<link rel="preconnect" href="${escapedOrigin}" crossorigin />\n` +
+  `    <link rel="dns-prefetch" href="${escapedOrigin}" />\n    `;
+
 // Keep standalone runtime-config.js for diagnostics / compatibility.
 fs.writeFileSync(path.join(distDir, "runtime-config.js"), `${configJs}\n`, "utf8");
 
@@ -56,9 +70,12 @@ for (const file of htmlFiles) {
     console.error(`Error: expected <script src="/runtime-config.js"></script> tag in ${filePath}.`);
     process.exit(1);
   }
-  fs.writeFileSync(filePath, html.replace(scriptRe, `<script>${configJs}</script>`), "utf8");
+  const hasPreconnect = html.includes(`rel="preconnect" href="${escapedOrigin}"`);
+  const replacement = `${hasPreconnect ? "" : preconnectTags}<script>${configJs}</script>`;
+  // Use a replacer function so literal `$` characters in API URLs never trigger $&/$' expansion.
+  fs.writeFileSync(filePath, html.replace(scriptRe, () => replacement), "utf8");
 }
 
 console.log(
-  `Injected inline runtime config (${apiBaseUrl}) into ${htmlFiles.length} HTML entry files in ${distDir}.`,
+  `Injected inline runtime config and preconnect (${apiOrigin}) into ${htmlFiles.length} HTML entry files in ${distDir}.`,
 );

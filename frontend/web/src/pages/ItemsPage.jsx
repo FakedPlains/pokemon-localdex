@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.ts";
 import { useInfiniteApi } from "../hooks/useInfiniteApi.js";
-import { parseExpandParam } from "../utils/helpers.js";
+import { parseExpandParam } from "../utils/helpers.ts";
 import { clearLocationSearch } from "../utils/router.ts";
 import ExternalImage from "../components/ExternalImage.tsx";
 import { CatalogListSkeleton } from "../components/Skeleton.tsx";

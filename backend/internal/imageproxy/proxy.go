@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -21,7 +23,7 @@ import (
 const (
 	MaxImageBytes          = 10 << 20 // 10 MiB
 	maxURLLen              = 2048
-	defaultMaxConcurrency  = 6
+	defaultMaxConcurrency  = 16
 	defaultMaxCacheMB      = 256
 	maxNegCacheEntries     = 2048
 	defaultNegCacheTTL     = 5 * time.Minute
@@ -89,7 +91,7 @@ var allowedContentTypes = map[string]bool{
 type Config struct {
 	CacheDir       string
 	Client         *http.Client
-	MaxConcurrency int   // 0 uses IMAGE_PROXY_MAX_CONCURRENCY or default (6)
+	MaxConcurrency int   // 0 uses IMAGE_PROXY_MAX_CONCURRENCY or default (16)
 	MaxCacheBytes  int64 // 0 uses IMAGE_CACHE_MAX_MB or default (256 MiB); <0 disables pruning
 }
 
@@ -227,9 +229,72 @@ func validateRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+// isBlockedIP rejects loopback, private, link-local, multicast, unspecified,
+// and RFC 6598 CGNAT addresses (including IPv4-mapped IPv6 forms) to prevent DNS Rebinding SSRF.
+func isBlockedIP(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	addr = addr.Unmap()
+	return !addr.IsValid() ||
+		addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		cgnatPrefix.Contains(addr)
+}
+
+func safeDialContext(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid dial address: %w", err)
+		}
+		if literalIP := net.ParseIP(host); literalIP != nil {
+			if isBlockedIP(literalIP) {
+				return nil, fmt.Errorf("blocked non-public ip: %s", host)
+			}
+			return dialer.DialContext(ctx, network, addr)
+		}
+
+		ipAddrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ipAddrs) == 0 {
+			return nil, fmt.Errorf("no ip resolved for host %s", host)
+		}
+		for _, ipAddr := range ipAddrs {
+			if isBlockedIP(ipAddr.IP) {
+				return nil, fmt.Errorf("blocked non-public resolved ip for host %s", host)
+			}
+		}
+
+		var lastErr error
+		for _, ipAddr := range ipAddrs {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+}
+
 func newDefaultHTTPClient(transport http.RoundTripper) *http.Client {
 	if transport == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.DialContext = safeDialContext(&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		})
 		t.MaxIdleConns = 64
 		t.MaxIdleConnsPerHost = 32
 		t.IdleConnTimeout = 90 * time.Second
@@ -289,6 +354,14 @@ func New(cfg Config) *Proxy {
 // Resolve validates rawURL, checks disk and negative caches, and performs a
 // deduplicated upstream fetch on miss.
 func (p *Proxy) Resolve(ctx context.Context, rawURL string) (*Result, error) {
+	return p.ResolveWithMissGate(ctx, rawURL, nil)
+}
+
+// ResolveWithMissGate behaves like Resolve, but invokes beforeFetch only when
+// both disk cache and negative cache miss and an upstream fetch is required.
+// Callers use this hook to apply stricter per-IP rate limits to cold upstream
+// misses without throttling already-cached disk hits (e.g. cold CDN PoP fills).
+func (p *Proxy) ResolveWithMissGate(ctx context.Context, rawURL string, beforeFetch func() error) (*Result, error) {
 	parsed, err := ValidateURL(rawURL)
 	if err != nil {
 		return nil, err
@@ -302,6 +375,11 @@ func (p *Proxy) Resolve(ctx context.Context, rawURL string) (*Result, error) {
 	}
 	if msg, ok := p.negCache.get(key); ok {
 		return nil, newProxyError(ErrNotFound, msg, nil)
+	}
+	if beforeFetch != nil {
+		if err := beforeFetch(); err != nil {
+			return nil, err
+		}
 	}
 
 	res, err := p.fetch(ctx, key, etag, normalized)

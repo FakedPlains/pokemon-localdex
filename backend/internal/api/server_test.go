@@ -211,7 +211,7 @@ func assertEnvelopeCode(t *testing.T, rec *httptest.ResponseRecorder, wantCode i
 }
 
 func TestBattleDamageValidationRejectsInvalidIDsAndFields(t *testing.T) {
-	srv := NewServer(nil, Config{})
+	srv := NewServer(nil, Config{BattleDamageRateLimit: -1})
 	h := srv.Handler()
 
 	cases := []struct {
@@ -320,7 +320,7 @@ func TestBattleDamageValidationRejectsInvalidIDsAndFields(t *testing.T) {
 }
 
 func TestBattleDamageQuickValidationAndLimits(t *testing.T) {
-	srv := NewServer(nil, Config{})
+	srv := NewServer(nil, Config{BattleQuickRateLimit: -1})
 	h := srv.Handler()
 
 	// Unknown route & retired /battle/damage/batch -> HTTP 200 + CodeNotFound
@@ -447,7 +447,10 @@ func TestPokemonListQuerySortAndOrder(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := tc.query.toFilters()
+			f, errMsg := tc.query.toFilters()
+			if errMsg != "" {
+				t.Fatalf("toFilters() unexpected errMsg=%q", errMsg)
+			}
 			if f.Sort != tc.wantSort || f.Order != tc.wantOrder {
 				t.Fatalf("toFilters() = (sort=%q, order=%q), want (%q, %q)", f.Sort, f.Order, tc.wantSort, tc.wantOrder)
 			}

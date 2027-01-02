@@ -7,13 +7,36 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func (s *Server) handleListAbilities(c *gin.Context) {
-	filters := service.AbilityListFilters{
-		Query:      c.Query("q"),
-		Generation: queryInt(c, "generation"),
-		Limit:      clampListLimit(queryInt(c, "limit")),
-		Offset:     clampOffset(queryIntDefault(c, "offset", 0)),
+func parseAbilityFilterQuery(c *gin.Context) (service.AbilityListFilters, bool) {
+	query, errMsg := parseOptionalTextQuery(c, "q", "搜索关键词", maxQueryTextRunes)
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return service.AbilityListFilters{}, false
 	}
+	gen, errMsg := parseOptionalGenerationQuery(c, "generation")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return service.AbilityListFilters{}, false
+	}
+	return service.AbilityListFilters{
+		Query:      query,
+		Generation: gen,
+	}, true
+}
+
+func (s *Server) handleListAbilities(c *gin.Context) {
+	filters, ok := parseAbilityFilterQuery(c)
+	if !ok {
+		return
+	}
+	limit, offset, errMsg := parseDefaultListPagination(c)
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+	filters.Limit = limit
+	filters.Offset = offset
+
 	res, err := s.svc.ListAbilities(c.Request.Context(), filters)
 	if err != nil {
 		respondInternalError(c, "ListAbilities", err)
@@ -28,10 +51,11 @@ func (s *Server) handleAbilityPosition(c *gin.Context) {
 		respondFail(c, CodeInvalidParam, "无效的特性 ID")
 		return
 	}
-	pos, err := s.svc.GetAbilityPosition(c.Request.Context(), id, service.AbilityListFilters{
-		Query:      c.Query("q"),
-		Generation: queryInt(c, "generation"),
-	})
+	filters, ok := parseAbilityFilterQuery(c)
+	if !ok {
+		return
+	}
+	pos, err := s.svc.GetAbilityPosition(c.Request.Context(), id, filters)
 	if err != nil {
 		respondInternalError(c, "GetAbilityPosition", err)
 		return
@@ -58,8 +82,11 @@ func (s *Server) handlePokemonByAbility(c *gin.Context) {
 		respondFail(c, CodeInvalidParam, "无效的特性 ID")
 		return
 	}
-	limit := clampListLimit(queryInt(c, "limit"))
-	offset := clampOffset(queryIntDefault(c, "offset", 0))
+	limit, offset, errMsg := parseDefaultListPagination(c)
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
 	res, err := s.svc.GetPokemonByAbility(c.Request.Context(), id, service.PaginationParams{Limit: limit, Offset: offset})
 	if err != nil {
 		respondInternalError(c, "GetPokemonByAbility", err)

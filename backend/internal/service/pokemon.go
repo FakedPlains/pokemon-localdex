@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"slices"
+
+	"github.com/fakedplains/pokemon-localdex/internal/store"
 )
 
 // ── Pokemon & Form DTOs ──
@@ -40,21 +42,21 @@ type FormAbilityItem struct {
 }
 
 type FormStatVariant struct {
-	GenerationStart *int      `json:"generationStart,omitempty"`
-	GenerationEnd   *int      `json:"generationEnd,omitempty"`
+	Generation      int       `json:"generation"`
+	GameVersionCode string    `json:"gameVersionCode,omitempty"`
 	BaseStats       StatBlock `json:"baseStats"`
 }
 
 type FormTypeVariant struct {
-	GenerationStart *int   `json:"generationStart,omitempty"`
-	GenerationEnd   *int   `json:"generationEnd,omitempty"`
+	Generation      int    `json:"generation"`
+	GameVersionCode string `json:"gameVersionCode,omitempty"`
 	PrimaryType     string `json:"primaryType"`
 	SecondaryType   string `json:"secondaryType,omitempty"`
 }
 
 type FormAbilityVariant struct {
-	GenerationStart *int              `json:"generationStart,omitempty"`
-	GenerationEnd   *int              `json:"generationEnd,omitempty"`
+	Generation      int               `json:"generation"`
+	GameVersionCode string            `json:"gameVersionCode,omitempty"`
 	Abilities       []FormAbilityItem `json:"abilities"`
 }
 
@@ -65,25 +67,29 @@ type RequiredItemInfo struct {
 }
 
 type PokemonFormEntry struct {
-	ID              int                   `json:"id"`
-	FormKey         string                `json:"formKey"`
-	FormType        string                `json:"formType"`
-	FormCategory    string                `json:"formCategory"`
-	CanonicalNameZh string                `json:"canonicalNameZh"`
-	DisplayNameZh   string                `json:"displayNameZh"`
-	NameZh          string                `json:"nameZh"`
-	NameEn          string                `json:"nameEn,omitempty"`
-	IsDefault       bool                  `json:"isDefault"`
-	SortOrder       int                   `json:"sortOrder"`
-	PrimaryType     string                `json:"primaryType,omitempty"`
-	SecondaryType   string                `json:"secondaryType,omitempty"`
-	Abilities       []FormAbilityItem     `json:"abilities"`
-	BaseStats       *StatBlock            `json:"baseStats,omitempty"`
-	Images          map[string]ImageAsset `json:"images"`
-	StatVariants    []FormStatVariant     `json:"statVariants,omitempty"`
-	TypeVariants    []FormTypeVariant     `json:"typeVariants,omitempty"`
-	AbilityVariants []FormAbilityVariant  `json:"abilityVariants,omitempty"`
-	RequiredItem    *RequiredItemInfo     `json:"requiredItem,omitempty"`
+	ID                   int                   `json:"id"`
+	FormKey              string                `json:"formKey"`
+	FormType             string                `json:"formType"`
+	FormCategory         string                `json:"formCategory"`
+	CanonicalNameZh      string                `json:"canonicalNameZh"`
+	DisplayNameZh        string                `json:"displayNameZh"`
+	NameZh               string                `json:"nameZh"`
+	NameEn               string                `json:"nameEn,omitempty"`
+	IsDefault            bool                  `json:"isDefault"`
+	SortOrder            int                   `json:"sortOrder"`
+	Category             string                `json:"category,omitempty"`
+	HeightM              *float64              `json:"heightM,omitempty"`
+	WeightKg             *float64              `json:"weightKg,omitempty"`
+	IntroducedGeneration *int                  `json:"introducedGeneration,omitempty"`
+	PrimaryType          string                `json:"primaryType,omitempty"`
+	SecondaryType        string                `json:"secondaryType,omitempty"`
+	Abilities            []FormAbilityItem     `json:"abilities"`
+	BaseStats            *StatBlock            `json:"baseStats,omitempty"`
+	Images               map[string]ImageAsset `json:"images"`
+	StatVariants         []FormStatVariant     `json:"statVariants,omitempty"`
+	TypeVariants         []FormTypeVariant     `json:"typeVariants,omitempty"`
+	AbilityVariants      []FormAbilityVariant  `json:"abilityVariants,omitempty"`
+	RequiredItem         *RequiredItemInfo     `json:"requiredItem,omitempty"`
 }
 
 type PokemonSummaryDetail struct {
@@ -116,6 +122,7 @@ type PokemonListFilters struct {
 	Types             []string
 	Generation        *int
 	ChampionsSeasonID *int
+	UseLatestSeason   bool
 	BattleFormat      string
 	Sort              string
 	Order             string
@@ -232,17 +239,29 @@ func (s *Service) formTypeSet(ctx context.Context, types []string) (map[int]bool
 	return set, nil
 }
 
-func (s *Service) currentFormStatsMap(ctx context.Context, formIDs []int) (map[int]*StatBlock, error) {
-	rows, err := s.store.ListFormStatsByFormIDs(ctx, formIDs, true)
-	if err != nil {
-		return nil, err
-	}
+func buildFormStatsMap(rows []store.PokemonFormStatModel) map[int]*StatBlock {
 	result := make(map[int]*StatBlock, len(rows))
 	for _, r := range rows {
 		sb := &StatBlock{HP: r.HP, Atk: r.Atk, Def: r.Def, SpA: r.SpA, SpD: r.SpD, Spe: r.Spe}
 		result[r.FormID] = sb
 	}
-	return result, nil
+	return result
+}
+
+func (s *Service) currentFormStatsMap(ctx context.Context, formIDs []int) (map[int]*StatBlock, error) {
+	rows, err := s.store.ListFormStatsByFormIDs(ctx, formIDs, true)
+	if err != nil {
+		return nil, err
+	}
+	return buildFormStatsMap(rows), nil
+}
+
+func (s *Service) championsFormStatsMap(ctx context.Context, formIDs []int) (map[int]*StatBlock, error) {
+	rows, err := s.store.ListChampionsFormStatsByFormIDs(ctx, formIDs)
+	if err != nil {
+		return nil, err
+	}
+	return buildFormStatsMap(rows), nil
 }
 
 func (s *Service) currentFormTypesMap(ctx context.Context, formIDs []int) (map[int][]string, error) {
@@ -260,12 +279,8 @@ func (s *Service) currentFormTypesMap(ctx context.Context, formIDs []int) (map[i
 	return result, nil
 }
 
-func (s *Service) currentFormAbilitiesMap(ctx context.Context, formIDs []int) (map[int]*formAbilityAgg, error) {
-	rows, err := s.store.ListFormAbilitiesByFormIDs(ctx, formIDs, true)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[int]*formAbilityAgg, len(formIDs))
+func buildFormAbilitiesMap(rows []store.PokemonFormAbilityModel, capHint int) map[int]*formAbilityAgg {
+	result := make(map[int]*formAbilityAgg, capHint)
 	for _, r := range rows {
 		agg, ok := result[r.FormID]
 		if !ok {
@@ -280,7 +295,23 @@ func (s *Service) currentFormAbilitiesMap(ctx context.Context, formIDs []int) (m
 			agg.Abilities = append(agg.Abilities, r.AbilityNameZh)
 		}
 	}
-	return result, nil
+	return result
+}
+
+func (s *Service) currentFormAbilitiesMap(ctx context.Context, formIDs []int) (map[int]*formAbilityAgg, error) {
+	rows, err := s.store.ListFormAbilitiesByFormIDs(ctx, formIDs, true)
+	if err != nil {
+		return nil, err
+	}
+	return buildFormAbilitiesMap(rows, len(formIDs)), nil
+}
+
+func (s *Service) championsFormAbilitiesMap(ctx context.Context, formIDs []int) (map[int]*formAbilityAgg, error) {
+	rows, err := s.store.ListChampionsFormAbilitiesByFormIDs(ctx, formIDs)
+	if err != nil {
+		return nil, err
+	}
+	return buildFormAbilitiesMap(rows, len(formIDs)), nil
 }
 
 func (s *Service) officialImagesMap(ctx context.Context, formIDs []int) (map[int]*ImageAsset, error) {

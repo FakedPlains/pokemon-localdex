@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.ts";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { STAT_KEYS, TYPE_OPTIONS, GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
-import { getPokemonPreviewImage, formatGenerationLabel } from "../utils/helpers.js";
-import { proxyImageUrl } from "../utils/imageProxy.js";
+import { getPokemonPreviewImage, formatGenerationLabel } from "../utils/helpers.ts";
+import ExternalImage from "./ExternalImage.tsx";
 import CustomSelect from "./CustomSelect.jsx";
 import Loading from "./Loading.tsx";
 import { CompactListSkeleton } from "./Skeleton.tsx";
@@ -358,7 +358,7 @@ export default function PokemonPickerList({
             </tr>
           </thead>
           <tbody>
-            {visible.map((p) => {
+            {visible.map((p, index) => {
               const img = getPokemonPreviewImage(p);
               const bst = STAT_KEYS.reduce((s, k) => s + (p.baseStats?.[k] || 0), 0);
               const rowKey = `${p.id}-${p.formId || "d"}`;
@@ -392,7 +392,16 @@ export default function PokemonPickerList({
                     </td>
                   )}
                   <td className="cfg-td-img">
-                    {img?.url && <img src={proxyImageUrl(img.url)} alt={p.nameZh || ""} loading="lazy" />}
+                    {img?.url && (
+                      <ExternalImage
+                        src={img.url}
+                        alt={p.nameZh || ""}
+                        width={36}
+                        height={36}
+                        loading={index < 16 ? "eager" : "lazy"}
+                        fallbackText=""
+                      />
+                    )}
                   </td>
                   <td className="cfg-td-name">
                     <span className="cfg-td-name-zh" title={showFormBadge ? `${p.nameZh} · ${p.formName}` : p.nameZh}>

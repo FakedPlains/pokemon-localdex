@@ -117,7 +117,8 @@ func (c CommonJobConfig) Resolve(spec CommonJobSpec, override *JobOverride, cmd 
 		if override.Enabled != nil {
 			out.Enabled = *override.Enabled
 		}
-		if override.Schedule != nil && strings.TrimSpace(*override.Schedule) != "" {
+		if override.Schedule != nil {
+			// Explicit "schedule": "" in jobs.json / WORKER_JOBS_JSON clears a non-empty built-in Cron.
 			out.Schedule = strings.TrimSpace(*override.Schedule)
 		}
 		if override.RunOnStart != nil {

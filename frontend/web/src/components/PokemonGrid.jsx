@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { getCachedApiData, unifiedApi } from "../utils/api.js";
+import { getCachedApiData, unifiedApi } from "../utils/api.ts";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { useDelayedLoading } from "../hooks/useDelayedLoading.ts";
 import { TYPE_BG_COLORS_CARD } from "@pokemon-localdex/store-types/constants";
 import { typeIconSrc } from "../utils/iconPaths.js";
-import { proxyImageUrl } from "../utils/imageProxy.js";
+import ExternalImage from "./ExternalImage.tsx";
 import { getShortFormName } from "./pokedex/formUtils.ts";
 import { PokemonGridSkeleton } from "./Skeleton.tsx";
 
@@ -104,7 +104,7 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
         </div>
       )}
       <div className="shared-pokemon-grid shared-refresh-body">
-        {pokemon.map((p) => {
+        {pokemon.map((p, index) => {
           const shortFormName = p.formName ? getShortFormName(p.formName) : "";
           const href = p.formName && p.formId
             ? `/pokemon?id=${p.id}&formId=${p.formId}`
@@ -117,12 +117,14 @@ export default function PokemonGrid({ apiPath, emptyText = "暂无数据", label
             style={{ background: TYPE_BG_COLORS_CARD[p.primaryType] || "rgba(200,200,200,0.12)" }}
           >
             {p.image && (
-              <img
+              <ExternalImage
                 className="shared-pokemon-card-img"
-                src={proxyImageUrl(p.image)}
+                src={p.image}
                 alt={p.formName || p.nameZh}
-                loading="lazy"
-                onError={(e) => { e.target.style.display = "none"; e.target.insertAdjacentHTML("afterend", '<span class="shared-pokemon-card-img-fallback">?</span>'); }}
+                width={64}
+                height={64}
+                loading={index < 12 ? "eager" : "lazy"}
+                fallbackClassName="shared-pokemon-card-img-fallback"
               />
             )}
             <span className="shared-pokemon-card-dex">#{String(p.dexNumber).padStart(4, "0")}</span>

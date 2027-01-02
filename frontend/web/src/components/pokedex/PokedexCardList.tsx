@@ -1,11 +1,12 @@
-import { type RefObject } from "react";
-import { motion } from "framer-motion";
+import { memo, type RefObject } from "react";
 import type { PokemonCardSummary } from "@pokemon-localdex/store-types";
 import { TYPE_BG_RGB } from "@pokemon-localdex/store-types/constants";
-import TypeChip from "../TypeChip.jsx";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import ExternalImage from "../ExternalImage.tsx";
+import TypeChip from "../TypeChip.tsx";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
 import { getShortFormName } from "./formUtils";
+
+const EAGER_CARD_IMAGE_COUNT = 16;
 
 interface PokedexCardListProps {
   displayList: PokemonCardSummary[];
@@ -20,7 +21,7 @@ interface PokedexCardListProps {
   activeCardRef: RefObject<HTMLButtonElement | null>;
 }
 
-export default function PokedexCardList({
+function PokedexCardList({
   displayList,
   loading,
   hasSelection,
@@ -40,20 +41,19 @@ export default function PokedexCardList({
         </div>
       )}
       {displayList.length === 0 && !loading && <div className="dex-empty">没有匹配的宝可梦。</div>}
-      {displayList.map((member) => {
+      {displayList.map((member, index) => {
         const slug = member.formId ? `${member.id}-f${member.formId}` : String(member.id);
         const isActive = selectedSlug === slug;
         const image = getPokemonPreviewImage(member);
+        const isAboveFold = index < EAGER_CARD_IMAGE_COUNT;
         return (
-          <motion.button
-            layout
-            layoutId={`dex-item-${slug}`}
+          <button
+            type="button"
             key={slug}
             ref={isActive ? activeCardRef : undefined}
             data-slug={slug}
             className={`dex-item ${hasSelection ? "dex-item-compact" : ""} ${isActive ? "dex-item-active" : ""}`}
             onClick={() => onSelect(slug)}
-            transition={{ layout: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } }}
           >
             <div className="dex-item-numbers">
               {member.usageRank != null && (
@@ -75,9 +75,20 @@ export default function PokedexCardList({
               className="dex-item-img"
               style={{ "--type-rgb": member.primaryType ? TYPE_BG_RGB[member.primaryType] || "200,200,200" : "200,200,200" } as React.CSSProperties}
             >
-              {image?.url
-                ? <img src={proxyImageUrl(image.url)} alt={image.alt || member.nameZh} loading="lazy" title={member.nameZh} />
-                : <span className="dex-card-placeholder">?</span>}
+              {image?.url ? (
+                <ExternalImage
+                  src={image.url}
+                  alt={image.alt || member.nameZh}
+                  title={member.nameZh}
+                  width={84}
+                  height={84}
+                  loading={isAboveFold ? "eager" : "lazy"}
+                  fetchPriority={isAboveFold ? "high" : undefined}
+                  fallbackClassName="dex-card-placeholder"
+                />
+              ) : (
+                <span className="dex-card-placeholder">?</span>
+              )}
             </div>
             <div className="dex-item-info">
               <span className="dex-item-name-row">
@@ -90,7 +101,7 @@ export default function PokedexCardList({
               <TypeChip type={member.primaryType} />
               <TypeChip type={member.secondaryType} />
             </div>
-          </motion.button>
+          </button>
         );
       })}
       {hasMore && (
@@ -101,3 +112,5 @@ export default function PokedexCardList({
     </div>
   );
 }
+
+export default memo(PokedexCardList);

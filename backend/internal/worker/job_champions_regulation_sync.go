@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/fakedplains/pokemon-localdex/internal/crawler/source/wiki52poke"
+	"github.com/fakedplains/pokemon-localdex/internal/datasync"
 	"github.com/fakedplains/pokemon-localdex/internal/scheduler"
-	"github.com/fakedplains/pokemon-localdex/internal/service"
+	"github.com/fakedplains/pokemon-localdex/internal/source/wiki52poke"
 	"github.com/fakedplains/pokemon-localdex/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -19,18 +19,30 @@ func init() {
 
 // championsRegulationSyncParams is the jobs.json and POST /trigger/champions-regulation-sync payload.
 type championsRegulationSyncParams struct {
-	LeadDays     int     `json:"leadDays"`
-	IgnoreWindow *bool   `json:"ignoreWindow,omitempty"`
-	Force        bool    `json:"force"`
-	AllowShrink  bool    `json:"allowShrink"`
-	DryRun       bool    `json:"dryRun"`
-	RefreshRaw   bool    `json:"refreshRaw"`
-	Interval     float64 `json:"interval"`
+	LeadDays       int     `json:"leadDays"`
+	IgnoreWindow   *bool   `json:"ignoreWindow,omitempty"`
+	Force          bool    `json:"force"`
+	AllowShrink    bool    `json:"allowShrink"`
+	AutoBackfill   *bool   `json:"autoBackfill,omitempty"`   // default true: orchestrate atomic jobs before writing pool
+	SyncLearnsets  *bool   `json:"syncLearnsets,omitempty"`  // default true: sync gen=99 learnsets for newly pooled species
+	RefreshChanges bool    `json:"refreshChanges,omitempty"` // refresh gen=99 move/ability change descriptions
+	DryRun         bool    `json:"dryRun"`
+	RefreshRaw     bool    `json:"refreshRaw"`
+	Interval       float64 `json:"interval"`
+}
+
+// ChampionsRegulationJobResult wraps ChampionsSyncSummary at the top JSON level while
+// attaching orchestrated backfill steps and post-sync structural calc data gaps.
+type ChampionsRegulationJobResult struct {
+	*datasync.ChampionsSyncSummary
+	BackfillPlan  *datasync.ChampionsBackfillPlan `json:"backfillPlan,omitempty"`
+	BackfillSteps []PipelineStepResult            `json:"backfillSteps,omitempty"`
+	DataGaps      *datasync.ChampionsDataGaps     `json:"dataGaps,omitempty"`
 }
 
 func defaultChampionsRegulationSyncParams() championsRegulationSyncParams {
 	return championsRegulationSyncParams{
-		LeadDays:   service.DefaultChampionsSyncLeadDays,
+		LeadDays:   datasync.DefaultChampionsSyncLeadDays,
 		RefreshRaw: true,
 		Interval:   1.5,
 	}
@@ -135,7 +147,7 @@ func (m *championsRegulationSyncModule) Register(
 	rawDir := filepath.Join(cfg.RawDir, "wiki52poke")
 	return scheduler.Register(sched, scheduler.JobConfig[championsRegulationSyncParams]{
 		Name:        m.Name(),
-		Description: "Sync Champions regulations, eligible Pokemon, and battle items from 52Poké Wiki",
+		Description: "Sync Champions regulations, eligible Pokemon, and battle items from 52Poké Wiki (with ordered atomic entity backfill)",
 		Schedule:    schedCfg.Schedule,
 		RunOnStart:  schedCfg.RunOnStart,
 		Defaults:    func() championsRegulationSyncParams { return defaults },
@@ -146,14 +158,196 @@ func (m *championsRegulationSyncModule) Register(
 				p.RefreshRaw,
 				time.Duration(p.Interval*float64(time.Second)),
 			)
-			return service.NewChampionsSync(st, src).Sync(ctx, service.ChampionsSyncRequest{
-				Scopes:       "regulations,items",
-				LeadDays:     p.LeadDays,
-				IgnoreWindow: resolveIgnoreWindow(ctx, p.IgnoreWindow),
-				Force:        p.Force,
-				AllowShrink:  p.AllowShrink,
-				DryRun:       p.DryRun,
-			})
+			svc := datasync.NewChampionsSync(st, src)
+			return executeChampionsRegulationSync(ctx, sched, svc, p)
 		},
 	})
+}
+
+func executeChampionsRegulationSync(
+	ctx context.Context,
+	sched *scheduler.Scheduler,
+	svc *datasync.ChampionsSyncService,
+	p championsRegulationSyncParams,
+) (*ChampionsRegulationJobResult, error) {
+	syncReq := datasync.ChampionsSyncRequest{
+		Scopes:       "regulations,items",
+		LeadDays:     p.LeadDays,
+		IgnoreWindow: resolveIgnoreWindow(ctx, p.IgnoreWindow),
+		Force:        p.Force,
+		AllowShrink:  p.AllowShrink,
+		DryRun:       p.DryRun,
+	}
+
+	autoBackfill := p.AutoBackfill == nil || *p.AutoBackfill
+	syncLearnsets := p.SyncLearnsets == nil || *p.SyncLearnsets
+	out := &ChampionsRegulationJobResult{}
+
+	if autoBackfill {
+		plan, err := svc.InspectBackfillPlan(ctx, syncReq)
+		if err != nil {
+			return out, fmt.Errorf("inspect champions backfill plan: %w", err)
+		}
+		if plan.SkippedOutsideWindow {
+			summary, err := svc.Sync(ctx, syncReq)
+			out.ChampionsSyncSummary = summary
+			return out, err
+		}
+		if plan.HasWork() || p.RefreshChanges {
+			out.BackfillPlan = plan
+			steps, err := orchestrateChampionsBackfill(ctx, sched, plan, p, syncLearnsets)
+			out.BackfillSteps = steps
+			if err != nil {
+				return out, err
+			}
+		}
+	}
+
+	summary, err := svc.Sync(ctx, syncReq)
+	out.ChampionsSyncSummary = summary
+	if err != nil {
+		return out, err
+	}
+
+	if summary != nil && !summary.SkippedOutsideWindow {
+		var activeCodes []string
+		if out.BackfillPlan != nil {
+			activeCodes = out.BackfillPlan.ActiveRegulations
+		}
+		if gaps, gapErr := svc.InspectCalcDataGaps(ctx, activeCodes); gapErr == nil && gaps != nil {
+			out.DataGaps = gaps
+		}
+	}
+	return out, nil
+}
+
+// orchestrateChampionsBackfill invokes independent atomic jobs in strict dependency order:
+// ability-sync -> item-sync -> pokemon-sync (+ unknownAbilities backfill loop) -> form-item-sync
+// -> learnset-sync (gen=99) -> optional gen=99 change descriptions.
+func orchestrateChampionsBackfill(
+	ctx context.Context,
+	sched *scheduler.Scheduler,
+	plan *datasync.ChampionsBackfillPlan,
+	p championsRegulationSyncParams,
+	syncLearnsets bool,
+) ([]PipelineStepResult, error) {
+	var steps []PipelineStepResult
+	needPokemonRefresh := len(plan.RefreshPokemonDex) > 0 || len(plan.RefreshPokemonNames) > 0
+
+	if needPokemonRefresh {
+		res, err := runOrchestratedStep(ctx, sched, "ability-sync", baseEntityJobParams{
+			Mode:       "missing",
+			DryRun:     p.DryRun,
+			RefreshRaw: p.RefreshRaw,
+			Interval:   p.Interval,
+		})
+		steps = append(steps, res)
+		if err != nil {
+			return steps, err
+		}
+	}
+
+	if len(plan.MissingItems) > 0 {
+		res, err := runOrchestratedStep(ctx, sched, "item-sync", baseEntityJobParams{
+			Mode:       "targeted",
+			Names:      plan.MissingItems,
+			DryRun:     p.DryRun,
+			RefreshRaw: p.RefreshRaw,
+			Interval:   p.Interval,
+		})
+		steps = append(steps, res)
+		if err != nil {
+			return steps, err
+		}
+	}
+
+	if needPokemonRefresh {
+		pokeParams := pokemonSyncJobParams{
+			Mode:       "targeted",
+			DexNumbers: plan.RefreshPokemonDex,
+			Names:      plan.RefreshPokemonNames,
+			DryRun:     p.DryRun,
+			RefreshRaw: p.RefreshRaw,
+			Interval:   p.Interval,
+		}
+		res, err := runOrchestratedStep(ctx, sched, "pokemon-sync", pokeParams)
+		steps = append(steps, res)
+		if err != nil {
+			return steps, err
+		}
+		// If any refreshed form (e.g. a Z-A Mega newly entering Champions) references an ability
+		// not yet indexed on 特性列表, fetch it directly by name and re-sync only the affected
+		// species (reusing the fresh local raw snapshot) to link ability_id cleanly.
+		if !p.DryRun {
+			_, unknown, unknownDex := extractPokemonSyncOutcome(res.Result)
+			if len(unknown) > 0 {
+				abRes, abErr := runOrchestratedStep(ctx, sched, "ability-sync", baseEntityJobParams{
+					Mode:       "targeted",
+					Names:      unknown,
+					DryRun:     p.DryRun,
+					RefreshRaw: p.RefreshRaw,
+					Interval:   p.Interval,
+				})
+				steps = append(steps, abRes)
+				if abErr != nil {
+					return steps, abErr
+				}
+				rePokeParams := pokeParams
+				rePokeParams.RefreshRaw = false
+				if len(unknownDex) > 0 {
+					rePokeParams.DexNumbers = unknownDex
+					rePokeParams.Names = nil
+				}
+				reRes, reErr := runOrchestratedStep(ctx, sched, "pokemon-sync", rePokeParams)
+				steps = append(steps, reRes)
+				if reErr != nil {
+					return steps, reErr
+				}
+			}
+		}
+	}
+
+	if len(plan.MissingItems) > 0 || needPokemonRefresh {
+		res, err := runOrchestratedStep(ctx, sched, "form-item-sync", formItemSyncJobParams{
+			DryRun:     p.DryRun,
+			RefreshRaw: p.RefreshRaw,
+			Interval:   p.Interval,
+		})
+		steps = append(steps, res)
+		if err != nil {
+			return steps, err
+		}
+	}
+
+	if syncLearnsets && len(plan.LearnsetDex) > 0 {
+		res, err := runOrchestratedStep(ctx, sched, "learnset-sync", learnsetSyncJobParams{
+			DexNumbers:  plan.LearnsetDex,
+			Generations: []int{99},
+			DryRun:      p.DryRun,
+			RefreshRaw:  p.RefreshRaw,
+			Interval:    p.Interval,
+		})
+		steps = append(steps, res)
+		if err != nil {
+			return steps, err
+		}
+	}
+
+	if p.RefreshChanges {
+		for _, jobName := range []string{"ability-sync", "move-sync"} {
+			res, err := runOrchestratedStep(ctx, sched, jobName, baseEntityJobParams{
+				Mode:       "targeted",
+				RefreshGen: 99,
+				DryRun:     p.DryRun,
+				RefreshRaw: p.RefreshRaw,
+				Interval:   p.Interval,
+			})
+			steps = append(steps, res)
+			if err != nil {
+				return steps, err
+			}
+		}
+	}
+
+	return steps, nil
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { unifiedApi } from "../../utils/api.js";
+import { unifiedApi } from "../../utils/api.ts";
 import { isAbortError } from "../../utils/latestRequest.ts";
 import { CompactListSkeleton } from "../Skeleton.tsx";
 

@@ -4,7 +4,7 @@ import { GENERATION_OPTIONS, TYPE_OPTIONS } from "@pokemon-localdex/store-types/
 import CustomSelect from "../CustomSelect.jsx";
 import PageSearchInput from "../PageSearchInput.tsx";
 import ViewToggle from "../ViewToggle.jsx";
-import { formatGenerationLabel } from "../../utils/helpers.js";
+import { formatGenerationLabel } from "../../utils/helpers.ts";
 
 interface SeasonOption {
   value: string;
@@ -73,7 +73,7 @@ export default function PokedexToolbar({
 }: PokedexToolbarProps) {
   const [typeTrayOpen, setTypeTrayOpen] = useState(false);
   const hasSeason = Boolean(championsSeasonId);
-  const hasActiveFilters = Boolean(searchQuery || generation || selectedTypes.length > 0 || championsSeasonId);
+  const hasActiveFilters = Boolean(searchQuery || generation || selectedTypes.length > 0);
 
   const generationOptions = useMemo(() => ([
     { value: "", label: "全部世代" },
@@ -82,12 +82,12 @@ export default function PokedexToolbar({
 
   const sortOptions = useMemo(() => {
     const opts = [{ value: "dex", label: "按图鉴编号" }];
-    if (hasSeason) {
+    if (hasSeason || isUsageRanking) {
       opts.push({ value: "usage", label: "按使用率" });
     }
     opts.push({ value: "speed", label: "按速度" });
     return opts;
-  }, [hasSeason]);
+  }, [hasSeason, isUsageRanking]);
 
   const sortOrderLabel = sortOrder === "asc" ? "正序" : "倒序";
 

@@ -526,13 +526,23 @@ export async function hydrateConfigs(configs: StoredLikeConfig[]): Promise<Hydra
   return configs.map(hydrateConfigSync);
 }
 
+export interface UseHydratedConfigsOptions {
+  /** Whether to trigger async POST /api/resolve-names hydration (default true). */
+  enabled?: boolean;
+}
+
 /**
- * React Hook：对配置列表自动执行单次批量水合，缓存命中时零闪烁
+ * React Hook：对配置列表自动执行单次批量水合，缓存命中时零闪烁。
+ * 支持通过 `enabled: false` 延迟网络水合（如全局盒子抽屉未展开时仅保留同步计数，不发 /resolve-names）。
  */
-export function useHydratedConfigs(configs: StoredLikeConfig[]): {
+export function useHydratedConfigs(
+  configs: StoredLikeConfig[],
+  options?: UseHydratedConfigsOptions,
+): {
   items: HydratedPokemonConfig[];
   loading: boolean;
 } {
+  const enabled = options?.enabled ?? true;
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(false);
 
@@ -550,6 +560,10 @@ export function useHydratedConfigs(configs: StoredLikeConfig[]): {
   configsRef.current = configs;
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     const list = configsRef.current || [];
     if (list.length === 0) {
       setLoading(false);
@@ -584,7 +598,7 @@ export function useHydratedConfigs(configs: StoredLikeConfig[]): {
     return () => {
       cancelled = true;
     };
-  }, [fingerprint]);
+  }, [fingerprint, enabled]);
 
   const items = useMemo(
     () => (configs || []).map(hydrateConfigSync),

@@ -7,15 +7,48 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func (s *Server) handleListMoves(c *gin.Context) {
-	filters := service.MoveListFilters{
-		Query:      c.Query("q"),
-		Type:       c.Query("type"),
-		Category:   c.Query("category"),
-		Generation: queryInt(c, "generation"),
-		Limit:      clampListLimit(queryInt(c, "limit")),
-		Offset:     clampOffset(queryIntDefault(c, "offset", 0)),
+func parseMoveFilterQuery(c *gin.Context) (service.MoveListFilters, bool) {
+	query, errMsg := parseOptionalTextQuery(c, "q", "搜索关键词", maxQueryTextRunes)
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return service.MoveListFilters{}, false
 	}
+	typeName, errMsg := parseOptionalTypeQuery(c, "type")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return service.MoveListFilters{}, false
+	}
+	category, errMsg := parseOptionalMoveCategoryQuery(c, "category")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return service.MoveListFilters{}, false
+	}
+	gen, errMsg := parseOptionalGenerationQuery(c, "generation")
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return service.MoveListFilters{}, false
+	}
+	return service.MoveListFilters{
+		Query:      query,
+		Type:       typeName,
+		Category:   category,
+		Generation: gen,
+	}, true
+}
+
+func (s *Server) handleListMoves(c *gin.Context) {
+	filters, ok := parseMoveFilterQuery(c)
+	if !ok {
+		return
+	}
+	limit, offset, errMsg := parseDefaultListPagination(c)
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
+	filters.Limit = limit
+	filters.Offset = offset
+
 	res, err := s.svc.ListMoves(c.Request.Context(), filters)
 	if err != nil {
 		respondInternalError(c, "ListMoves", err)
@@ -30,12 +63,11 @@ func (s *Server) handleMovePosition(c *gin.Context) {
 		respondFail(c, CodeInvalidParam, "无效的招式 ID")
 		return
 	}
-	pos, err := s.svc.GetMovePosition(c.Request.Context(), id, service.MoveListFilters{
-		Query:      c.Query("q"),
-		Type:       c.Query("type"),
-		Category:   c.Query("category"),
-		Generation: queryInt(c, "generation"),
-	})
+	filters, ok := parseMoveFilterQuery(c)
+	if !ok {
+		return
+	}
+	pos, err := s.svc.GetMovePosition(c.Request.Context(), id, filters)
 	if err != nil {
 		respondInternalError(c, "GetMovePosition", err)
 		return
@@ -62,8 +94,11 @@ func (s *Server) handlePokemonByMove(c *gin.Context) {
 		respondFail(c, CodeInvalidParam, "无效的招式 ID")
 		return
 	}
-	limit := clampListLimit(queryInt(c, "limit"))
-	offset := clampOffset(queryIntDefault(c, "offset", 0))
+	limit, offset, errMsg := parseDefaultListPagination(c)
+	if errMsg != "" {
+		respondFail(c, CodeInvalidParam, errMsg)
+		return
+	}
 	res, err := s.svc.GetPokemonByMove(c.Request.Context(), id, service.PaginationParams{Limit: limit, Offset: offset})
 	if err != nil {
 		respondInternalError(c, "GetPokemonByMove", err)

@@ -794,7 +794,7 @@ export default function UsageRankPanel({
   const summary = useMemo(() => getUsageRankSummary(visibleHistory), [visibleHistory]);
 
   if (loading) {
-    return <UsageRankSkeleton variant="card" />;
+    return <UsageRankSkeleton variant="card" delayMs={180} />;
   }
 
   if (error || !usage) {
@@ -942,7 +942,7 @@ export default function UsageRankPanel({
             highlightSeasonId={effectiveHighlightSeasonId}
           />
         ) : historyLoading ? (
-          <UsageRankSkeleton variant="chart-compact" />
+          <UsageRankSkeleton variant="chart-compact" delayMs={180} />
         ) : (
           <div className="dex-rank-empty-chart">
             <span>
@@ -1135,7 +1135,7 @@ export default function UsageRankPanel({
                 highlightSeasonId={effectiveHighlightSeasonId}
               />
             ) : historyLoading ? (
-              <UsageRankSkeleton variant="chart-modal" />
+              <UsageRankSkeleton variant="chart-modal" delayMs={180} />
             ) : (
               <div className="dex-rank-empty-chart is-modal">
                 <span>

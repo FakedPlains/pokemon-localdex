@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/fakedplains/pokemon-localdex/internal/store"
+	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
 func openTestService(t *testing.T) *Service {
@@ -318,12 +319,12 @@ func TestServiceAgainstPostgres(t *testing.T) {
 		t.Fatalf("expected ListPokemon(table) first item to include image, stats & abilities: err=%v item=%+v", err, listRes.Items)
 	}
 
-	// Verify natureDefs fix for 慢吞吞 (+SpA/-Def) and 马虎 (+SpA/-SpD)
-	mild := natureDefs[17]
+	// Verify utils.NatureDefs fix for 慢吞吞 (+SpA/-Def) and 马虎 (+SpA/-SpD)
+	mild := utils.NatureDefs[17]
 	if mild.NameZh != "慢吞吞" || mild.UpStatID != 4 || mild.DownStatID != 3 {
 		t.Fatalf("unexpected 慢吞吞 nature def: %+v", mild)
 	}
-	rash := natureDefs[19]
+	rash := utils.NatureDefs[19]
 	if rash.NameZh != "马虎" || rash.UpStatID != 4 || rash.DownStatID != 5 {
 		t.Fatalf("unexpected 马虎 nature def: %+v", rash)
 	}
@@ -555,5 +556,48 @@ func TestGetPokemonByAbilityForms(t *testing.T) {
 	}
 	if rotomCount != 6 {
 		t.Fatalf("expected 6 Rotom forms for 飘浮, got %d", rotomCount)
+	}
+}
+
+func TestAssemblePokemonFormEntryGenerationAndVersionVariants(t *testing.T) {
+	abID7 := 130
+	abIDChamp := 315
+	entry := assemblePokemonFormEntry(
+		store.PokemonFormModel{
+			ID:           10,
+			PokemonID:    94,
+			FormType:     "default",
+			FormCategory: "default",
+			NameZh:       "耿鬼",
+			IsDefault:    1,
+		},
+		[]formStatEntry{
+			{generation: 0, gameVersionCode: "", stats: StatBlock{HP: 60, Atk: 65, Def: 60, SpA: 130, SpD: 75, Spe: 110}},
+			{generation: 99, gameVersionCode: "CHAMP", stats: StatBlock{HP: 70, Atk: 65, Def: 60, SpA: 130, SpD: 75, Spe: 110}},
+		},
+		[]*formTypeEntry{
+			{generation: 0, gameVersionCode: "", types: []string{"幽灵", "毒"}},
+		},
+		[]*formAbilityEntry{
+			{generation: 0, gameVersionCode: "", abilities: []FormAbilityItem{{NameZh: "飘浮", IsHidden: false}}},
+			{generation: 7, gameVersionCode: "", abilities: []FormAbilityItem{{NameZh: "咒术之躯", IsHidden: false, AbilityID: &abID7}}},
+			{generation: 99, gameVersionCode: "CHAMP", abilities: []FormAbilityItem{{NameZh: "超级日光", IsHidden: false, AbilityID: &abIDChamp}}},
+		},
+		nil,
+		nil,
+	)
+
+	// Default current display must choose latest mainline (Gen 0 stats, Gen 7 ability), NOT Gen 99 CHAMP override.
+	if entry.BaseStats == nil || entry.BaseStats.HP != 60 {
+		t.Fatalf("expected mainline base HP 60, got %+v", entry.BaseStats)
+	}
+	if len(entry.Abilities) != 1 || entry.Abilities[0].NameZh != "咒术之躯" {
+		t.Fatalf("expected latest mainline ability 咒术之躯, got %+v", entry.Abilities)
+	}
+	if len(entry.StatVariants) != 2 || entry.StatVariants[1].Generation != 99 || entry.StatVariants[1].GameVersionCode != "CHAMP" {
+		t.Fatalf("unexpected StatVariants: %+v", entry.StatVariants)
+	}
+	if len(entry.AbilityVariants) != 3 || entry.AbilityVariants[2].Generation != 99 || entry.AbilityVariants[2].GameVersionCode != "CHAMP" {
+		t.Fatalf("unexpected AbilityVariants: %+v", entry.AbilityVariants)
 	}
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import TypeChip from "../TypeChip.jsx";
+import TypeChip from "../TypeChip.tsx";
 import { determineKO, describeKO } from "../../utils/koCalculation.ts";
 
 /** 因素类别对应的图标/标签 */

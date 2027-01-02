@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.ts";
 import { createLatestRequestGuard, isAbortError } from "../utils/latestRequest.ts";
 import { useToast } from "../components/Toast.jsx";
 import CustomSelect from "../components/CustomSelect.jsx";
 import { GENERATION_OPTIONS } from "@pokemon-localdex/store-types/constants";
-import { createDraftMember } from "../utils/helpers.js";
+import { createDraftMember } from "../utils/helpers.ts";
 import { buildDamageRequest, buildDamageResult } from "../components/damage/damageCalculation.ts";
 import { getAbilityFieldMapping } from "../components/damage/damageConstants.ts";
 import DamageResultPanel from "../components/damage/DamageResultPanel.jsx";

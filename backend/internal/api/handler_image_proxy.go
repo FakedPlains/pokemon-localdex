@@ -23,6 +23,8 @@ const (
 	msgImageProxyTimeout       = "image proxy timeout"
 )
 
+var errImageProxyRateLimited = errors.New("image proxy rate limited")
+
 // etagMatches implements RFC 9110 weak comparison for If-None-Match headers,
 // supporting "*", comma-separated ETag lists, and weak prefixes (W/"...").
 func etagMatches(headerVal, etag string) bool {
@@ -64,8 +66,12 @@ func setImageProxyResponseHeaders(c *gin.Context, etag string) {
 }
 
 func respondImageProxyError(c *gin.Context, statusCode int, msg string) {
+	c.Header("X-Content-Type-Options", "nosniff")
 	if statusCode == http.StatusNotFound {
 		c.Header("Cache-Control", imageProxyNotFoundCacheHdr)
+		// Publicly cacheable 404 responses must carry Vary: Origin so non-CORS misses
+		// cannot poison CDN caches for cross-origin requests under ALLOWED_ORIGINS allowlists.
+		ensureVaryOrigin(c.Writer.Header())
 	} else {
 		c.Header("Cache-Control", imageProxyNoStoreCacheHdr)
 	}
@@ -100,14 +106,26 @@ func respondImageProxyResolvedError(c *gin.Context, rawURL string, err error) {
 }
 
 func (s *Server) handleImageProxy(c *gin.Context) {
-	if !s.imgProxyLimiter.allow(c.ClientIP()) {
+	clientIP := c.ClientIP()
+	if !s.imgProxyHitLimiter.allow(clientIP) {
 		respondImageProxyError(c, http.StatusTooManyRequests, "too many image proxy requests")
 		return
 	}
 
 	rawURL := c.Query("url")
-	res, err := s.imgProxy.Resolve(c.Request.Context(), rawURL)
+	missGate := func() error {
+		if !s.imgProxyLimiter.allow(clientIP) {
+			return errImageProxyRateLimited
+		}
+		return nil
+	}
+
+	res, err := s.imgProxy.ResolveWithMissGate(c.Request.Context(), rawURL, missGate)
 	if err != nil {
+		if errors.Is(err, errImageProxyRateLimited) {
+			respondImageProxyError(c, http.StatusTooManyRequests, "too many image proxy requests")
+			return
+		}
 		respondImageProxyResolvedError(c, rawURL, err)
 		return
 	}
@@ -129,12 +147,16 @@ func (s *Server) handleImageProxy(c *gin.Context) {
 	rc, contentType, size, err := res.Open()
 	if err != nil && errors.Is(err, imageproxy.ErrCacheStale) {
 		// Disk entry was evicted or corrupted between Resolve and Open; re-fetch once transparently.
-		res, err = s.imgProxy.Resolve(c.Request.Context(), rawURL)
+		res, err = s.imgProxy.ResolveWithMissGate(c.Request.Context(), rawURL, missGate)
 		if err == nil {
 			rc, contentType, size, err = res.Open()
 		}
 	}
 	if err != nil {
+		if errors.Is(err, errImageProxyRateLimited) {
+			respondImageProxyError(c, http.StatusTooManyRequests, "too many image proxy requests")
+			return
+		}
 		respondImageProxyResolvedError(c, rawURL, err)
 		return
 	}

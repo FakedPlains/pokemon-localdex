@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { useBoxStore, type BoxConfigItem } from "../../hooks/useBoxStore";
 import { useCanDockBox } from "../../hooks/useIsNarrow";
 import { useBoxWorkspace } from "../../contexts/BoxWorkspaceContext";
@@ -6,16 +6,17 @@ import { createTeamMemberSnapshot, getBox, saveTeam } from "../../utils/teamStor
 import { BOX_CHANGED_EVENT } from "../../utils/boxFly.ts";
 import { useToast } from "../Toast.jsx";
 import BoxFab from "./BoxFab";
-import BoxDrawer from "./BoxDrawer";
 import BoxFlyLayer from "./BoxFlyLayer";
-import BoxManagerModal from "./BoxManagerModal";
-import MemberEditorDrawer from "../teams/MemberEditorDrawer";
-import TeamPickerModal from "../pokedex/TeamPickerModal.jsx";
+
+// Lazy-load heavy box surfaces so cold homepage loads only pay for the lightweight FAB & fly layer.
+const BoxDrawer = lazy(() => import("./BoxDrawer"));
+const BoxManagerModal = lazy(() => import("./BoxManagerModal"));
+const MemberEditorDrawer = lazy(() => import("../teams/MemberEditorDrawer"));
+const TeamPickerModal = lazy(() => import("../pokedex/TeamPickerModal.jsx"));
 
 export default function BoxHost() {
   const toast = useToast();
   const canDockBox = useCanDockBox();
-  const { box, count, loading } = useBoxStore();
   const {
     route,
     drawerOpen,
@@ -33,10 +34,30 @@ export default function BoxHost() {
     openBoxEditor,
     closeEditor,
   } = useBoxWorkspace();
+  // Defer box entity hydration until a box surface is actually opened so cold-start
+  // homepage loads do not fire an upfront POST /api/resolve-names behind the FAB badge.
+  const { box, count, loading } = useBoxStore({ enabled: drawerOpen || managerOpen });
 
   const [bouncing, setBouncing] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [pickingTeamFor, setPickingTeamFor] = useState<BoxConfigItem | null>(null);
+  // One-way mount latches: keep heavy drawers unmounted until first open, then keep
+  // mounted afterward so AnimatePresence exit transitions finish cleanly.
+  const [drawerMounted, setDrawerMounted] = useState(drawerOpen);
+  const [managerMounted, setManagerMounted] = useState(managerOpen);
+  const [editorMounted, setEditorMounted] = useState(() => Boolean(editorTarget));
+
+  useEffect(() => {
+    if (drawerOpen) setDrawerMounted(true);
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    if (managerOpen) setManagerMounted(true);
+  }, [managerOpen]);
+
+  useEffect(() => {
+    if (editorTarget) setEditorMounted(true);
+  }, [editorTarget]);
 
   const handleFlyArrive = useCallback((toSelector: string) => {
     if (toSelector === ".box-fab") {
@@ -104,39 +125,53 @@ export default function BoxHost() {
   return (
     <>
       <BoxFab count={count} bouncing={bouncing} active={drawerOpen} onClick={toggleBoxDrawer} />
-      <BoxDrawer
-        open={drawerOpen}
-        mode={drawerMode}
-        onClose={closeBoxDrawer}
-        box={box}
-        loading={loading}
-        highlightId={highlightId}
-        teamBridge={teamBridge}
-        pickSlot={pickSlot}
-        onClearPickSlot={() => setPickSlot(null)}
-        resistTypeFilter={resistTypeFilter}
-        onResistTypeFilterChange={setResistTypeFilter}
-        onOpenManager={openBoxManager}
-        onNewConfig={() => openBoxEditor(null, true)}
-        onEditConfig={(cfg) => openBoxEditor(cfg, false)}
-        onPickTeamForConfig={(cfg) => setPickingTeamFor(cfg)}
-      />
-      <BoxManagerModal
-        open={managerOpen}
-        onClose={closeBoxManager}
-        box={box}
-        onNewConfig={() => openBoxEditor(null, true)}
-        onEditConfig={(cfg) => openBoxEditor(cfg, false)}
-        onAddToTeam={teamBridge ? (cfg) => {
-          teamBridge.onAddFromBox(cfg, pickSlot);
-        } : (cfg) => setPickingTeamFor(cfg)}
-      />
-      <MemberEditorDrawer target={editorTarget} onClose={closeEditor} />
+      {drawerMounted && (
+        <Suspense fallback={null}>
+          <BoxDrawer
+            open={drawerOpen}
+            mode={drawerMode}
+            onClose={closeBoxDrawer}
+            box={box}
+            loading={loading}
+            highlightId={highlightId}
+            teamBridge={teamBridge}
+            pickSlot={pickSlot}
+            onClearPickSlot={() => setPickSlot(null)}
+            resistTypeFilter={resistTypeFilter}
+            onResistTypeFilterChange={setResistTypeFilter}
+            onOpenManager={openBoxManager}
+            onNewConfig={() => openBoxEditor(null, true)}
+            onEditConfig={(cfg) => openBoxEditor(cfg, false)}
+            onPickTeamForConfig={(cfg) => setPickingTeamFor(cfg)}
+          />
+        </Suspense>
+      )}
+      {managerMounted && (
+        <Suspense fallback={null}>
+          <BoxManagerModal
+            open={managerOpen}
+            onClose={closeBoxManager}
+            box={box}
+            onNewConfig={() => openBoxEditor(null, true)}
+            onEditConfig={(cfg) => openBoxEditor(cfg, false)}
+            onAddToTeam={teamBridge ? (cfg) => {
+              teamBridge.onAddFromBox(cfg, pickSlot);
+            } : (cfg) => setPickingTeamFor(cfg)}
+          />
+        </Suspense>
+      )}
+      {editorMounted && (
+        <Suspense fallback={null}>
+          <MemberEditorDrawer target={editorTarget} onClose={closeEditor} />
+        </Suspense>
+      )}
       {pickingTeamFor && (
-        <TeamPickerModal
-          onSelect={handlePickTeamConfirm}
-          onClose={() => setPickingTeamFor(null)}
-        />
+        <Suspense fallback={null}>
+          <TeamPickerModal
+            onSelect={handlePickTeamConfirm}
+            onClose={() => setPickingTeamFor(null)}
+          />
+        </Suspense>
       )}
       <BoxFlyLayer onArrive={handleFlyArrive} />
     </>

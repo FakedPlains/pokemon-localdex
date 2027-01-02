@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   buildTypeThemePalette,
   extractThemeFromImageElement,
@@ -68,6 +68,14 @@ export function usePokemonTheme({
 
   const activeKeyRef = useRef(cacheKey);
   activeKeyRef.current = cacheKey;
+  const cancelPendingExtractRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cancelPendingExtractRef.current?.();
+      cancelPendingExtractRef.current = null;
+    };
+  }, [cacheKey]);
 
   const handleArtworkReady = useCallback(
     (img: HTMLImageElement, loadedUrl: string) => {
@@ -75,11 +83,26 @@ export function usePokemonTheme({
       if (activeKeyRef.current !== cacheKey) return;
       if (artworkThemeCache.has(cacheKey)) return;
 
-      const extracted = extractThemeFromImageElement(img, secondaryType);
-      writeCachedPalette(cacheKey, extracted);
-      if (activeKeyRef.current !== cacheKey) return;
-      if (extracted) {
-        setExtractedEntry({ key: cacheKey, palette: extracted });
+      // Defer uncached Canvas pixel sampling to idle time so artwork load never competes
+      // with the detail panel's entrance animation on the main thread.
+      cancelPendingExtractRef.current?.();
+      const run = () => {
+        cancelPendingExtractRef.current = null;
+        if (activeKeyRef.current !== cacheKey || artworkThemeCache.has(cacheKey)) return;
+        const extracted = extractThemeFromImageElement(img, secondaryType);
+        writeCachedPalette(cacheKey, extracted);
+        if (activeKeyRef.current !== cacheKey) return;
+        if (extracted) {
+          setExtractedEntry({ key: cacheKey, palette: extracted });
+        }
+      };
+
+      if (typeof window.requestIdleCallback === "function") {
+        const idleId = window.requestIdleCallback(run, { timeout: 260 });
+        cancelPendingExtractRef.current = () => window.cancelIdleCallback(idleId);
+      } else {
+        const timerId = window.setTimeout(run, 0);
+        cancelPendingExtractRef.current = () => window.clearTimeout(timerId);
       }
     },
     [normalizedUrl, secondaryType, cacheKey],

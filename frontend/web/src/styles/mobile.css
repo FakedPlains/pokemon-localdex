@@ -448,6 +448,11 @@
     height: 120px;
   }
 
+  .drawer-shiny-btn {
+    width: 32px;
+    height: 32px;
+  }
+
   .drawer-title-row {
     flex-wrap: wrap;
   }

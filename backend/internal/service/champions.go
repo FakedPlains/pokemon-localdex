@@ -35,9 +35,82 @@ type ChampionsSeasonRules struct {
 	ItemIDs        []int  `json:"itemIds"`
 }
 
+const (
+	seasonsCacheKey      = "champions:seasons:all"
+	seasonsFlightTimeout = 10 * time.Second
+)
+
 // ── Service Methods ──
 
 func (s *Service) ListChampionsSeasons(ctx context.Context) ([]ChampionsSeasonSummary, error) {
+	if cached, ok := s.seasonsCache.Get(seasonsCacheKey); ok {
+		return cloneSeasonSummaries(cached), nil
+	}
+
+	ch := s.seasonsGroup.DoChan(seasonsCacheKey, func() (any, error) {
+		if cached, ok := s.seasonsCache.Get(seasonsCacheKey); ok {
+			return cached, nil
+		}
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), seasonsFlightTimeout)
+		defer cancel()
+		items, err := s.fetchChampionsSeasonsUncached(flightCtx)
+		if err != nil {
+			return nil, err
+		}
+		s.seasonsCache.Set(seasonsCacheKey, items)
+		return items, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		items, _ := res.Val.([]ChampionsSeasonSummary)
+		return cloneSeasonSummaries(items), nil
+	}
+}
+
+func cloneSeasonSummaries(src []ChampionsSeasonSummary) []ChampionsSeasonSummary {
+	out := make([]ChampionsSeasonSummary, len(src))
+	copy(out, src)
+	return out
+}
+
+// isKnownChampionsSeason checks whether seasonID exists in the cached Champions season catalog.
+// Why: Small per-season caches (usageListCache, speedMetaCache, metaOpponentsCache) must not
+// cache empty slices for nonexistent seasonIDs, otherwise a handful of arbitrary probes can
+// evict all hot season entries (cache eviction amplification).
+func (s *Service) isKnownChampionsSeason(ctx context.Context, seasonID int) bool {
+	if seasonID <= 0 {
+		return false
+	}
+	if cached, ok := s.seasonsCache.Get(seasonsCacheKey); ok {
+		for _, season := range cached {
+			if season.ID == seasonID {
+				return true
+			}
+		}
+		return false
+	}
+	if s.store == nil {
+		return false
+	}
+	seasons, err := s.ListChampionsSeasons(ctx)
+	if err != nil {
+		return false
+	}
+	for _, season := range seasons {
+		if season.ID == seasonID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) fetchChampionsSeasonsUncached(ctx context.Context) ([]ChampionsSeasonSummary, error) {
 	seasons, err := s.store.ListChampionsSeasons(ctx)
 	if err != nil {
 		return nil, err
@@ -82,6 +155,53 @@ func (s *Service) ListChampionsSeasons(ctx context.Context) ([]ChampionsSeasonSu
 		})
 	}
 	return items, nil
+}
+
+// pickDefaultChampionsSeasonID selects the default active season ID from an already
+// start_at DESC ordered season list, matching store.FindLatestActiveChampionsSeason
+// and frontend pickDefaultChampionsSeason:
+// 1. Active season covering now (startAt <= now <= endAt)
+// 2. Latest already-started season (startAt <= now) during brief off-season gaps
+// 3. First entry as fallback
+func pickDefaultChampionsSeasonID(seasons []ChampionsSeasonSummary, now time.Time) (int, bool) {
+	if len(seasons) == 0 {
+		return 0, false
+	}
+	at := now.In(utils.ShanghaiLocation)
+	var latestStartedID int
+	for _, season := range seasons {
+		if season.ID <= 0 {
+			continue
+		}
+		startAt, hasStart := parseSeasonRFC3339(season.StartAt)
+		endAt, hasEnd := parseSeasonRFC3339(season.EndAt)
+		if hasStart && !startAt.After(at) {
+			if latestStartedID == 0 {
+				latestStartedID = season.ID
+			}
+			if !hasEnd || !endAt.Before(at) {
+				return season.ID, true
+			}
+		}
+	}
+	if latestStartedID > 0 {
+		return latestStartedID, true
+	}
+	if seasons[0].ID > 0 {
+		return seasons[0].ID, true
+	}
+	return 0, false
+}
+
+func parseSeasonRFC3339(raw string) (time.Time, bool) {
+	if raw == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
 // FormatChampionsPeriodText derives a human-readable Chinese date range from TIMESTAMPTZ

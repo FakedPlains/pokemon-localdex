@@ -119,6 +119,7 @@ type UsageRankHistoryQuery struct {
 }
 
 type PokemonUsageData struct {
+	FormID         int                            `json:"formId,omitempty"`
 	Rank           int                            `json:"rank"`
 	PreviousRank   *int                           `json:"previousRank,omitempty"`
 	RankChange     *int                           `json:"rankChange,omitempty"`
@@ -136,14 +137,6 @@ type PokemonUsageData struct {
 	Teammates      []PokemonUsageTeammate         `json:"teammates"`
 }
 
-type natureDef struct {
-	NameZh     string
-	NameEn     string
-	NameJa     string
-	UpStatID   int
-	DownStatID int
-}
-
 var natureStatKeyByID = map[int]string{
 	2: "atk",
 	3: "def",
@@ -152,58 +145,9 @@ var natureStatKeyByID = map[int]string{
 	6: "spe",
 }
 
-// Canonical 25 natures aligned 1:1 with frontend/shared-types/src/constants.ts.
-var natureDefs = map[int]natureDef{
-	1:  {"勤奋", "hardy", "がんばりや", 0, 0},
-	2:  {"怕寂寞", "lonely", "さみしがり", 2, 3},
-	3:  {"固执", "adamant", "いじっぱり", 2, 4},
-	4:  {"顽皮", "naughty", "やんちゃ", 2, 5},
-	5:  {"勇敢", "brave", "ゆうかん", 2, 6},
-	6:  {"大胆", "bold", "ずぶとい", 3, 2},
-	7:  {"坦率", "docile", "すなお", 0, 0},
-	8:  {"淘气", "impish", "わんぱく", 3, 4},
-	9:  {"乐天", "lax", "のうてんき", 3, 5},
-	10: {"悠闲", "relaxed", "のんき", 3, 6},
-	11: {"胆小", "timid", "おくびょう", 6, 2},
-	12: {"急躁", "hasty", "せっかち", 6, 3},
-	13: {"认真", "serious", "まじめ", 0, 0},
-	14: {"爽朗", "jolly", "ようき", 6, 4},
-	15: {"天真", "naive", "むじゃき", 6, 5},
-	16: {"内敛", "modest", "ひかえめ", 4, 2},
-	17: {"慢吞吞", "mild", "おっとり", 4, 3},
-	18: {"害羞", "bashful", "てれや", 0, 0},
-	19: {"马虎", "rash", "うっかりや", 4, 5},
-	20: {"冷静", "quiet", "れいせい", 4, 6},
-	21: {"温和", "calm", "おだやか", 5, 2},
-	22: {"温顺", "gentle", "おとなしい", 5, 3},
-	23: {"慎重", "careful", "しんちょう", 5, 4},
-	24: {"浮躁", "quirky", "きまぐれ", 0, 0},
-	25: {"自大", "sassy", "なまいき", 5, 6},
-}
-
-var natureIDByName = func() map[string]int {
-	m := make(map[string]int, len(natureDefs)*3)
-	for id, def := range natureDefs {
-		m[def.NameZh] = id
-		m[def.NameEn] = id
-		m[def.NameJa] = id
-	}
-	return m
-}()
-
 // ResolveNatureID resolves a Chinese, Japanese, or English nature name to its canonical ID (1..25).
 func ResolveNatureID(name string) *int {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return nil
-	}
-	if id, ok := natureIDByName[trimmed]; ok {
-		return &id
-	}
-	if id, ok := natureIDByName[strings.ToLower(trimmed)]; ok {
-		return &id
-	}
-	return nil
+	return utils.ResolveNatureID(name)
 }
 
 // ── Service Method ──
@@ -314,9 +258,9 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	}
 	natures := make([]PokemonUsageNature, 0, len(natRows))
 	for _, r := range natRows {
-		nd, ok := natureDefs[r.NatureID]
+		nd, ok := utils.NatureDefs[r.NatureID]
 		if !ok {
-			nd = natureDef{NameZh: fmt.Sprintf("性格#%d", r.NatureID)}
+			nd = utils.NatureDef{NameZh: fmt.Sprintf("性格#%d", r.NatureID)}
 		}
 		natures = append(natures, PokemonUsageNature{
 			NatureID: r.NatureID,
@@ -451,6 +395,7 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 	updatedAt := utils.FormatShanghaiRFC3339(usage.FetchedAt)
 
 	data := &PokemonUsageData{
+		FormID:         usage.FormID,
 		Rank:           usage.Rank,
 		PreviousRank:   prevRank,
 		RankChange:     rankChange,
@@ -468,6 +413,11 @@ func (s *Service) GetPokemonUsage(ctx context.Context, pokemonID, seasonID int, 
 		Teammates:      teammates,
 	}
 	s.usageCache.Set(cacheKey, data)
+	// Mirror unscoped (formId == nil) lookup under its concrete formId cache key so
+	// subsequent form-scoped lookups reuse the exact same DTO without a second DB query.
+	if fidKey == 0 && usage.FormID > 0 {
+		s.usageCache.Set(fmt.Sprintf("usage:%d:%d:%s:%d", pokemonID, seasonID, format, usage.FormID), data)
+	}
 	return data, nil
 }
 

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -8,126 +9,301 @@ import (
 	"github.com/fakedplains/pokemon-localdex/internal/utils"
 )
 
-func shDate(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 0, 0, 0, 0, utils.ShanghaiLocation)
+func strPtr(s string) *string { return &s }
+func intPtr(v int) *int       { return &v }
+
+func shanghaiTimePtr(year int, month time.Month, day, hour, min, sec int) *time.Time {
+	t := time.Date(year, month, day, hour, min, sec, 0, utils.ShanghaiLocation)
+	return &t
 }
 
-func TestAssembleMultiSeasonUsageRankHistory_RolloverAndWindow(t *testing.T) {
-	seasons := []store.ChampionsSeasonModel{
-		{
-			ID:             2,
-			SeasonCode:     "S2",
-			RegulationCode: "M-A",
-			StartAt:        shDate(2026, 11, 1),
-			EndAt:          shDate(2026, 11, 30),
-		},
-		{
-			ID:             1,
-			SeasonCode:     "S1",
-			RegulationCode: "M-A",
-			StartAt:        shDate(2026, 10, 1),
-			EndAt:          shDate(2026, 10, 31),
-		},
-		{
-			ID:             3,
-			SeasonCode:     "S3",
-			RegulationCode: "M-B",
-			StartAt:        shDate(2026, 12, 1),
-			EndAt:          shDate(2026, 12, 31),
-		},
+func TestFormatChampionsPeriodText(t *testing.T) {
+	got := FormatChampionsPeriodText(
+		shanghaiTimePtr(2026, 12, 2, 10, 0, 0),
+		shanghaiTimePtr(2027, 1, 6, 9, 59, 59),
+	)
+	if want := "2026年12月2日～2027年1月6日9:59"; got != want {
+		t.Fatalf("FormatChampionsPeriodText = %q, want %q", got, want)
 	}
 
-	usages := []store.ChampionsUsagePokemonModel{
-		{ID: 101, SeasonID: 1, Format: "double", PokemonID: 25, FormID: 25, Rank: 12, FetchedAt: shDate(2026, 10, 31)},
-		{ID: 102, SeasonID: 2, Format: "double", PokemonID: 25, FormID: 25, Rank: 8, FetchedAt: shDate(2026, 11, 30)},
-		{ID: 103, SeasonID: 3, Format: "double", PokemonID: 25, FormID: 25, Rank: 5, FetchedAt: shDate(2026, 12, 20)},
+	openEnded := FormatChampionsPeriodText(shanghaiTimePtr(2027, 1, 6, 10, 0, 0), nil)
+	if want := "2027年1月6日～"; openEnded != want {
+		t.Fatalf("openEnded = %q, want %q", openEnded, want)
 	}
 
-	// Simulate SQL DESC rows including a same-day rollover overlap on 2026-11-01 (S1 vs S2).
-	dailyRows := []store.ChampionsUsageRankDailyModel{
-		{UsagePokemonID: 103, SnapshotDate: shDate(2026, 12, 20), Rank: 5},
-		{UsagePokemonID: 103, SnapshotDate: shDate(2026, 12, 19), Rank: 6},
-		{UsagePokemonID: 102, SnapshotDate: shDate(2026, 11, 15), Rank: 8},
-		{UsagePokemonID: 102, SnapshotDate: shDate(2026, 11, 1), Rank: 9},
-		{UsagePokemonID: 101, SnapshotDate: shDate(2026, 11, 1), Rank: 14}, // rollover duplicate: S2 must win
-		{UsagePokemonID: 101, SnapshotDate: shDate(2026, 10, 31), Rank: 12},
-	}
-
-	// True full-season DB GROUP BY summaries (independent of days truncation).
-	summaries := []store.ChampionsUsageRankDailySummary{
-		{UsagePokemonID: 101, StartDate: shDate(2026, 10, 1), EndDate: shDate(2026, 10, 31), PointCount: 31, BestRank: 7, WorstRank: 20},
-		{UsagePokemonID: 102, StartDate: shDate(2026, 11, 1), EndDate: shDate(2026, 11, 30), PointCount: 30, BestRank: 4, WorstRank: 15},
-		{UsagePokemonID: 103, StartDate: shDate(2026, 12, 1), EndDate: shDate(2026, 12, 20), PointCount: 20, BestRank: 3, WorstRank: 9},
-	}
-
-	got := assembleMultiSeasonUsageRankHistory(UsageHistoryScopeAll, "double", 4, seasons, usages, dailyRows, summaries)
-	if got == nil {
-		t.Fatalf("expected non-nil history data")
-	}
-	if got.Scope != UsageHistoryScopeAll {
-		t.Fatalf("scope = %q, want %q", got.Scope, UsageHistoryScopeAll)
-	}
-	if got.CurrentRank != 5 || got.SeasonID != 3 || got.SeasonCode != "S3" || got.RegulationCode != "M-B" {
-		t.Fatalf("unexpected latest metadata: %+v", got)
-	}
-	if got.PreviousRank == nil || *got.PreviousRank != 6 || got.RankChange == nil || *got.RankChange != 1 {
-		t.Fatalf("unexpected rankChange: prev=%v delta=%v", got.PreviousRank, got.RankChange)
-	}
-
-	// After deduplicating 2026-11-01 (5 unique dates) and applying days=4, tail 4 dates remain.
-	if len(got.History) != 4 {
-		t.Fatalf("len(history) = %d, want 4: %+v", len(got.History), got.History)
-	}
-	if got.History[0].Date != "2026-11-01" || got.History[0].SeasonCode != "S2" || got.History[0].Rank != 9 {
-		t.Fatalf("rollover dedup failed, got first point %+v", got.History[0])
-	}
-	if got.History[3].Date != "2026-12-20" || got.History[3].SeasonCode != "S3" || got.History[3].RegulationCode != "M-B" {
-		t.Fatalf("unexpected last point %+v", got.History[3])
-	}
-
-	// Seasons summary reflects true full-season DB aggregates in chronological order (S1 -> S2 -> S3),
-	// unaffected by the days=4 truncation on history.
-	if len(got.Seasons) != 3 {
-		t.Fatalf("len(seasons) = %d, want 3", len(got.Seasons))
-	}
-	if got.Seasons[0].SeasonCode != "S1" || got.Seasons[0].BestRank != 7 || got.Seasons[0].PointCount != 31 {
-		t.Fatalf("unexpected S1 summary: %+v", got.Seasons[0])
-	}
-	if got.Seasons[1].SeasonCode != "S2" || got.Seasons[1].BestRank != 4 || got.Seasons[1].LatestRank != 8 {
-		t.Fatalf("unexpected S2 summary: %+v", got.Seasons[1])
-	}
-	if got.Seasons[2].SeasonCode != "S3" || got.Seasons[2].WorstRank != 9 || got.Seasons[2].EndDate != "2026-12-20" {
-		t.Fatalf("unexpected S3 summary: %+v", got.Seasons[2])
+	if empty := FormatChampionsPeriodText(nil, nil); empty != "" {
+		t.Fatalf("empty = %q, want empty", empty)
 	}
 }
 
-func TestSelectUsageRowsBySeason_DeterministicWithoutFormID(t *testing.T) {
-	usages := []store.ChampionsUsagePokemonModel{
-		{ID: 1, SeasonID: 1, FormID: 102, Rank: 10},
-		{ID: 2, SeasonID: 1, FormID: 101, Rank: 10}, // tie on rank -> lower formID wins
-		{ID: 3, SeasonID: 2, FormID: 102, Rank: 20},
-		{ID: 4, SeasonID: 2, FormID: 105, Rank: 6}, // better rank wins
+func TestResolveNatureIDCanonical(t *testing.T) {
+	checks := []struct {
+		name string
+		want int
+	}{
+		{"勤奋", 1}, {"Hardy", 1}, {"がんばりや", 1},
+		{"怕寂寞", 2}, {"Lonely", 2},
+		{"固执", 3}, {"Adamant", 3}, {"いじっぱり", 3},
+		{"顽皮", 4}, {"Naughty", 4},
+		{"勇敢", 5}, {"Brave", 5},
+		{"淘气", 8}, {"Impish", 8},
+		{"悠闲", 10}, {"Relaxed", 10},
+		{"爽朗", 14}, {"Jolly", 14}, {"ようき", 14},
+		{"内敛", 16}, {"Modest", 16},
+		{"害羞", 18}, {"Bashful", 18},
+		{"冷静", 20}, {"Quiet", 20},
+		{"慎重", 23}, {"Careful", 23},
+		{"浮躁", 24}, {"Quirky", 24},
+		{"自大", 25}, {"Sassy", 25},
 	}
-	chosen := selectUsageRowsBySeason(usages)
-	if chosen[1].ID != 2 {
-		t.Fatalf("season 1 chose ID=%d, want 2", chosen[1].ID)
+	for _, tc := range checks {
+		got := ResolveNatureID(tc.name)
+		if got == nil || *got != tc.want {
+			t.Errorf("ResolveNatureID(%q) = %v, want %d", tc.name, got, tc.want)
+		}
+		if def, ok := utils.NatureDefs[tc.want]; !ok || def.NameZh == "" {
+			t.Errorf("utils.NatureDefs missing id %d", tc.want)
+		}
 	}
-	if chosen[2].ID != 4 {
-		t.Fatalf("season 2 chose ID=%d, want 4", chosen[2].ID)
+	if got := ResolveNatureID("不存在的性格"); got != nil {
+		t.Errorf("expected nil for unknown nature, got %d", *got)
 	}
 }
 
-func TestNormalizeUsageHistoryDays(t *testing.T) {
-	if d := normalizeUsageHistoryDays(UsageHistoryScopeSeason, 0); d != DefaultSingleSeasonHistoryDays {
-		t.Fatalf("single default = %d, want %d", d, DefaultSingleSeasonHistoryDays)
+func TestBuildUsageRankHistory(t *testing.T) {
+	d1 := time.Date(2026, 12, 13, 0, 0, 0, 0, utils.ShanghaiLocation)
+	d2 := time.Date(2026, 12, 14, 0, 0, 0, 0, utils.ShanghaiLocation)
+	descRows := []store.ChampionsUsageRankDailyModel{
+		{UsagePokemonID: 1, SnapshotDate: d2, Rank: 6},
+		{UsagePokemonID: 1, SnapshotDate: d1, Rank: 9},
 	}
-	if d := normalizeUsageHistoryDays(UsageHistoryScopeSeason, 999); d != MaxSingleSeasonHistoryDays {
-		t.Fatalf("single clamp = %d, want %d", d, MaxSingleSeasonHistoryDays)
+	hist, prev, delta := buildUsageRankHistory(descRows, 7, "M-7", "M")
+	if len(hist) != 2 || hist[0].Date != "2026-12-13" || hist[1].Date != "2026-12-14" || hist[0].SeasonCode != "M-7" || hist[0].RegulationCode != "M" {
+		t.Fatalf("unexpected history ordering: %+v", hist)
 	}
-	if d := normalizeUsageHistoryDays(UsageHistoryScopeAll, 0); d != DefaultMultiSeasonHistoryDays {
-		t.Fatalf("multi default = %d, want %d", d, DefaultMultiSeasonHistoryDays)
+	if prev == nil || *prev != 9 || delta == nil || *delta != 3 {
+		t.Fatalf("expected prev=9 delta=+3, got prev=%v delta=%v", prev, delta)
 	}
-	if d := normalizeUsageHistoryDays(UsageHistoryScopeRegulation, 5000); d != MaxMultiSeasonHistoryDays {
-		t.Fatalf("multi clamp = %d, want %d", d, MaxMultiSeasonHistoryDays)
+	if h0, p0, d0 := buildUsageRankHistory(nil, 7, "M-7", "M"); h0 != nil || p0 != nil || d0 != nil {
+		t.Fatalf("expected nil for empty input, got (%v, %v, %v)", h0, p0, d0)
+	}
+}
+
+func TestMapGenerationRecordsStructuredJSON(t *testing.T) {
+	validJSON := `{"blocks":[{"type":"kv","pairs":[{"label":"威力","value":"75"}]}]}`
+	invalidJSON := `{broken`
+	rows := []store.GenerationRecordRow{
+		{Generation: 2, GameVersionCode: strPtr(""), Description: strPtr("增加效果")},
+		{Generation: 99, GameVersionCode: strPtr("CHAMP"), Description: strPtr("威力:75"), VersionExclusive: 1, StructuredData: &validJSON},
+		{Generation: 8, GameVersionCode: strPtr("LA"), Description: strPtr("fallback"), VersionExclusive: 1, StructuredData: &invalidJSON},
+	}
+	got := mapGenerationRecords(rows)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 records, got %d", len(got))
+	}
+	if len(got[0].Structured) != 0 {
+		t.Fatalf("plain record should omit structured payload, got %s", got[0].Structured)
+	}
+	if string(got[1].Structured) != validJSON || !got[1].VersionExclusive || got[1].GameVersionName != "Pokémon Champions" {
+		t.Fatalf("unexpected Champions mapped record: %+v", got[1])
+	}
+	if len(got[2].Structured) != 0 {
+		t.Fatalf("invalid JSONB must safely fall back to nil Structured, got %s", got[2].Structured)
+	}
+}
+
+func TestBuildBaseDetailAndFormMetadata(t *testing.T) {
+	f64 := func(v float64) *float64 { return &v }
+	forms := []PokemonFormEntry{
+		assemblePokemonFormEntry(
+			store.PokemonFormModel{
+				ID: 10, PokemonID: 103, FormType: "default", FormCategory: "default",
+				NameZh: "椰蛋树", IsDefault: 1, SortOrder: 0,
+				Category: strPtr("椰子宝可梦"), HeightM: f64(2.0), WeightKg: f64(120.0), IntroducedGeneration: intPtr(1),
+			},
+			nil, nil, nil, nil, nil,
+		),
+		assemblePokemonFormEntry(
+			store.PokemonFormModel{
+				ID: 11, PokemonID: 103, FormType: "alola", FormCategory: "regional-alola",
+				NameZh: "椰蛋树（阿罗拉的样子）", IsDefault: 0, SortOrder: 1,
+				Category: strPtr("椰子宝可梦"), HeightM: f64(10.9), WeightKg: f64(415.6), IntroducedGeneration: intPtr(7),
+			},
+			nil, nil, nil, nil, nil,
+		),
+	}
+	if forms[1].HeightM == nil || *forms[1].HeightM != 10.9 || forms[1].WeightKg == nil || *forms[1].WeightKg != 415.6 {
+		t.Fatalf("expected Alolan form height/weight preserved, got %+v", forms[1])
+	}
+	if forms[1].IntroducedGeneration == nil || *forms[1].IntroducedGeneration != 7 {
+		t.Fatalf("expected Alolan introducedGeneration=7, got %+v", forms[1].IntroducedGeneration)
+	}
+	detail := buildBaseDetail(&store.PokemonModel{ID: 103, NameZh: "椰蛋树"}, forms)
+	if detail.Category != "椰子宝可梦" || detail.HeightM == nil || *detail.HeightM != 2.0 || detail.WeightKg == nil || *detail.WeightKg != 120.0 {
+		t.Fatalf("expected top-level detail to fall back cleanly to default form meta, got %+v", detail)
+	}
+}
+
+func TestPickDefaultChampionsSeasonID(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, utils.ShanghaiLocation)
+	seasons := []ChampionsSeasonSummary{
+		{
+			ID:      3,
+			StartAt: "2027-01-01T10:00:00+08:00",
+			EndAt:   "2027-02-01T09:59:59+08:00",
+		},
+		{
+			ID:      2,
+			StartAt: "2026-12-01T10:00:00+08:00",
+			EndAt:   "2026-12-31T23:59:59+08:00",
+		},
+		{
+			ID:      1,
+			StartAt: "2026-11-01T10:00:00+08:00",
+			EndAt:   "2026-11-30T23:59:59+08:00",
+		},
+	}
+
+	if id, ok := pickDefaultChampionsSeasonID(seasons, now); !ok || id != 2 {
+		t.Fatalf("active season = (%d, %v), want (2, true)", id, ok)
+	}
+
+	offSeason := time.Date(2027, 1, 1, 2, 0, 0, 0, utils.ShanghaiLocation)
+	if id, ok := pickDefaultChampionsSeasonID(seasons, offSeason); !ok || id != 2 {
+		t.Fatalf("off-season fallback = (%d, %v), want (2, true)", id, ok)
+	}
+
+	allFuture := time.Date(2026, 10, 1, 0, 0, 0, 0, utils.ShanghaiLocation)
+	if id, ok := pickDefaultChampionsSeasonID(seasons, allFuture); !ok || id != 3 {
+		t.Fatalf("all-future fallback = (%d, %v), want (3, true)", id, ok)
+	}
+
+	if id, ok := pickDefaultChampionsSeasonID(nil, now); ok || id != 0 {
+		t.Fatalf("empty seasons = (%d, %v), want (0, false)", id, ok)
+	}
+}
+
+func TestListPokemon_LatestSeasonCacheHit(t *testing.T) {
+	// Using New(nil) proves warm-cache hits execute zero DB queries.
+	svc := New(nil)
+	ctx := context.Background()
+
+	svc.seasonsCache.Set(seasonsCacheKey, []ChampionsSeasonSummary{
+		{
+			ID:      2,
+			StartAt: "2026-01-01T00:00:00+08:00",
+			EndAt:   "2099-01-01T00:00:00+08:00",
+		},
+	})
+	svc.usageListCache.Set("usage-roster:2:double", []pokemonListRow{
+		{
+			poke:            pokemonBasicRow{ID: 727, DexNumber: 727, NameZh: "炽焰咆哮虎", NameEn: "Incineroar"},
+			formID:          7270,
+			formType:        "default",
+			formName:        "炽焰咆哮虎",
+			isDefault:       true,
+			usageRank:       intPtr(1),
+			usageRankChange: intPtr(2),
+			primaryType:     "火",
+			secondaryType:   "恶",
+			image:           &ImageAsset{URL: "https://example.test/incineroar.png"},
+			hasCardMeta:     true,
+		},
+		{
+			poke:          pokemonBasicRow{ID: 6, DexNumber: 6, NameZh: "喷火龙", NameEn: "Charizard"},
+			formID:        602,
+			formType:      "mega-y",
+			formName:      "超级喷火龙Y",
+			isDefault:     false,
+			usageRank:     intPtr(2),
+			primaryType:   "火",
+			secondaryType: "飞行",
+			image:         &ImageAsset{URL: "https://example.test/charizard-y.png"},
+			hasCardMeta:   true,
+		},
+	})
+
+	lim := 1
+	page, err := svc.ListPokemon(ctx, PokemonListFilters{
+		UseLatestSeason: true,
+		BattleFormat:    "double",
+		Sort:            "usage",
+		Order:           "asc",
+		View:            "card",
+		Limit:           &lim,
+		Offset:          0,
+	})
+	if err != nil {
+		t.Fatalf("ListPokemon(latest) error: %v", err)
+	}
+	if len(page.Items) != 1 || !page.HasMore {
+		t.Fatalf("unexpected page: len=%d hasMore=%v", len(page.Items), page.HasMore)
+	}
+	if page.Items[0].ID != 727 || page.Items[0].PrimaryType != "火" || page.Items[0].SecondaryType != "恶" || page.Items[0].UsageRank == nil || *page.Items[0].UsageRank != 1 {
+		t.Fatalf("unexpected first usage item: %+v", page.Items[0])
+	}
+
+	pos, err := svc.GetPokemonCardPosition(ctx, 6, PokemonListFilters{
+		UseLatestSeason: true,
+		BattleFormat:    "double",
+		Sort:            "usage",
+		Order:           "asc",
+	}, intPtr(602))
+	if err != nil || pos == nil || *pos != 1 {
+		t.Fatalf("GetPokemonCardPosition(latest) = (%v, %v), want (1, nil)", pos, err)
+	}
+
+	// Query + desc ordering over cached roster without mutating cache order.
+	descRes, err := svc.ListPokemon(ctx, PokemonListFilters{
+		UseLatestSeason: true,
+		BattleFormat:    "double",
+		Sort:            "usage",
+		Order:           "desc",
+		View:            "card",
+	})
+	if err != nil || len(descRes.Items) != 2 || descRes.Items[0].ID != 6 {
+		t.Fatalf("ListPokemon(latest, desc) = (%+v, %v), want ID=6 first", descRes.Items, err)
+	}
+}
+
+func TestIsKnownChampionsSeasonGuardsEmptyCacheEviction(t *testing.T) {
+	svc := New(nil)
+	ctx := context.Background()
+
+	svc.seasonsCache.Set(seasonsCacheKey, []ChampionsSeasonSummary{
+		{ID: 2, SeasonCode: "S2", RegulationCode: "Reg-M-A"},
+	})
+	if !svc.isKnownChampionsSeason(ctx, 2) {
+		t.Fatal("expected season 2 to be recognized from seasonsCache")
+	}
+	if svc.isKnownChampionsSeason(ctx, 0) || svc.isKnownChampionsSeason(ctx, -1) || svc.isKnownChampionsSeason(ctx, 99999) {
+		t.Fatal("expected invalid or nonexistent season IDs to return false")
+	}
+
+	// Pre-warm hot season entries across all three season-scoped caches.
+	svc.usageListCache.Set("usage-roster:2:double", []pokemonListRow{{formID: 7270}})
+	svc.speedMetaCache.Set("speedmeta:2:double", []ChampionsSpeedMetaEntry{{PokemonID: 727}})
+	svc.metaOpponentsCache.Set("meta:2:double", []metaOpponentPreset{{PokemonID: 727}})
+
+	// Simulate probing 80 nonexistent season IDs (> maxEntries of all three caches):
+	// gated empty-cache writes must skip unknown seasons and never evict hot season entries.
+	for badSeason := 10000; badSeason < 10080; badSeason++ {
+		if svc.isKnownChampionsSeason(ctx, badSeason) {
+			t.Fatalf("unexpected known season %d", badSeason)
+		}
+	}
+	// Verify a known season IS allowed to cache an empty slice when no rows exist yet.
+	if !svc.isKnownChampionsSeason(ctx, 2) {
+		t.Fatal("expected known season 2 to remain eligible for empty-slice caching")
+	}
+
+	if got, ok := svc.usageListCache.Get("usage-roster:2:double"); !ok || len(got) != 1 {
+		t.Fatalf("hot usageListCache entry evicted: ok=%v len=%d", ok, len(got))
+	}
+	if got, ok := svc.speedMetaCache.Get("speedmeta:2:double"); !ok || len(got) != 1 {
+		t.Fatalf("hot speedMetaCache entry evicted: ok=%v len=%d", ok, len(got))
+	}
+	if got, ok := svc.metaOpponentsCache.Get("meta:2:double"); !ok || len(got) != 1 {
+		t.Fatalf("hot metaOpponentsCache entry evicted: ok=%v len=%d", ok, len(got))
 	}
 }

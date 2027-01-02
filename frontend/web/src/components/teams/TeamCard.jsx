@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { unifiedApi } from "../../utils/api.js";
-import { getPokemonPreviewImage } from "../../utils/helpers.js";
-import { proxyImageUrl } from "../../utils/imageProxy.js";
+import { unifiedApi } from "../../utils/api.ts";
+import { getPokemonPreviewImage } from "../../utils/helpers.ts";
+import ExternalImage from "../ExternalImage.tsx";
 import { resolveTeamMembers } from "../../utils/teamStorage.js";
 
 export default function TeamCard({ team, onEdit, onDelete, onAnalyze, onExport }) {
@@ -76,8 +76,16 @@ export default function TeamCard({ team, onEdit, onDelete, onAnalyze, onExport }
             return (
               <div key={i} className="team-card-member">
                 <div className="team-card-member-img">
-                  {imgUrl ? <img src={proxyImageUrl(imgUrl)} alt={m.nameZh || ""} /> : <span>?</span>}
-                  {m.itemImageUrl && <img className="team-card-item-overlay" src={proxyImageUrl(m.itemImageUrl)} alt={m.itemId || ""} title={m.itemId || ""} />}
+                  {imgUrl ? <ExternalImage src={imgUrl} alt={m.nameZh || ""} /> : <span>?</span>}
+                  {m.itemImageUrl && (
+                    <ExternalImage
+                      className="team-card-item-overlay"
+                      src={m.itemImageUrl}
+                      alt={m.itemId || ""}
+                      title={m.itemId || ""}
+                      fallbackText=""
+                    />
+                  )}
                 </div>
                 <span className="team-card-member-name">{m.nameZh || m.pokemonId || "?"}</span>
               </div>

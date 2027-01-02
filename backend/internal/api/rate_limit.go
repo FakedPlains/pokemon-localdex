@@ -10,8 +10,14 @@ import (
 )
 
 const (
-	defaultImageProxyRateLimit = 30 // req/s per client IP (burst = 2x)
-	maxRateLimiterIPs          = 4096
+	defaultImageProxyRateLimit = 30 // req/s per client IP for upstream misses (burst = 2x)
+	// Disk/negative cache hits receive a wider per-IP budget (4x miss rate/burst)
+	// so cold CDN PoPs backfilling already-cached images for one user never hit 429,
+	// while still bounding single-IP disk bandwidth floods.
+	imageProxyHitRateMultiplier  = 4
+	defaultBattleDamageRateLimit = 10 // req/s per client IP for single damage calc (burst = 20)
+	defaultBattleQuickRateLimit  = 2  // req/s per client IP for quick meta calc (up to 64 evals, burst = 4)
+	maxRateLimiterIPs            = 4096
 )
 
 type ipTokenBucket struct {
@@ -31,14 +37,14 @@ type ipRateLimiter struct {
 	lru        *list.List // front = most recently seen, back = least recently seen
 }
 
-func resolveImageProxyRateLimit(override int) int {
+func resolveRateLimitEnv(override int, envKey string, defaultRate int) int {
 	if override > 0 {
 		return override
 	}
 	if override < 0 {
 		return 0
 	}
-	if raw := strings.TrimSpace(os.Getenv("IMAGE_PROXY_RATE_LIMIT")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv(envKey)); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil {
 			if n <= 0 {
 				return 0
@@ -46,7 +52,19 @@ func resolveImageProxyRateLimit(override int) int {
 			return n
 		}
 	}
-	return defaultImageProxyRateLimit
+	return defaultRate
+}
+
+func resolveImageProxyRateLimit(override int) int {
+	return resolveRateLimitEnv(override, "IMAGE_PROXY_RATE_LIMIT", defaultImageProxyRateLimit)
+}
+
+func resolveBattleDamageRateLimit(override int) int {
+	return resolveRateLimitEnv(override, "BATTLE_DAMAGE_RATE_LIMIT", defaultBattleDamageRateLimit)
+}
+
+func resolveBattleQuickRateLimit(override int) int {
+	return resolveRateLimitEnv(override, "BATTLE_QUICK_RATE_LIMIT", defaultBattleQuickRateLimit)
 }
 
 func newIPRateLimiter(ratePerSec int) *ipRateLimiter {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { unifiedApi } from "../../utils/api.js";
+import { unifiedApi } from "../../utils/api.ts";
 import { createLatestRequestGuard } from "../../utils/latestRequest.ts";
 import { hydrateConfigs } from "../../utils/entityHydration.ts";
 

@@ -192,6 +192,10 @@ func validateFieldCalcInput(field *service.FieldCalcInput) string {
 }
 
 func (s *Server) handleBattleDamage(c *gin.Context) {
+	if !s.battleDamageLimiter.allow(c.ClientIP()) {
+		respondFail(c, CodeTooManyRequests, "计算请求过于频繁，请稍后重试")
+		return
+	}
 	var input service.DamageCalcInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		if isMaxBytesErr(err) {
@@ -228,21 +232,29 @@ func (s *Server) handleBattleDamage(c *gin.Context) {
 
 	result, err := s.svc.CalculateDamage(c.Request.Context(), input)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.Canceled) {
 			respondFail(c, CodeServiceUnavailable, "伤害计算超时或已取消")
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			respondLoggedFail(c, CodeServiceUnavailable, "CalculateDamage", "伤害计算超时或已取消", err)
 			return
 		}
 		if errors.Is(err, service.ErrBattleInternal) {
 			respondInternalError(c, "CalculateDamage", err)
 			return
 		}
-		respondFail(c, CodeBusinessError, err.Error())
+		respondLoggedFail(c, CodeBusinessError, "CalculateDamage", err.Error(), err)
 		return
 	}
 	respondOK(c, result)
 }
 
 func (s *Server) handleBattleDamageQuick(c *gin.Context) {
+	if !s.battleQuickLimiter.allow(c.ClientIP()) {
+		respondFail(c, CodeTooManyRequests, "速算请求过于频繁，请稍后重试")
+		return
+	}
 	var req service.QuickDamageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		if isMaxBytesErr(err) {
@@ -315,15 +327,19 @@ func (s *Server) handleBattleDamageQuick(c *gin.Context) {
 
 	result, err := s.svc.CalculateQuickDamage(c.Request.Context(), req)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.Canceled) {
 			respondFail(c, CodeServiceUnavailable, "速算超时或已取消")
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			respondLoggedFail(c, CodeServiceUnavailable, "CalculateQuickDamage", "速算超时或已取消", err)
 			return
 		}
 		if errors.Is(err, service.ErrBattleInternal) {
 			respondInternalError(c, "CalculateQuickDamage", err)
 			return
 		}
-		respondFail(c, CodeBusinessError, err.Error())
+		respondLoggedFail(c, CodeBusinessError, "CalculateQuickDamage", err.Error(), err)
 		return
 	}
 	respondOK(c, result)

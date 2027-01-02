@@ -15,16 +15,18 @@
 
 ---
 
-## 二、33 张表分组总览
+## 二、34 张表分组总览
+
+> 全库 34 张表及所有字段均在 `schema.postgres.sql` 与 `migrations/003_generation_version_and_comments.sql` 中补齐了标准 PostgreSQL `COMMENT ON TABLE / COLUMN` 注释。
 
 ### 2.1 主实体表（4 张）
 
 | 表名 | 核心职责 | 关键字段与约束 |
 | --- | --- | --- |
-| `pokemon` | 宝可梦物种主表（每物种 1 行） | `id`, `dex_number`, `name_zh`, `name_ja`, `name_en`, `category`, `height_m`, `weight_kg`, `introduced_generation`, `source_*`；索引：`dex_number`, `name_zh` |
-| `moves` | 招式主表 | `id`, `number`, `name_zh`, `name_ja`, `name_en`, `type_name`, `category`, `power`, `accuracy`, `pp`, `description`, `effect_detail`, `introduced_generation`；唯一约束 `(number, name_zh)` |
-| `abilities` | 特性主表 | `id`, `number`, `name_zh`, `name_ja`, `name_en`, `description`, `effect_detail`, `introduced_generation`；唯一约束 `(number, name_zh)` |
-| `items` | 道具主表 | `id`, `legacy_id` (UNIQUE), `name_zh`, `name_ja`, `name_en`, `category`, `effect_summary`, `effect_detail`, `introduced_generation`, `image_url` |
+| `pokemon` | 宝可梦物种主表（每物种 1 行） | `id`（全国图鉴编号 `1..N`，显式主键）, `name_zh`, `name_ja`, `name_en`, `category`, `height_m`, `weight_kg`, `introduced_generation`, `source_*`；索引：`name_zh`, `introduced_generation` |
+| `moves` | 招式主表 | `id`（官方招式编号 `1..N`；无编号招式 `10001..900000`；学习表占位 `>= 900001`；官方编号到达时原子转正迁移外键）, `name_zh`, `name_ja`, `name_en`, `type_name`, `category`, `power`, `accuracy`, `pp`, `description`, `effect_detail`, `introduced_generation`；索引：`name_zh`, `type_name` |
+| `abilities` | 特性主表 | `id`（官方特性编号 `1..N`；临时无编号特性 `>= 10001`；官方编号到达时原子转正迁移外键）, `name_zh`, `name_ja`, `name_en`, `description`, `effect_detail`, `introduced_generation`；索引：`name_zh` |
+| `items` | 道具主表 | `id`, `name_zh` (UNIQUE), `name_ja`, `name_en`, `category`, `effect_summary`, `effect_detail`, `introduced_generation`, `image_url` |
 
 ### 2.2 形态相关表（5 张，“形态优先”核心）
 
@@ -32,26 +34,26 @@
 
 | 表名 | 核心职责 | 关键字段与约束 |
 | --- | --- | --- |
-| `pokemon_forms` | 形态主表（每物种至少含 1 个 `default` 形态） | `id`, `pokemon_id` (FK), `form_type`（稳定标识，如 `default`/`mega-x`/`alola`/`gmax`）, `form_category`, `name_zh`（规范全名）, `display_name_zh`（详情展示名）, `name_en`（与 `@fakedplains/smogon-calc` 对齐）, `is_default`, `sort_order`, `required_item_id` (FK → `items.id`)；唯一约束 `(pokemon_id, form_type)` |
-| `pokemon_form_stats` | 形态六维种族值（支持跨世代变化） | `form_id` (FK), `generation_start`, `generation_end` (`NULL` 表示至今有效), `hp/atk/def/spa/spd/spe` |
-| `pokemon_form_types` | 形态属性（支持跨世代变化） | `form_id` (FK), `type_name`, `slot` (`1`/`2`), `generation_start`, `generation_end` |
-| `pokemon_form_abilities` | 形态特性（支持跨世代变化） | `form_id` (FK), `ability_id` (FK 可空), `ability_name_zh`（冗余）, `slot`, `is_hidden`, `generation_start`, `generation_end` |
+| `pokemon_forms` | 形态主表（每物种至少含 1 个 `default` 形态） | `id`, `pokemon_id` (FK), `form_type`（稳定标识，如 `default`/`mega-x`/`alola`/`gmax`）, `form_category`, `name_zh`（规范全名）, `display_name_zh`（详情展示名）, `name_en`（与 `@fakedplains/smogon-calc` 对齐）, `is_default`, `sort_order`, `required_item_id` (FK → `items.id`), `category`, `height_m`, `weight_kg`, `introduced_generation`；唯一约束 `(pokemon_id, form_type)` |
+| `pokemon_form_stats` | 形态六维种族值（生效起点 + 版本覆盖模型） | `form_id` (FK), `generation` (`0`=基准, `1..N`=自第 N 世代起, `99`=Champions), `game_version_code` (非空默认 `''`), `hp/atk/def/spa/spd/spe`；唯一约束 `(form_id, generation, game_version_code)` |
+| `pokemon_form_types` | 形态属性（生效起点 + 版本覆盖模型） | `form_id` (FK), `type_name`, `slot` (`1`/`2`), `generation`, `game_version_code`；唯一约束 `(form_id, generation, game_version_code, slot)` |
+| `pokemon_form_abilities` | 形态特性（生效起点 + 版本覆盖模型） | `form_id` (FK), `ability_id` (FK 可空), `ability_name_zh`（冗余）, `slot`, `is_hidden`, `generation`, `game_version_code`；唯一约束 `(form_id, generation, game_version_code, slot)` |
 | `pokemon_form_images` | 形态图片 | `form_id` (FK), `image_kind` (`official`/`shinyOfficial`/`sprite`/`shinySprite`), `url`, `alt`；唯一约束 `(form_id, image_kind)` |
 
 ### 2.3 世代差异记录表（4 张）
 
-| 表名 | 关联实体 | 关键字段 |
+| 表名 | 关联实体 | 关键字段与唯一约束 |
 | --- | --- | --- |
-| `move_generation_records` | `moves.id` | `generation`, `game_version_code`, `description`, `notes`, `version_exclusive` |
-| `ability_generation_records` | `abilities.id` | `generation`, `game_version_code`, `description`, `notes`, `version_exclusive` |
-| `item_generation_records` | `items.id` | `generation`, `game_version_code`, `description`, `notes`, `version_exclusive` |
-| `field_effect_generation_records` | `field_effects.id` | `generation`, `game_version_code`, `description`, `notes`, `version_exclusive` |
+| `move_generation_records` | `moves.id` | `generation`, `game_version_code` (`NOT NULL DEFAULT ''`), `description`, `notes`, `version_exclusive`, `structured_data`（可空 `JSONB`，存表格/属性卡/折叠历史块）；`UNIQUE (move_id, generation, game_version_code)` |
+| `ability_generation_records` | `abilities.id` | 同上；`UNIQUE (ability_id, generation, game_version_code)` |
+| `item_generation_records` | `items.id` | 同上；`UNIQUE (item_id, generation, game_version_code)` |
+| `field_effect_generation_records` | `field_effects.id` | 同上；`UNIQUE (field_effect_id, generation, game_version_code)` |
 
 ### 2.4 进化与招式学习关联表（2 张）
 
 | 表名 | 核心职责 | 关键字段与约束 |
 | --- | --- | --- |
-| `evolution_chains` | 进化链与形态变化链 | `chain_id`, `from_pokemon_id`, `to_pokemon_id`, `from_form_id`, `to_form_id`, `stage`, `evolution_method`, `evolution_condition`, `evolution_item`, `evolution_level` |
+| `evolution_chains` | 纯物种进化链有向边表（每连通家族唯一规范 `chain_id = MIN(pokemon_id)`） | `chain_id`, `from_pokemon_id` (`NOT NULL`), `to_pokemon_id` (`NOT NULL`), `from_form_id` (`NULL`=默认形态), `to_form_id` (`NULL`=默认形态), `stage`, `sort_order`, `evolution_method`, `evolution_condition`, `evolution_item`, `evolution_level`；约束 `CHECK (from_pokemon_id <> to_pokemon_id)` 与 `UNIQUE NULLS NOT DISTINCT (from_pokemon_id, from_form_id, to_pokemon_id, to_form_id)`；Mega/超极巨/原始回归/合体/究极爆发不在本表持久化，查询时由 `pokemon_forms` + `items` 动态组装 |
 | `pokemon_moves` | 宝可梦可学招式表（按形态 × 世代 × 版本 × 学习方式） | `pokemon_id`, `form_id`, `move_id`, `move_name_zh`, `generation` (`1..9`, `99`=Champions), `game_version_code`, `learn_method`, `level`, `tm_number`；非默认形态与默认形态一致时仅存默认形态，查询时回退 |
 
 ### 2.5 对战机制与场地效果表（8 张）
@@ -69,7 +71,7 @@
 | `field_effect_sources` | 触发/维持/延长/移除场地效果的来源 | `field_effect_id`, `source_type` (1=ability/2=move/3=item), `source_id`, `trigger_method`, `layers`, `turns_override`, `probability` |
 | `field_effect_generation_records` | （见 2.3 世代差异记录表，不重复计） | — |
 
-> 注：上述表合计：`move_flags` + `ability/item/move_battle_effects` (4) + `field_effects` + `field_effect_modifiers` + `field_effect_sources` (3) = 7 张；加上 2.3 中 4 张世代记录表、2.1 4 张、2.2 5 张、2.4 2 张、2.6 11 张 = **33 张表**。
+> 注：上述表合计：`move_flags` + `ability/item/move_battle_effects` (4) + `field_effects` + `field_effect_modifiers` + `field_effect_sources` (3) = 7 张；加上 2.3 中 4 张世代记录表、2.1 4 张、2.2 5 张、2.4 2 张、2.6 12 张 = **34 张表**。
 
 ### 2.6 Pokémon Champions 赛制与使用率表（12 张）
 
@@ -126,9 +128,12 @@ erDiagram
 ## 四、核心设计要点
 
 1. **形态优先模型**：种族值、属性、特性、图片与招式学习表均以 `pokemon_forms.id` 为核心锚点。`form_type` 在爬虫写库阶段由 `form_name_rules.json` 一次性推导，默认形态固定为 `"default"`。
-2. **世代范围表达**：`generation_start` / `generation_end`（`NULL` 表示至今有效），查询第 `N` 世代数据时统一使用：
-   ```sql
-   generation_start <= N AND (generation_end IS NULL OR generation_end >= N)
-   ```
+2. **统一世代/版本快照模型（`generation` + `game_version_code`）**：
+   - `pokemon_form_{stats,types,abilities}`、4 张 `*_generation_records` 与 `pokemon_moves` 统一采用 `(generation, game_version_code)` 非空组合键：`generation = 0` 表示通用基准，`1..N` 表示主系列自第 `N` 世代起生效，`99` 表示 Champions 规则口径，`game_version_code = ''` 为跨版本通用，非空（如 `SV`/`ZA`/`LA`/`CHAMP`）为版本专属覆盖。
+   - 查询主系列最新状态固定取 `game_version_code = '' AND generation < 99` 中最大 `generation` 一组，彻底避免历史行与 Champions/外传覆盖行互相污染。
+   - 战斗/场地多规则明细表（`*_battle_effects`、`field_effect_modifiers`、`field_effect_sources`）暂保留 `generation_start / generation_end` 区间模型：
+     ```sql
+     generation_start <= N AND (generation_end IS NULL OR generation_end >= N)
+     ```
 3. **单表查询与服务层组装**：`backend/internal/store/` 按模型边界提供纯单表 GORM 模型与分批 `IN (...)` / `positionByID` 查询（`pokemon` / `evolution` / `learnset` / `move` / `ability` / `item` / `field_effect` / `champions` / `champions_usage` / `battle_effect`），严控 SQL 复杂度；跨表映射、过滤、排序与 DTO 组装统一由 `backend/internal/service/` 在 Go 内存中完成，避免复杂 `JOIN` 与 N+1 查询。
 4. **已知数据/结构演进项**：关于形态级身高体重、进化链去重、可空列唯一约束与索引优化等待办，见 [`../backlog/INDEX.md`](../backlog/INDEX.md) 与 [`../backlog/review-db-and-logic.md`](../backlog/review-db-and-logic.md)。

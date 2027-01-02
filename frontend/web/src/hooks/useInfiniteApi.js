@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { getCachedApiData, unifiedApi } from "../utils/api.js";
+import { getCachedApiData, unifiedApi } from "../utils/api.ts";
 import { createBidirectionalCoordinator, isAbortError } from "../utils/latestRequest.ts";
 
 function buildPagedUrl(basePath, pageSize, offset) {

@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { unifiedApi } from "../utils/api.js";
+import { unifiedApi } from "../utils/api.ts";
 import { isAbortError } from "../utils/latestRequest.ts";
 import {
   STAT_KEYS,
   NATURE_EFFECTS,
   natureNameToId,
 } from "@pokemon-localdex/store-types/constants";
-import { createDefaultStats, getPokemonPreviewImage } from "../utils/helpers.js";
+import { createDefaultStats, getPokemonPreviewImage } from "../utils/helpers.ts";
 import { calculateFinalStat } from "../utils/statCalcModel";
 import { primeEntityCache } from "../utils/entityHydration.ts";
 import { buildMemberPatchFromUsage } from "../utils/usagePreset.ts";

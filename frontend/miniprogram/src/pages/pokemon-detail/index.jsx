@@ -433,9 +433,20 @@ export default function PokemonDetailPage() {
         </View>
 
         <View className='pd-hero-meta'>
-          {detail.category && <Text className='pd-hero-meta-text'>{detail.category}</Text>}
-          {detail.heightM && <Text className='pd-hero-meta-text'>{detail.heightM}m</Text>}
-          {detail.weightKg && <Text className='pd-hero-meta-text'>{detail.weightKg}kg</Text>}
+          {(currentForm?.category || detail.category) && (
+            <Text className='pd-hero-meta-text'>{currentForm?.category || detail.category}</Text>
+          )}
+          {(() => {
+            const h = currentForm?.heightM ?? detail.heightM
+            return typeof h === 'number' && h > 0 ? (
+              <Text className='pd-hero-meta-text'>{h}m</Text>
+            ) : null
+          })()}
+          {(() => {
+            const isGmax = currentForm?.formCategory === 'gigantamax' || currentForm?.formType === 'gmax'
+            const w = currentForm?.weightKg != null ? currentForm.weightKg : (isGmax ? null : detail.weightKg)
+            return typeof w === 'number' && w > 0 ? <Text className='pd-hero-meta-text'>{w}kg</Text> : null
+          })()}
         </View>
       </View>
 

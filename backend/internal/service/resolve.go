@@ -197,7 +197,7 @@ func (s *Service) getFullPokemonResolveIndex(ctx context.Context) (*pokemonResol
 	if err != nil {
 		return nil, err
 	}
-	allForms, err := s.store.ListAllFormsForResolve(ctx)
+	allForms, err := s.store.ListAllPokemonFormsForResolve(ctx)
 	if err != nil {
 		return nil, err
 	}

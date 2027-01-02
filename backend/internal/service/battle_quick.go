@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/fakedplains/pokemon-localdex/internal/battle"
 )
@@ -14,6 +15,7 @@ const (
 	DefaultQuickCalcLimit = 10
 	MaxQuickCalcLimit     = 16 // 16 opponents * up to 4 moves = 64 <= battle.MaxBatchSize
 	MaxQuickSelfMoves     = 4
+	battleQuickTimeout    = 12 * time.Second
 )
 
 // ── Quick Meta Damage Calc DTOs (`POST /battle/damage/quick`) ──
@@ -107,6 +109,11 @@ type quickEvalJob struct {
 // in a single backend round-trip: resolves & validates self first, filters exact mirror from
 // cached top-N opponents, evaluates all opponent-move pairs on one bounded VM slot, and aggregates KO rows.
 func (s *Service) CalculateQuickDamage(ctx context.Context, req QuickDamageRequest) (*QuickDamageResult, error) {
+	// Cap batch quick-calc duration to prevent concurrent requests from queuing up
+	// behind BATTLE_VM_POOL_SIZE=1 on 1C1G hosts and triggering upstream 530 timeouts.
+	ctx, cancel := context.WithTimeout(ctx, battleQuickTimeout)
+	defer cancel()
+
 	pokemonID, _ := req.PokemonID.Int()
 	formID, _ := req.FormID.Int()
 
